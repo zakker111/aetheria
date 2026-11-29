@@ -255,26 +255,38 @@ export class SettlementSystem {
     
     // 2. Reconcile living populations for all persistent settlements
     const aliveAgentsMap = new Map();
-    for (const a of agents) {
-      if (a.alive) aliveAgentsMap.set(a.id, a);
+    const unassignedAgents = [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (a.alive) {
+        aliveAgentsMap.set(a.id, a);
+        if (!this.agentSettlementMap.has(a.id)) {
+          unassignedAgents.push(a);
+        }
+      }
     }
 
     for (const [id, settlement] of this.settlements) {
-      // Filter out dead members
-      const activeIds = new Set();
-      for (const agentId of settlement.agentIds) {
-        if (aliveAgentsMap.has(agentId)) {
-          activeIds.add(agentId);
-        } else {
+      const activeIds = settlement.agentIds instanceof Set ? settlement.agentIds : new Set(settlement.agentIds || []);
+      settlement.agentIds = activeIds;
+
+      // Filter out dead members in-place
+      for (const agentId of activeIds) {
+        if (!aliveAgentsMap.has(agentId)) {
+          activeIds.delete(agentId);
           this.agentSettlementMap.delete(agentId);
         }
       }
 
       // Also adopt any unassigned agents walking inside this settlement's territory
-      for (const a of agents) {
-        if (a.alive && !this.agentSettlementMap.has(a.id)) {
-          const dist = Math.hypot(a.x - settlement.center.x, a.y - settlement.center.y);
-          if (dist <= 16) {
+      const scx = settlement.center.x;
+      const scy = settlement.center.y;
+      for (let i = 0; i < unassignedAgents.length; i++) {
+        const a = unassignedAgents[i];
+        if (!this.agentSettlementMap.has(a.id)) {
+          const dx = a.x - scx;
+          const dy = a.y - scy;
+          if (dx * dx + dy * dy <= 256) {
             this.agentSettlementMap.set(a.id, id);
             a.settlementId = id;
             a.pioneer = false;
@@ -283,9 +295,8 @@ export class SettlementSystem {
         }
       }
 
-      settlement.agentIds = activeIds;
       const currentPop = activeIds.size;
-      
+
       if (currentPop > settlement.previousPopulation) {
         settlement.growthTrend = 'growing';
       } else if (currentPop < settlement.previousPopulation) {
@@ -297,10 +308,17 @@ export class SettlementSystem {
       settlement.population = currentPop;
       settlement.peakPopulation = Math.max(settlement.peakPopulation || 0, currentPop);
       if (!settlement.stats) {
+        let completeCount = 0;
+        if (Array.isArray(settlement.buildings)) {
+          for (let i = 0; i < settlement.buildings.length; i++) {
+            const b = settlement.buildings[i];
+            if (b && b.complete) completeCount++;
+          }
+        }
         settlement.stats = {
           births: 0,
           deaths: 0,
-          buildingsBuilt: Array.isArray(settlement.buildings) ? settlement.buildings.filter(b => b && b.complete).length : 0,
+          buildingsBuilt: completeCount,
           warsFought: 0,
           battlesWon: 0,
           peakPopulation: settlement.peakPopulation
@@ -309,9 +327,13 @@ export class SettlementSystem {
       settlement.stats.peakPopulation = Math.max(settlement.stats.peakPopulation || 0, settlement.peakPopulation);
 
       // Update tier, urban footprint & title
-      const buildingsCount = Array.isArray(settlement.buildings)
-        ? settlement.buildings.filter(b => b && !b.isRuined).length
-        : 0;
+      let buildingsCount = 0;
+      if (Array.isArray(settlement.buildings)) {
+        for (let i = 0; i < settlement.buildings.length; i++) {
+          const b = settlement.buildings[i];
+          if (b && !b.isRuined) buildingsCount++;
+        }
+      }
       const tierInfo = this.getTierInfo(currentPop, buildingsCount);
       settlement.tier = tierInfo.tier;
       settlement.tierIcon = tierInfo.icon;
@@ -319,16 +341,31 @@ export class SettlementSystem {
       settlement.leadershipTitle = currentPop >= 15 ? "Mayor" : currentPop >= 8 ? "Chieftain" : "Elder";
 
       // Claim dynamic territory
-      this.claimTerritory(id, settlement.center.x, settlement.center.y, tierInfo.radius);
+      this.claimTerritory(id, scx, scy, tierInfo.radius);
 
-      // Verify or elect leadership
-      const citizens = Array.from(activeIds).map(aid => aliveAgentsMap.get(aid)).filter(Boolean);
-      if (citizens.length > 0) {
-        const currentLeaderAlive = citizens.some(c => c.name === settlement.leadership);
-        if (!currentLeaderAlive) {
-          // Elect wisest / oldest citizen
-          citizens.sort((a, b) => (b.age || 20) - (a.age || 20));
-          settlement.leadership = citizens[0].name;
+      // Verify or elect leadership (zero array/sort allocation)
+      let currentLeaderAlive = false;
+      let hasCitizens = false;
+      let oldestCitizen = null;
+      let oldestAge = -Infinity;
+      const curLeaderName = settlement.leadership;
+      for (const aid of activeIds) {
+        const c = aliveAgentsMap.get(aid);
+        if (!c) continue;
+        hasCitizens = true;
+        if (c.name === curLeaderName) {
+          currentLeaderAlive = true;
+          break;
+        }
+        const cage = c.age || 20;
+        if (cage > oldestAge) {
+          oldestAge = cage;
+          oldestCitizen = c;
+        }
+      }
+      if (hasCitizens) {
+        if (!currentLeaderAlive && oldestCitizen) {
+          settlement.leadership = oldestCitizen.name;
         }
         settlement.abandonedTicks = 0;
         // Repopulated: society rises from its ruins.
@@ -892,17 +929,28 @@ export class SettlementSystem {
   
   // Claim territory around a point
   claimTerritory(settlementId, centerX, centerY, radius) {
-    if (!this.territories.has(settlementId)) {
-      this.territories.set(settlementId, new Set());
+    let territory = this.territories.get(settlementId);
+    if (!territory) {
+      territory = new Set();
+      this.territories.set(settlementId, territory);
     }
-    
-    const territory = this.territories.get(settlementId);
-    
+
+    const cx = Math.floor(centerX);
+    const cy = Math.floor(centerY);
+    if (!this._claimCache) this._claimCache = new Map();
+    const prev = this._claimCache.get(settlementId);
+    if (territory.size > 0 && prev && prev.cx === cx && prev.cy === cy && prev.r === radius) {
+      return;
+    }
+    this._claimCache.set(settlementId, { cx, cy, r: radius });
+
+    const r2 = radius * radius;
     for (let dy = -radius; dy <= radius; dy++) {
+      const dy2 = dy * dy;
+      const ty = cy + dy;
       for (let dx = -radius; dx <= radius; dx++) {
-        if (dx * dx + dy * dy <= radius * radius) {
-          const tileKey = `${Math.floor(centerX + dx)},${Math.floor(centerY + dy)}`;
-          territory.add(tileKey);
+        if (dx * dx + dy2 <= r2) {
+          territory.add(`${cx + dx},${ty}`);
         }
       }
     }

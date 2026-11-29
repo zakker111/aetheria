@@ -213,7 +213,11 @@ export function buildInspectedEntityPayload(
   return currentInspect;
 }
 
-export function buildWorldHudSnapshot(sim: any, includeSocieties: boolean): WorldHudSnapshot {
+export function buildWorldHudSnapshot(
+  sim: any,
+  includeSocieties: boolean,
+  includeDiplomacy: boolean = true
+): WorldHudSnapshot {
   const time: TimeState = sim.clock?.getTime?.() || { days: 0, hours: 0, tick: 0 };
 
   let food = 0;
@@ -273,32 +277,34 @@ export function buildWorldHudSnapshot(sim: any, includeSocieties: boolean): Worl
         settlements: Array.isArray(tr.settlements) ? tr.settlements : [],
       }));
 
-      const allSettlements = Array.from(settlementMap.values());
-      const relArr: RelationSummary[] = [];
-      for (let i = 0; i < allSettlements.length; i++) {
-        for (let j = i + 1; j < allSettlements.length; j++) {
-          const s1: any = allSettlements[i];
-          const s2: any = allSettlements[j];
-          const rel = diplomacy.getRelation(s1.id, s2.id);
-          if (rel) {
-            relArr.push({
-              s1Id: s1.id,
-              s1Name: s1.name,
-              s2Id: s2.id,
-              s2Name: s2.name,
-              status: rel.status,
-              score: rel.score,
-              sanctioned: (rel.sanctionedUntil || 0) > tickNow,
-              s1Warheads: sim.civilizationAgeSystem?.getNuclearProgram?.(s1.id)?.warheads || 0,
-              s2Warheads: sim.civilizationAgeSystem?.getNuclearProgram?.(s2.id)?.warheads || 0,
-            });
+      if (includeDiplomacy) {
+        const allSettlements = Array.from(settlementMap.values());
+        const relArr: RelationSummary[] = [];
+        for (let i = 0; i < allSettlements.length; i++) {
+          for (let j = i + 1; j < allSettlements.length; j++) {
+            const s1: any = allSettlements[i];
+            const s2: any = allSettlements[j];
+            const rel = diplomacy.getRelation(s1.id, s2.id);
+            if (rel) {
+              relArr.push({
+                s1Id: s1.id,
+                s1Name: s1.name,
+                s2Id: s2.id,
+                s2Name: s2.name,
+                status: rel.status,
+                score: rel.score,
+                sanctioned: (rel.sanctionedUntil || 0) > tickNow,
+                s1Warheads: sim.civilizationAgeSystem?.getNuclearProgram?.(s1.id)?.warheads || 0,
+                s2Warheads: sim.civilizationAgeSystem?.getNuclearProgram?.(s2.id)?.warheads || 0,
+              });
+            }
           }
         }
+        relations = relArr;
+        diplomaticHistory = Array.isArray(diplomacy.diplomaticHistory)
+          ? diplomacy.diplomaticHistory.slice(0, 40)
+          : [];
       }
-      relations = relArr;
-      diplomaticHistory = Array.isArray(diplomacy.diplomaticHistory)
-        ? diplomacy.diplomaticHistory.slice(0, 40)
-        : [];
     }
   }
 

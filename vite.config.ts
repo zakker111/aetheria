@@ -15,7 +15,20 @@ export default defineConfig({
             if (id.includes('/react/') || id.includes('/react-dom/')) return 'vendor-react';
             return 'vendor';
           }
-          if (id.includes('/src/simulation/') || id.includes('/src/systems/') || id.includes('/src/core/')) {
+          if (
+            id.includes('/src/core/') ||
+            id.includes('/src/systems/diplomacySystem') ||
+            id.includes('/src/systems/settlementSystem') ||
+            id.includes('/src/systems/religionSystem') ||
+            id.includes('/src/systems/dynastySystem') ||
+            id.includes('/src/systems/infrastructureSystem') ||
+            id.includes('/src/systems/craftingSystem') ||
+            id.includes('/src/systems/espionageSystem') ||
+            id.includes('/src/systems/historyGenerator')
+          ) {
+            return 'engine-core';
+          }
+          if (id.includes('/src/simulation/') || id.includes('/src/systems/')) {
             return 'engine-sim';
           }
           if (id.includes('/src/presentation/') || id.includes('/src/interaction/')) {

@@ -79,23 +79,27 @@ export const App: React.FC = () => {
   const [diplomacyOpen, setDiplomacyOpen] = useState(true);
   const [mobilePanelsOpen, setMobilePanelsOpen] = useState(false);
   const societiesOpenRef = useRef(societiesOpen);
+  const diplomacyOpenRef = useRef(diplomacyOpen);
   const [civilizationOpen, setCivilizationOpen] = useState(false);
   const civilizationOpenRef = useRef(civilizationOpen);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpOpenRef = useRef(helpOpen);
-
-  useEffect(() => {
-    gameScreenRef.current = gameScreen;
-    societiesOpenRef.current = societiesOpen;
-    civilizationOpenRef.current = civilizationOpen;
-    helpOpenRef.current = helpOpen;
-  }, [gameScreen, societiesOpen, civilizationOpen, helpOpen]);
 
   const [notification, setNotification] = useState<string | null>(null);
   const [chronicleEvents, setChronicleEvents] = useState<string[]>([
     'World awakened with 160×160 terrain and biomes.',
   ]);
   const [inspectedEntity, setInspectedEntity] = useState<InspectedEntityData | null>(null);
+  const inspectedEntityRef = useRef(inspectedEntity);
+
+  useEffect(() => {
+    gameScreenRef.current = gameScreen;
+    societiesOpenRef.current = societiesOpen;
+    diplomacyOpenRef.current = diplomacyOpen;
+    civilizationOpenRef.current = civilizationOpen;
+    helpOpenRef.current = helpOpen;
+    inspectedEntityRef.current = inspectedEntity;
+  }, [gameScreen, societiesOpen, diplomacyOpen, civilizationOpen, helpOpen, inspectedEntity]);
 
   // Subscribed typed world telemetry slices (published via worldUiStore)
   const timeState = useWorldHudSelector(
@@ -219,7 +223,7 @@ export const App: React.FC = () => {
     setCurrentTool('inspect');
     setChronicleEvents(['World awakened with 160×160 terrain and biomes.']);
     resetWorldHudSnapshot();
-    publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current));
+    publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
 
     // Set initial tool
     interaction.setTool('inspect');
@@ -471,10 +475,14 @@ export const App: React.FC = () => {
       renderer.setFrameTiming(tickAlpha, isPlaying ? frameDt : 0, currentSpeed);
       renderer.render();
 
-      // Publish typed HUD snapshot ~4x/sec; selectors granularly notify subscribed slices
-      if (currentTime - lastUiUpdate > 250) {
+      // Publish typed HUD snapshot ~4x/sec during active play; selectors granularly notify subscribed slices
+      if (isPlaying && currentTime - lastUiUpdate > 250) {
         const activeSim = simRef.current || sim;
-        const snap = buildWorldHudSnapshot(activeSim, societiesOpenRef.current);
+        const snap = buildWorldHudSnapshot(
+          activeSim,
+          societiesOpenRef.current,
+          diplomacyOpenRef.current
+        );
         publishWorldHudSnapshot(snap);
 
         if (rendererRef.current) {
@@ -482,9 +490,11 @@ export const App: React.FC = () => {
           setFollowAgentId((prev) => (prev === rFollow ? prev : rFollow));
         }
 
-        setInspectedEntity((currentInspect) =>
-          buildInspectedEntityPayload(activeSim, currentInspect)
-        );
+        if (inspectedEntityRef.current !== null) {
+          setInspectedEntity((currentInspect) =>
+            currentInspect ? buildInspectedEntityPayload(activeSim, currentInspect) : currentInspect
+          );
+        }
 
         lastUiUpdate = currentTime;
       }
@@ -547,7 +557,7 @@ export const App: React.FC = () => {
     } else {
       simRef.current.clock.setSpeed(1);
     }
-    publishWorldHudSnapshot(buildWorldHudSnapshot(simRef.current, societiesOpenRef.current));
+    publishWorldHudSnapshot(buildWorldHudSnapshot(simRef.current, societiesOpenRef.current, diplomacyOpenRef.current));
   };
 
   const handleCycleSpeed = () => {
@@ -557,7 +567,7 @@ export const App: React.FC = () => {
     const nextIdx = (currIdx + 1) % speeds.length;
     const newSpeed = speeds[nextIdx];
     simRef.current.clock.setSpeed(newSpeed);
-    publishWorldHudSnapshot(buildWorldHudSnapshot(simRef.current, societiesOpenRef.current));
+    publishWorldHudSnapshot(buildWorldHudSnapshot(simRef.current, societiesOpenRef.current, diplomacyOpenRef.current));
     showNotification(
       `Time speed set to ${newSpeed}x${
         newSpeed === 0.5 ? ' (Relaxed pace)' : newSpeed === 1 ? ' (Normal pace)' : ' (Fast forward)'
@@ -986,7 +996,7 @@ export const App: React.FC = () => {
       if (inspectedEntity?.kind === 'settlement' && inspectedEntity.entity?.id === settlementId && res.settlement) {
         setInspectedEntity(buildSettlementInspectPayload(sim, res.settlement));
       }
-      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current));
+      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
     } else if (res?.reason) {
       showNotification(`⚠️ ${res.reason}`);
     }
@@ -1003,7 +1013,7 @@ export const App: React.FC = () => {
         const refreshed = buildAgentInspectPayload(sim, agentId);
         if (refreshed) setInspectedEntity(refreshed);
       }
-      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current));
+      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
     } else if (res?.reason) {
       showNotification(`⚠️ ${res.reason}`);
     }
@@ -1077,7 +1087,7 @@ export const App: React.FC = () => {
     setInspectedEntity(null);
     setFollowAgentId(null);
     setChronicleEvents([]);
-    publishWorldHudSnapshot(buildWorldHudSnapshot(loaded, societiesOpenRef.current));
+    publishWorldHudSnapshot(buildWorldHudSnapshot(loaded, societiesOpenRef.current, diplomacyOpenRef.current));
     if (typeof document !== 'undefined') {
       document.body.dataset.screen = 'playing';
     }
@@ -1234,8 +1244,20 @@ export const App: React.FC = () => {
                   onCenterCamera={handleCenterCamera}
                   onNextBattle={handleNextBattle}
                   onSpawnResources={handleSpawnResources}
-                  onToggleSocieties={() => setSocietiesOpen((prev) => !prev)}
-                  onToggleDiplomacy={() => setDiplomacyOpen((prev) => !prev)}
+                  onToggleSocieties={() => setSocietiesOpen((prev) => {
+                    const next = !prev;
+                    if (next && simRef.current) {
+                      publishWorldHudSnapshot(buildWorldHudSnapshot(simRef.current, true, diplomacyOpenRef.current));
+                    }
+                    return next;
+                  })}
+                  onToggleDiplomacy={() => setDiplomacyOpen((prev) => {
+                    const next = !prev;
+                    if (next && simRef.current) {
+                      publishWorldHudSnapshot(buildWorldHudSnapshot(simRef.current, societiesOpenRef.current, true));
+                    }
+                    return next;
+                  })}
                   onToggleCivilization={() => setCivilizationOpen((prev) => !prev)}
                   onSave={() => { void handleSave(); }}
                   onLoad={() => { void handleLoad(); }}

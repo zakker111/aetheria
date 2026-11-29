@@ -145,13 +145,17 @@ export class AnimalSystem {
       let threat = null;
       let nearestAgent = null;
       let nearestAgentD = Infinity;
-      const nearby = world._getScan(Math.floor(a.x), Math.floor(a.y), 7);
+      const nearby = world._getScanBuckets
+        ? world._getScanBuckets(Math.floor(a.x), Math.floor(a.y), 7).agents
+        : world._getScan(Math.floor(a.x), Math.floor(a.y), 7);
       for (let j = 0; j < nearby.length; j++) {
         const ent = nearby[j];
         if (!ent || ent.type !== 'agent' || !ent.alive) continue;
-        const d2 = (ent.x - a.x) ** 2 + (ent.y - a.y) ** 2;
+        const adx = ent.x - a.x;
+        const ady = ent.y - a.y;
+        const d2 = adx * adx + ady * ady;
         if (d2 > 49) continue; // exact radius test (scan is square-bounded)
-        const d = Math.abs(ent.x - a.x) + Math.abs(ent.y - a.y);
+        const d = Math.abs(adx) + Math.abs(ady);
         if (d < nearestAgentD) { nearestAgentD = d; nearestAgent = ent; }
         const scared = a.species !== 'wolf' && d < 6 &&
           (ent.job === 'hunter' || ent.currentAction?.type === 'hunt');
@@ -173,7 +177,7 @@ export class AnimalSystem {
         const ax = threat ? threat.x : a.x + (rng.next() - 0.5);
         const ay = threat ? threat.y : a.y + (rng.next() - 0.5);
         const dx = a.x - ax, dy = a.y - ay;
-        const len = Math.hypot(dx, dy) || 1;
+        const len = Math.sqrt(dx * dx + dy * dy) || 1;
         nx = a.x + (dx / len) * a.speed * 2;
         ny = a.y + (dy / len) * a.speed * 2;
       } else if (def.hostile && tick % 2 === 0) {
@@ -182,12 +186,17 @@ export class AnimalSystem {
         if (nearestAgent && nearestAgentD < preyD && (nearestAgent.lifeStage === 'child' || nearestAgent.health < 50)) {
           prey = nearestAgent; preyD = nearestAgentD;
         }
+        let preyD2 = preyD * preyD;
+        let preyChanged = false;
         for (let j = 0; j < this.animals.length; j++) {
           const other = this.animals[j];
           if (other === a || other.species === 'wolf') continue;
-          const d = Math.hypot(other.x - a.x, other.y - a.y);
-          if (d < preyD) { prey = other; preyD = d; }
+          const odx = other.x - a.x;
+          const ody = other.y - a.y;
+          const d2 = odx * odx + ody * ody;
+          if (d2 < preyD2) { prey = other; preyD2 = d2; preyChanged = true; }
         }
+        if (preyChanged) preyD = Math.sqrt(preyD2);
         if (prey && preyD < 1.2 && a.attackCooldown <= 0) {
           a.attackCooldown = 50;
           if (prey.type === 'agent') {
@@ -205,7 +214,7 @@ export class AnimalSystem {
           }
         } else if (prey) {
           const dx = prey.x - a.x, dy = prey.y - a.y;
-          const len = Math.hypot(dx, dy) || 1;
+          const len = Math.sqrt(dx * dx + dy * dy) || 1;
           nx = a.x + (dx / len) * a.speed;
           ny = a.y + (dy / len) * a.speed;
         } else {
@@ -225,7 +234,7 @@ export class AnimalSystem {
 
         const mdx = a.migrateTargetX - a.x;
         const mdy = a.migrateTargetY - a.y;
-        const mDist = Math.hypot(mdx, mdy);
+        const mDist = Math.sqrt(mdx * mdx + mdy * mdy);
         if (mDist < 2.2) {
           a.migrateTicks = 0;
         }

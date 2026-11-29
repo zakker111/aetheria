@@ -365,6 +365,16 @@ export class CanvasRenderer {
   }
 
   destroy() {
+    if (this._terrainChunks) {
+      this._terrainChunks.clear();
+      this._terrainChunks = null;
+    }
+    if (this._terrainChunksLatest) {
+      this._terrainChunksLatest.clear();
+      this._terrainChunksLatest = null;
+    }
+    this._terrainCacheBytes = 0;
+    this._cloudSprite = null;
     if (this._unsubGodEffects) {
       this._unsubGodEffects();
       this._unsubGodEffects = null;

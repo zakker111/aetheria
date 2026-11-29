@@ -182,7 +182,8 @@ export class ReligionSystem {
      */
     getDominantFaith(settlement) {
         if (!this.simulation) return settlement?.culture?.beliefId || 'solar_creed';
-        const counts = new Map();
+        const counts = this._faithCounts || (this._faithCounts = new Map());
+        counts.clear();
         if (settlement.agentIds) {
             for (const aid of settlement.agentIds) {
                 const a = this.simulation._agentById(aid);
@@ -317,18 +318,23 @@ export class ReligionSystem {
     getNearestTemple(agent) {
         const buildings = this.worldState.buildings || [];
         let nearest = null;
-        let minDist = Infinity;
-        
-        for (const b of buildings) {
+        let minDistSq = Infinity;
+        const ax = agent.x;
+        const ay = agent.y;
+
+        for (let i = 0; i < buildings.length; i++) {
+            const b = buildings[i];
             if (this._isActiveSacredBuilding(b)) {
-                const d = distance(agent.x, agent.y, b.x, b.y);
-                if (d < minDist) {
-                    minDist = d;
+                const dx = ax - b.x;
+                const dy = ay - b.y;
+                const d2 = dx * dx + dy * dy;
+                if (d2 < minDistSq) {
+                    minDistSq = d2;
                     nearest = b;
                 }
             }
         }
-        
+
         return nearest;
     }
 
@@ -656,9 +662,10 @@ export class ReligionSystem {
      */
     checkHolyWars() {
         if (!this.simulation || !this.simulation.diplomacySystem || !this.simulation.settlementSystem) return;
-        const settlements = Array.from(this.simulation.settlementSystem.settlements.values());
+        const smap = this.simulation.settlementSystem.settlements;
+        if (smap.size < 2) return;
+        const settlements = Array.from(smap.values());
         const count = settlements.length;
-        if (count < 2) return;
 
         // Precompute each settlement's dominant faith once per tick instead of O(N^2 * agents)
         const faiths = new Array(count);

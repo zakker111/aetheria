@@ -1,6 +1,6 @@
 {
   "name": "aetheria",
-  "version": "1.0.0",
+  "version": "1.15.0",
   "description": "Aetheria - 2.5D Isometric Autonomous Civilizations & History Simulation Game in React & TypeScript",
   "license": "MIT",
   "keywords": [

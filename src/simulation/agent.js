@@ -375,8 +375,8 @@ export class Agent {
         if (wantedType) {
           const cx = Math.floor(this.x);
           const cy = Math.floor(this.y);
-          const near = typeof simulation.world._getScan === 'function'
-            ? simulation.world._getScan(cx, cy, 12)
+          const near = typeof simulation.world._getScanBuckets === 'function'
+            ? simulation.world._getScanBuckets(cx, cy, 12).resources
             : simulation.world.getEntitiesNear(cx, cy, 12);
           let consumedNode = false;
           for (let i = 0; i < near.length; i++) {
@@ -418,8 +418,9 @@ export class Agent {
 
     const dx = destX - this.x;
     const dy = destY - this.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist > 2.0 && simulation.world) {
+    const distSq = dx * dx + dy * dy;
+    if (distSq > 4.0 && simulation.world) {
+      const dist = Math.sqrt(distSq);
       const step = Math.min(dist - 1.0, this.speed * dt * 0.7);
       const nx = Math.max(1, Math.min(simulation.world.width - 2, this.x + (dx / dist) * step));
       const ny = Math.max(1, Math.min(simulation.world.height - 2, this.y + (dy / dist) * step));

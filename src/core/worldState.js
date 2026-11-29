@@ -69,8 +69,8 @@ export class WorldState {
     this._scanCache = new Map();
     this._scanBucketCache = new Map();
     this._scanEpoch = 0;
-    this._blockCols = Math.ceil(width / 8);
-    this._blockCounts = new Uint16Array(this._blockCols * Math.ceil(height / 8));
+    this._blockCols = Math.ceil(width / 4);
+    this._blockCounts = new Uint16Array(this._blockCols * Math.ceil(height / 4));
     // Sim clock is wired by Simulation after construction; used only to bound
     // cache growth across ticks (stale-by-epoch entries are pruned, never read).
     this.clock = null;
@@ -948,7 +948,8 @@ export class WorldState {
       return x >= 1 && y >= 1 && x < this.width - 1 && y < this.height - 1;
     }
     if (!this.isWalkable(x, y)) return false;
-    if (agent && this.simulation?.fortificationSystem?.isBlockedForAgent(x, y, agent)) {
+    const fort = agent ? this.simulation?.fortificationSystem : null;
+    if (fort && fort.segments && fort.segments.size > 0 && fort.isBlockedForAgent(x, y, agent)) {
       return false;
     }
     return true;
@@ -1384,7 +1385,7 @@ export class WorldState {
     }
     cell.push(entity);
     cell._sorted = false;
-    this._blockCounts[(fy >> 3) * this._blockCols + (fx >> 3)]++;
+    this._blockCounts[(fy >> 2) * this._blockCols + (fx >> 2)]++;
     // Track registration cell so updateMovedAgents() can relocate the entry
     // without scanning. Must stay in sync with every add/remove path.
     if (entity) {
@@ -1409,7 +1410,7 @@ export class WorldState {
       // scramble a sorted cell and break resume determinism.
       cell.splice(idx, 1);
       cell._sorted = false; // conservative: removal invalidates stamped order
-      const bIdx = (fy >> 3) * this._blockCols + (fx >> 3);
+      const bIdx = (fy >> 2) * this._blockCols + (fx >> 2);
       if (this._blockCounts[bIdx] > 0) this._blockCounts[bIdx]--;
     }
     if (cell.length === 0) {
@@ -1423,23 +1424,18 @@ export class WorldState {
     this.invalidateScanCache();
   }
 
-  // Batched per-tick index maintenance for moving entities. Agents drift out
-  // of their indexed tile every tick, but perception only needs approximate
-  // positions (the periodic rebuildSpatialIndex is the authority). Instead of
-  // a remove+add Map-pair per entity per tile-crossing inside moveToward, the
-  // simulation collects moved entities and flushes them here with one lookup
-  // per entity. `entity._sx/_sy` track where the entity is currently
-  // registered (stamped by addToSpatialIndex, cleared on removal).
+  // Batched per-tick index maintenance for moving entities.
   updateMovedAgents(moved) {
-    // Batch mutation: suppress per-entity cache invalidation (a moving
-    // cluster would otherwise clear the shared scan cache hundreds of times
-    // per tick, negating it entirely), then flush once after all updates.
+    if (!moved || moved.length === 0) return;
     this._suppressInvalidate = true;
+    let changed = false;
     try {
-      for (const e of moved) {
+      for (let i = 0; i < moved.length; i++) {
+        const e = moved[i];
         const nx = Math.floor(e.x);
         const ny = Math.floor(e.y);
         if (e._sx === nx && e._sy === ny) continue;
+        changed = true;
         if (e._sx !== undefined) {
           this.removeFromSpatialIndex(e._sx, e._sy, e);
         }
@@ -1447,7 +1443,7 @@ export class WorldState {
       }
     } finally {
       this._suppressInvalidate = false;
-      this.invalidateScanCache();
+      if (changed) this.invalidateScanCache();
     }
   }
 
@@ -1492,8 +1488,7 @@ export class WorldState {
   }
 
   getEntitiesNear(x, y, radius) {
-    // Single allocation grown with push (the old `push(...spread)` form
-    // re-expanded arrays per cell); bounds-clamped + 8x8 coarse block pruning
+    // Single allocation grown with push; bounds-clamped + 4x4 coarse block pruning
     // skips empty terrain blocks in O(1).
     const entities = [];
     const r = Math.max(0, radius | 0);
@@ -1504,17 +1499,17 @@ export class WorldState {
     const grid = this.spatialGrid;
     const bCounts = this._blockCounts;
     const bCols = this._blockCols;
-    const minBy = minY >> 3, maxBy = maxY >> 3;
-    const minBx = minX >> 3, maxBx = maxX >> 3;
+    const minBy = minY >> 2, maxBy = maxY >> 2;
+    const minBx = minX >> 2, maxBx = maxX >> 2;
 
     for (let by = minBy; by <= maxBy; by++) {
       const bRowOffset = by * bCols;
-      const yStart = Math.max(minY, by << 3);
-      const yEnd = Math.min(maxY, (by << 3) + 7);
+      const yStart = Math.max(minY, by << 2);
+      const yEnd = Math.min(maxY, (by << 2) + 3);
       for (let bx = minBx; bx <= maxBx; bx++) {
         if (bCounts[bRowOffset + bx] === 0) continue;
-        const xStart = Math.max(minX, bx << 3);
-        const xEnd = Math.min(maxX, (bx << 3) + 7);
+        const xStart = Math.max(minX, bx << 2);
+        const xEnd = Math.min(maxX, (bx << 2) + 3);
         for (let cy = yStart; cy <= yEnd; cy++) {
           const dy = cy - y;
           const dySq = dy * dy;
@@ -1548,33 +1543,76 @@ export class WorldState {
     return pair;
   }
 
-  // Type-partitioned canonical scan cache: partitions entities once per
-  // (tile, r) cache miss into { agents, resources, buildings, animals } and
-  // sorts each smaller bucket individually (numeric id sort avoids typeof
-  // branches in the common case) so Agent.perceive() stops immediately on cap.
+  // Type-partitioned canonical scan cache: traverses 4x4 blocks directly into
+  // { agents, resources, buildings, animals } without allocating an intermediate list.
   _getScanBuckets(x, y, r) {
     const key = ((y * this.width + x) << 6) | (r & 63);
     let buckets = this._scanBucketCache.get(key);
     if (buckets !== undefined) return buckets;
-    const cachedFull = this._scanCache.get(key);
-    const list = cachedFull !== undefined ? cachedFull : this.getEntitiesNear(x, y, r);
+
     const agents = [];
     const resources = [];
     const buildings = [];
     const animals = [];
-    for (let i = 0; i < list.length; i++) {
-      const e = list[i];
-      if (e.type === 'agent') agents.push(e);
-      else if (e.type === 'resource') resources.push(e);
-      else if (e.type === 'building') buildings.push(e);
-      else if (e.type === 'animal' && e.alive !== false) animals.push(e);
-    }
-    if (cachedFull === undefined) {
+    const cachedFull = this._scanCache.get(key);
+
+    if (cachedFull !== undefined) {
+      for (let i = 0; i < cachedFull.length; i++) {
+        const e = cachedFull[i];
+        const t = e.type;
+        if (t === 'agent') agents.push(e);
+        else if (t === 'resource') resources.push(e);
+        else if (t === 'building') buildings.push(e);
+        else if (t === 'animal' && e.alive !== false) animals.push(e);
+      }
+    } else {
+      const ir = Math.max(0, r | 0);
+      const minX = Math.max(0, x - ir), maxX = Math.min(this.width - 1, x + ir);
+      const minY = Math.max(0, y - ir), maxY = Math.min(this.height - 1, y + ir);
+      const rSq = r * r;
+      const w = this.width;
+      const grid = this.spatialGrid;
+      const bCounts = this._blockCounts;
+      const bCols = this._blockCols;
+      const minBy = minY >> 2, maxBy = maxY >> 2;
+      const minBx = minX >> 2, maxBx = maxX >> 2;
+
+      for (let by = minBy; by <= maxBy; by++) {
+        const bRowOffset = by * bCols;
+        const yStart = Math.max(minY, by << 2);
+        const yEnd = Math.min(maxY, (by << 2) + 3);
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          if (bCounts[bRowOffset + bx] === 0) continue;
+          const xStart = Math.max(minX, bx << 2);
+          const xEnd = Math.min(maxX, (bx << 2) + 3);
+          for (let cy = yStart; cy <= yEnd; cy++) {
+            const dy = cy - y;
+            const dySq = dy * dy;
+            const rowOffset = cy * w;
+            for (let cx = xStart; cx <= xEnd; cx++) {
+              const dx = cx - x;
+              if (dx * dx + dySq > rSq) continue;
+              const cell = grid[rowOffset + cx];
+              if (cell && cell.length > 0) {
+                for (let i = 0; i < cell.length; i++) {
+                  const e = cell[i];
+                  const t = e.type;
+                  if (t === 'agent') agents.push(e);
+                  else if (t === 'resource') resources.push(e);
+                  else if (t === 'building') buildings.push(e);
+                  else if (t === 'animal' && e.alive !== false) animals.push(e);
+                }
+              }
+            }
+          }
+        }
+      }
       if (agents.length > 1) agents.sort((a, b) => a.id - b.id);
       if (resources.length > 1) resources.sort(_cmpEntityId);
       if (buildings.length > 1) buildings.sort(_cmpEntityId);
       if (animals.length > 1) animals.sort(_cmpEntityId);
     }
+
     buckets = { agents, resources, buildings, animals };
     this._scanBucketCache.set(key, buckets);
     return buckets;
@@ -1586,15 +1624,63 @@ export class WorldState {
     if (this._scanBucketCache.size > 0) this._scanBucketCache.clear();
   }
 
-  // Helper methods for systems to query nearby entities
-  getNearbyAgents(x, y, radius) {
-    const entities = this.getEntitiesNear(Math.floor(x), Math.floor(y), Math.ceil(radius));
-    return entities.filter(e => e.type === 'agent' && e.alive);
+  // Helper methods for systems to query nearby entities without intermediate full-list allocations
+  _getNearbyByType(fx, fy, r, wantAgent) {
+    const out = [];
+    const ir = Math.max(0, r | 0);
+    const minX = Math.max(0, fx - ir), maxX = Math.min(this.width - 1, fx + ir);
+    const minY = Math.max(0, fy - ir), maxY = Math.min(this.height - 1, fy + ir);
+    const rSq = r * r;
+    const w = this.width;
+    const grid = this.spatialGrid;
+    const bCounts = this._blockCounts;
+    const bCols = this._blockCols;
+    const minBy = minY >> 2, maxBy = maxY >> 2;
+    const minBx = minX >> 2, maxBx = maxX >> 2;
+
+    for (let by = minBy; by <= maxBy; by++) {
+      const bRowOffset = by * bCols;
+      const yStart = Math.max(minY, by << 2);
+      const yEnd = Math.min(maxY, (by << 2) + 3);
+      for (let bx = minBx; bx <= maxBx; bx++) {
+        if (bCounts[bRowOffset + bx] === 0) continue;
+        const xStart = Math.max(minX, bx << 2);
+        const xEnd = Math.min(maxX, (bx << 2) + 3);
+        for (let cy = yStart; cy <= yEnd; cy++) {
+          const dy = cy - fy;
+          const dySq = dy * dy;
+          const rowOffset = cy * w;
+          for (let cx = xStart; cx <= xEnd; cx++) {
+            const dx = cx - fx;
+            if (dx * dx + dySq > rSq) continue;
+            const cell = grid[rowOffset + cx];
+            if (cell && cell.length > 0) {
+              if (cell.length > 1 && !cell._sorted) {
+                cell.sort(_cmpEntityId);
+                cell._sorted = true;
+              }
+              for (let i = 0; i < cell.length; i++) {
+                const e = cell[i];
+                if (wantAgent) {
+                  if (e.type === 'agent' && e.alive) out.push(e);
+                } else if (e.type === 'building') {
+                  out.push(e);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return out;
   }
-  
+
+  getNearbyAgents(x, y, radius) {
+    return this._getNearbyByType(Math.floor(x), Math.floor(y), Math.ceil(radius), true);
+  }
+
   getNearbyBuildings(x, y, radius) {
-    const entities = this.getEntitiesNear(Math.floor(x), Math.floor(y), Math.ceil(radius));
-    return entities.filter(e => e.type === 'building');
+    return this._getNearbyByType(Math.floor(x), Math.floor(y), Math.ceil(radius), false);
   }
 
   serialize() {

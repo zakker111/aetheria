@@ -18,13 +18,20 @@ export function rememberNode(agent, x, y, type, richness = 1, tick = 0) {
 }
 
 export function recallNode(agent, type, x, y, radius = 20, maxAgeTicks = 4000, now = 0) {
+  const mems = agent.spatialMemory;
+  if (!mems || mems.length === 0) return null;
   let best = null;
   let bestScore = -Infinity;
-  for (const m of agent.spatialMemory || []) {
+  const rSq = radius * radius;
+  for (let i = 0; i < mems.length; i++) {
+    const m = mems[i];
     if (type && m.type !== type) continue;
     if (now - (m.tick || 0) > maxAgeTicks) continue;
-    const d = Math.hypot(m.x - x, m.y - y);
-    if (d > radius) continue;
+    const dx = m.x - x;
+    const dy = m.y - y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > rSq) continue;
+    const d = Math.sqrt(d2);
     const score = m.richness * 10 - d + (m.tick || 0) * 1e-6;
     if (score > bestScore) {
       bestScore = score;

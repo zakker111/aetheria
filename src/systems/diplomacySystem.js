@@ -683,9 +683,28 @@ export class DiplomacySystem {
       }
     }
 
+    const relSys = this.sim.religionSystem;
+    const faiths = new Array(settlements.length);
     for (let i = 0; i < settlements.length; i++) {
+      const s = settlements[i];
+      faiths[i] = relSys?.getDominantFaith?.(s) || s.culture?.beliefId || null;
+    }
+
+    const ageSys = this.sim.civilizationAgeSystem;
+    let infraMap = null;
+    if (ageSys?.getNuclearInfrastructureStatus) {
+      infraMap = this._evalInfraCache || (this._evalInfraCache = new Map());
+      infraMap.clear();
+      for (let i = 0; i < settlements.length; i++) {
+        const s = settlements[i];
+        infraMap.set(s.id, ageSys.getNuclearInfrastructureStatus(s.id));
+      }
+    }
+
+    for (let i = 0; i < settlements.length; i++) {
+      const s1 = settlements[i];
+      const faith1 = faiths[i];
       for (let j = i + 1; j < settlements.length; j++) {
-        const s1 = settlements[i];
         const s2 = settlements[j];
         const rel = this.getRelation(s1.id, s2.id);
         if (!rel) continue;
@@ -708,7 +727,9 @@ export class DiplomacySystem {
         if ((rel.sanctionedUntil || 0) > tick) rel.score -= 0.35;
 
         // Proximity friction across regional distances
-        const dist = Math.hypot(s1.center.x - s2.center.x, s1.center.y - s2.center.y);
+        const dx = s1.center.x - s2.center.x;
+        const dy = s1.center.y - s2.center.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist < 75 && rel.status !== DIPLOMATIC_STATUS.ALLIANCE) {
           const proximityPressure = Math.max(0.16, (75 - dist) * 0.01);
           rel.score -= proximityPressure;
@@ -720,10 +741,9 @@ export class DiplomacySystem {
         const grudge = Math.max(g12, g21);
         if (grudge > 0) rel.score -= grudge * 0.09;
 
-        const faith1 = this.sim.religionSystem?.getDominantFaith?.(s1) || s1.culture?.beliefId || null;
-        const faith2 = this.sim.religionSystem?.getDominantFaith?.(s2) || s2.culture?.beliefId || null;
-        if (faith1 && faith2 && this.sim.religionSystem?.getCreedCompatibility) {
-          const compat = this.sim.religionSystem.getCreedCompatibility(faith1, faith2);
+        const faith2 = faiths[j];
+        if (faith1 && faith2 && relSys?.getCreedCompatibility) {
+          const compat = relSys.getCreedCompatibility(faith1, faith2);
           if (compat >= 0.4) rel.score += 0.14;
           else if (compat <= -0.45) rel.score -= 0.18;
         }
@@ -879,8 +899,8 @@ export class DiplomacySystem {
     if ((rel.prolifAlertCooldownUntil || 0) > tick) return false;
     if (rel.status === DIPLOMATIC_STATUS.WAR || rel.status === DIPLOMATIC_STATUS.ALLIANCE) return false;
 
-    const infra1 = this.sim.civilizationAgeSystem.getNuclearInfrastructureStatus(s1.id);
-    const infra2 = this.sim.civilizationAgeSystem.getNuclearInfrastructureStatus(s2.id);
+    const infra1 = this._evalInfraCache?.get(s1.id) || this.sim.civilizationAgeSystem.getNuclearInfrastructureStatus(s1.id);
+    const infra2 = this._evalInfraCache?.get(s2.id) || this.sim.civilizationAgeSystem.getNuclearInfrastructureStatus(s2.id);
     const atomic1 = Boolean(infra1?.hasNuclearPlant || infra1?.hasMissileSilo);
     const atomic2 = Boolean(infra2?.hasNuclearPlant || infra2?.hasMissileSilo);
     if (atomic1 === atomic2) return false; // Either neither has nuclear infra, or both already reached parity

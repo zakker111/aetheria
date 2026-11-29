@@ -1,5 +1,40 @@
 // Terrain, Sky, Water, Rivers, Roads, Bridges & Hazard Tile Rendering Pass (2.5D Isometric).
 
+const TERRAIN_CHUNK_SIZE = 16;
+const MAX_TERRAIN_CACHE_BYTES = 64 * 1024 * 1024; // 64 MB LRU budget
+
+const SHIMMER_STEPS = 8;
+const OCEAN_CHANNEL_FILLS = Array.from({ length: SHIMMER_STEPS }, (_, i) => {
+  const s = (i + 0.5) / SHIMMER_STEPS;
+  return `rgba(24, 144, 210, ${(0.72 + 0.12 * s).toFixed(3)})`;
+});
+const OCEAN_STILL_FILLS = Array.from({ length: SHIMMER_STEPS }, (_, i) => {
+  const s = (i + 0.5) / SHIMMER_STEPS;
+  return `rgba(14, 116, 184, ${(0.72 + 0.1 * s).toFixed(3)})`;
+});
+const CHANNEL_STROKES = Array.from({ length: SHIMMER_STEPS }, (_, i) => {
+  const s = (i + 0.5) / SHIMMER_STEPS;
+  return `rgba(224, 242, 254, ${(0.22 + 0.2 * s).toFixed(3)})`;
+});
+const STILL_STROKES = Array.from({ length: SHIMMER_STEPS }, (_, i) => {
+  const s = (i + 0.5) / SHIMMER_STEPS;
+  return `rgba(255, 255, 255, ${(0.28 * s).toFixed(3)})`;
+});
+const RIVER_FILLS = Array.from({ length: SHIMMER_STEPS }, (_, i) => {
+  const s = (i + 0.5) / SHIMMER_STEPS;
+  return `rgba(56, 189, 248, ${(0.65 + 0.2 * s).toFixed(3)})`;
+});
+
+const HAZARD_STEPS = 16;
+const SCORCH_FILLS = Array.from({ length: HAZARD_STEPS }, (_, i) => {
+  const a = 0.15 + (i / (HAZARD_STEPS - 1)) * 0.70;
+  return `rgba(28, 25, 23, ${a.toFixed(3)})`;
+});
+const RAD_FILLS = Array.from({ length: HAZARD_STEPS }, (_, i) => {
+  const a = 0.08 + (i / (HAZARD_STEPS - 1)) * 0.54;
+  return `rgba(132, 204, 22, ${a.toFixed(3)})`;
+});
+
 export function lerpColor(c1, c2, t) {
   const r = Math.round(c1[0] + (c2[0] - c1[0]) * t);
   const g = Math.round(c1[1] + (c2[1] - c1[1]) * t);
@@ -109,83 +144,58 @@ export function getCliffColor(r, biome, factor) {
   return cached;
 }
 
-/**
- * Renders 2.5D elevated terrain tiles, facets, slope shading, and 3D vertical drop cliffs.
- */
-export function render25DTerrain(r, minX, maxX, minY, maxY) {
+function drawTerrainTileRange(r, ctx, x0, x1, y0, y1, originX, originY, zoom, tilt, hScale) {
   const world = r.world;
-  const zoom = r.camera.zoom;
-  const ctx = r.ctx;
   const w = world.width;
   const h = world.height;
-
-  const centerX = r.canvas.width / 2;
-  const centerY = r.canvas.height / 2;
-  const canvasW = r.canvas.width;
-  const canvasH = r.canvas.height;
   const tileW = zoom * 2.8;
-  const tileH = tileW * r.camera.tilt;
+  const tileH = tileW * tilt;
   const halfW = tileW * 0.5;
   const halfH = tileH * 0.5;
-  const hFactor = zoom * r.camera.heightScale * 0.22;
-  const camX = r.camera.x;
-  const camY = r.camera.y;
+  const hFactor = zoom * hScale * 0.22;
 
-  // Loop through diagonals (x + y = d) so tiles are drawn back-to-front (Painter's algorithm)
-  const minD = minX + minY;
-  const maxD = maxX + maxY;
+  const minD = x0 + y0;
+  const maxD = x1 + y1;
 
   for (let d = minD; d <= maxD; d++) {
-    const startX = Math.max(minX, d - maxY);
-    const endX = Math.min(maxX, d - minY);
+    const startX = Math.max(x0, d - y1);
+    const endX = Math.min(x1, d - y0);
 
     for (let x = startX; x <= endX; x++) {
       const y = d - x;
-      if (y < minY || y > maxY) continue;
-
       const idx = y * w + x;
       const biome = world.biome ? world.biome[idx] : "grassland";
 
-      // 4 corner vertices in 3D: North, East, South, West
       const zN = r.getTileElevation(x, y);
       const zE = r.getTileElevation(x + 1, y);
       const zS = r.getTileElevation(x + 1, y + 1);
       const zW = r.getTileElevation(x, y + 1);
 
-      const dx0 = x - camX, dy0 = y - camY;
-      const dx1 = dx0 + 1, dy1 = dy0 + 1;
+      const dx0 = x - x0;
+      const dy0 = y - y0;
+      const dx1 = dx0 + 1;
+      const dy1 = dy0 + 1;
 
-      const pNx = centerX + (dx0 - dy0) * halfW;
-      const pNy = centerY + (dx0 + dy0) * halfH - (zN - 20) * hFactor;
+      const pNx = originX + (dx0 - dy0) * halfW;
+      const pNy = originY + (dx0 + dy0) * halfH - (zN - 20) * hFactor;
 
-      const pEx = centerX + (dx1 - dy0) * halfW;
-      const pEy = centerY + (dx1 + dy0) * halfH - (zE - 20) * hFactor;
+      const pEx = originX + (dx1 - dy0) * halfW;
+      const pEy = originY + (dx1 + dy0) * halfH - (zE - 20) * hFactor;
 
-      const pSx = centerX + (dx1 - dy1) * halfW;
-      const pSy = centerY + (dx1 + dy1) * halfH - (zS - 20) * hFactor;
+      const pSx = originX + (dx1 - dy1) * halfW;
+      const pSy = originY + (dx1 + dy1) * halfH - (zS - 20) * hFactor;
 
-      const pWx = centerX + (dx0 - dy1) * halfW;
-      const pWy = centerY + (dx0 + dy1) * halfH - (zW - 20) * hFactor;
+      const pWx = originX + (dx0 - dy1) * halfW;
+      const pWy = originY + (dx0 + dy1) * halfH - (zW - 20) * hFactor;
 
-      // Viewport bounding box culling
-      const minTileX = Math.min(pNx, pEx, pSx, pWx);
-      const maxTileX = Math.max(pNx, pEx, pSx, pWx);
-      const minTileY = Math.min(pNy, pEy, pSy, pWy);
-      const maxTileY = Math.max(pNy, pEy, pSy, pWy);
-
-      if (maxTileX < -30 || minTileX > canvasW + 30 || maxTileY < -50 || minTileY > canvasH + 30) {
-        continue;
-      }
-
-      // 1. South-West Vertical Cliff Face
-      const southZ = y + 1 < h ? r.getTileElevation(x, y + 1) : 0;
-      const southZ2 = (y + 1 < h && x + 1 < w) ? r.getTileElevation(x + 1, y + 1) : 0;
+      const southZ = y + 1 < h ? zW : 0;
+      const southZ2 = (y + 1 < h && x + 1 < w) ? zS : 0;
 
       if ((zW - southZ) >= 2 || (zS - southZ2) >= 2) {
-        const dropZ_W = Math.max(0, southZ);
-        const dropZ_S = Math.max(0, southZ2);
-        const pW_dropY = centerY + (dx0 + dy1) * halfH - (dropZ_W - 20) * hFactor;
-        const pS_dropY = centerY + (dx1 + dy1) * halfH - (dropZ_S - 20) * hFactor;
+        const dropZ_W = southZ > 0 ? southZ : 0;
+        const dropZ_S = southZ2 > 0 ? southZ2 : 0;
+        const pW_dropY = originY + (dx0 + dy1) * halfH - (dropZ_W - 20) * hFactor;
+        const pS_dropY = originY + (dx1 + dy1) * halfH - (dropZ_S - 20) * hFactor;
 
         ctx.beginPath();
         ctx.moveTo(pWx, pWy);
@@ -197,13 +207,12 @@ export function render25DTerrain(r, minX, maxX, minY, maxY) {
         ctx.fill();
       }
 
-      // 2. South-East Vertical Cliff Face
-      const eastZ = x + 1 < w ? r.getTileElevation(x + 1, y) : 0;
+      const eastZ = x + 1 < w ? zE : 0;
       if ((zE - eastZ) >= 2 || (zS - southZ2) >= 2) {
-        const dropZ_E = Math.max(0, eastZ);
-        const dropZ_S = Math.max(0, southZ2);
-        const pE_dropY = centerY + (dx1 + dy0) * halfH - (dropZ_E - 20) * hFactor;
-        const pS_dropY = centerY + (dx1 + dy1) * halfH - (dropZ_S - 20) * hFactor;
+        const dropZ_E = eastZ > 0 ? eastZ : 0;
+        const dropZ_S = southZ2 > 0 ? southZ2 : 0;
+        const pE_dropY = originY + (dx1 + dy0) * halfH - (dropZ_E - 20) * hFactor;
+        const pS_dropY = originY + (dx1 + dy1) * halfH - (dropZ_S - 20) * hFactor;
 
         ctx.beginPath();
         ctx.moveTo(pEx, pEy);
@@ -215,7 +224,6 @@ export function render25DTerrain(r, minX, maxX, minY, maxY) {
         ctx.fill();
       }
 
-      // 3. Top Surface Diamond Facet
       ctx.beginPath();
       ctx.moveTo(pNx, pNy);
       ctx.lineTo(pEx, pEy);
@@ -226,10 +234,219 @@ export function render25DTerrain(r, minX, maxX, minY, maxY) {
       const slopeX = (zE + zS) - (zN + zW);
       const slopeY = (zW + zS) - (zN + zE);
       const sunFactor = 1.0 - (slopeX * 0.008) - (slopeY * 0.008);
-      const clampedSun = Math.max(0.65, Math.min(1.35, sunFactor));
+      const clampedSun = sunFactor < 0.65 ? 0.65 : sunFactor > 1.35 ? 1.35 : sunFactor;
 
       ctx.fillStyle = getBiomeColor(r, biome, zN, clampedSun);
       ctx.fill();
+    }
+  }
+}
+
+function buildTerrainChunk(r, cx, cy, renderZoom, zKey) {
+  const world = r.world;
+  const w = world.width;
+  const h = world.height;
+  const tilt = r.camera.tilt;
+  const hScale = r.camera.heightScale;
+
+  const x0 = cx * TERRAIN_CHUNK_SIZE;
+  const y0 = cy * TERRAIN_CHUNK_SIZE;
+  const bx1 = Math.min(w - 1, x0 + TERRAIN_CHUNK_SIZE);
+  const by1 = Math.min(h - 1, y0 + TERRAIN_CHUNK_SIZE);
+
+  let minZ = 100;
+  let maxZ = 0;
+  const maxScanX = Math.min(w - 1, bx1 + 1);
+  const maxScanY = Math.min(h - 1, by1 + 1);
+  for (let sy = y0; sy <= maxScanY; sy++) {
+    for (let sx = x0; sx <= maxScanX; sx++) {
+      const z = r.getTileElevation(sx, sy);
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+  }
+
+  const tileW = renderZoom * 2.8;
+  const halfW = tileW * 0.5;
+  const halfH = halfW * tilt;
+  const hFactor = renderZoom * hScale * 0.22;
+
+  const spanX = bx1 - x0 + 1;
+  const spanY = by1 - y0 + 1;
+  const minRelX = -spanY * halfW - 2;
+  const maxRelX = spanX * halfW + 2;
+  const padTop = Math.ceil(Math.max(0, maxZ - 20) * hFactor) + 4;
+  const padBot = Math.ceil(Math.max(0, 20 - minZ) * hFactor) + 4;
+
+  const canvasW = Math.max(4, Math.ceil(maxRelX - minRelX));
+  const canvasH = Math.max(4, Math.ceil((spanX + spanY) * halfH + padTop + padBot));
+  const ox = -minRelX;
+  const oy = padTop;
+
+  const offscreen = document.createElement("canvas");
+  offscreen.width = canvasW;
+  offscreen.height = canvasH;
+  const cCtx = offscreen.getContext("2d");
+
+  drawTerrainTileRange(r, cCtx, x0, bx1, y0, by1, ox, oy, renderZoom, tilt, hScale);
+
+  const bytes = canvasW * canvasH * 4;
+  const chunkId = cy * 1024 + cx;
+  const exactKey = zKey * 1048576 + chunkId;
+  const entry = {
+    cx,
+    cy,
+    zKey,
+    zoom: renderZoom,
+    world,
+    canvas: offscreen,
+    ox,
+    oy,
+    w: canvasW,
+    h: canvasH,
+    bytes,
+    exactKey,
+  };
+
+  if (!r._terrainChunks) r._terrainChunks = new Map();
+  if (!r._terrainChunksLatest) r._terrainChunksLatest = new Map();
+  const prev = r._terrainChunks.get(exactKey);
+  if (prev) {
+    r._terrainCacheBytes = (r._terrainCacheBytes || 0) - prev.bytes;
+    r._terrainChunks.delete(exactKey);
+  }
+  r._terrainChunks.set(exactKey, entry);
+  r._terrainChunksLatest.set(chunkId, entry);
+  r._terrainCacheBytes = (r._terrainCacheBytes || 0) + bytes;
+
+  while (r._terrainCacheBytes > MAX_TERRAIN_CACHE_BYTES && r._terrainChunks.size > 1) {
+    const oldestKey = r._terrainChunks.keys().next().value;
+    const oldest = r._terrainChunks.get(oldestKey);
+    r._terrainChunks.delete(oldestKey);
+    if (oldest) {
+      r._terrainCacheBytes -= oldest.bytes;
+      const latestId = oldest.cy * 1024 + oldest.cx;
+      if (r._terrainChunksLatest.get(latestId) === oldest) {
+        r._terrainChunksLatest.delete(latestId);
+      }
+    }
+  }
+
+  return entry;
+}
+
+/**
+ * Renders 2.5D elevated terrain tiles, facets, slope shading, and 3D vertical drop cliffs.
+ * Uses 16x16 offscreen canvas chunk caching in browser environments with seamless bleed tiles.
+ */
+export function render25DTerrain(r, minX, maxX, minY, maxY) {
+  const world = r.world;
+  if (!world) return;
+  const zoom = r.camera.zoom;
+  const tilt = r.camera.tilt;
+  const hScale = r.camera.heightScale;
+
+  if (typeof document === "undefined") {
+    const centerX = r.canvas.width * 0.5;
+    const centerY = r.canvas.height * 0.5;
+    const tileW = zoom * 2.8;
+    const tileH = tileW * tilt;
+    const originX = centerX + (-r.camera.x + r.camera.y) * (tileW * 0.5);
+    const originY = centerY + (-r.camera.x - r.camera.y) * (tileH * 0.5);
+    drawTerrainTileRange(r, r.ctx, minX, maxX, minY, maxY, originX, originY, zoom, tilt, hScale);
+    return;
+  }
+
+  if (
+    r._terrainCachedWorld !== world ||
+    r._terrainCachedSeed !== world.seed ||
+    r._terrainCachedHScale !== hScale ||
+    r._terrainCachedTilt !== tilt
+  ) {
+    if (r._terrainChunks) r._terrainChunks.clear();
+    if (r._terrainChunksLatest) r._terrainChunksLatest.clear();
+    r._terrainCacheBytes = 0;
+    r._terrainCachedWorld = world;
+    r._terrainCachedSeed = world.seed;
+    r._terrainCachedHScale = hScale;
+    r._terrainCachedTilt = tilt;
+  }
+
+  const ctx = r.ctx;
+  const w = world.width;
+  const h = world.height;
+  const centerX = r.canvas.width * 0.5;
+  const centerY = r.canvas.height * 0.5;
+  const canvasW = r.canvas.width;
+  const canvasH = r.canvas.height;
+  const tileW = zoom * 2.8;
+  const halfW = tileW * 0.5;
+  const halfH = halfW * tilt;
+  const hFactor = zoom * hScale * 0.22;
+  const camX = r.camera.x;
+  const camY = r.camera.y;
+
+  const targetZoom = r.camera.targetZoom ?? zoom;
+  const isZooming = Math.abs(targetZoom - zoom) > 0.02;
+  const zKey = Math.max(4, Math.round(zoom * 4));
+  const cacheZoom = zKey * 0.25;
+
+  const minCX = Math.max(0, minX >> 4);
+  const maxCX = Math.min((w - 1) >> 4, maxX >> 4);
+  const minCY = Math.max(0, minY >> 4);
+  const maxCY = Math.min((h - 1) >> 4, maxY >> 4);
+
+  const minChunkD = minCX + minCY;
+  const maxChunkD = maxCX + maxCY;
+
+  for (let cd = minChunkD; cd <= maxChunkD; cd++) {
+    const startCX = Math.max(minCX, cd - maxCY);
+    const endCX = Math.min(maxCX, cd - minCY);
+
+    for (let cx = startCX; cx <= endCX; cx++) {
+      const cy = cd - cx;
+      const x0 = cx * TERRAIN_CHUNK_SIZE;
+      const y0 = cy * TERRAIN_CHUNK_SIZE;
+      const dx0 = x0 - camX;
+      const dy0 = y0 - camY;
+      const screenOriginX = centerX + (dx0 - dy0) * halfW;
+      const screenOriginY = centerY + (dx0 + dy0) * halfH;
+
+      // Coarse viewport bounds check before building/drawing chunk
+      const approxMinX = screenOriginX - 17 * halfW;
+      const approxMaxX = screenOriginX + 17 * halfW;
+      const approxMinY = screenOriginY - 120 * hFactor;
+      const approxMaxY = screenOriginY + 34 * halfH + 25 * hFactor;
+      if (approxMaxX < -24 || approxMinX > canvasW + 24 || approxMaxY < -24 || approxMinY > canvasH + 24) {
+        continue;
+      }
+
+      const chunkId = cy * 1024 + cx;
+      const exactKey = zKey * 1048576 + chunkId;
+      let chunk = r._terrainChunks ? r._terrainChunks.get(exactKey) : null;
+      if (chunk) {
+        // Refresh MRU position
+        r._terrainChunks.delete(exactKey);
+        r._terrainChunks.set(exactKey, chunk);
+      } else if (isZooming && r._terrainChunksLatest) {
+        chunk = r._terrainChunksLatest.get(chunkId) || null;
+      }
+      if (!chunk) {
+        chunk = buildTerrainChunk(r, cx, cy, cacheZoom, zKey);
+      }
+
+      const scale = zoom / chunk.zoom;
+      if (Math.abs(scale - 1) < 1e-4) {
+        ctx.drawImage(chunk.canvas, screenOriginX - chunk.ox, screenOriginY - chunk.oy);
+      } else {
+        ctx.drawImage(
+          chunk.canvas,
+          screenOriginX - chunk.ox * scale,
+          screenOriginY - chunk.oy * scale,
+          chunk.w * scale,
+          chunk.h * scale
+        );
+      }
     }
   }
 }
@@ -239,26 +456,31 @@ export function render25DTerrain(r, minX, maxX, minY, maxY) {
  */
 export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
   const world = r.world;
-  if (!world) return;
+  if (!world || (!world.biome && !world.riverFlow)) return;
   const ctx = r.ctx;
   const zoom = r.camera.zoom;
   const now = r._frameNow;
   const w = world.width;
   const centerX = r.canvas.width * 0.5;
   const centerY = r.canvas.height * 0.5;
+  const canvasW = r.canvas.width;
+  const canvasH = r.canvas.height;
   const tileW = zoom * 2.8;
   const halfW = tileW * 0.5;
   const halfH = halfW * r.camera.tilt;
   const hFactor = zoom * r.camera.heightScale * 0.22;
   const camX = r.camera.x;
   const camY = r.camera.y;
+  const biomes = world.biome;
+  const riverFlows = world.riverFlow;
+  const timePhase = now * 0.003;
 
   for (let y = minY; y <= maxY; y++) {
+    const rowBase = y * w;
     for (let x = minX; x <= maxX; x++) {
-      const idx = y * w + x;
-      const biome = world.biome ? world.biome[idx] : null;
-      const riverFlow = world.riverFlow ? world.riverFlow[idx] : 0;
-      const isOceanLake = biome === "water";
+      const idx = rowBase + x;
+      const isOceanLake = biomes ? biomes[idx] === "water" : false;
+      const riverFlow = riverFlows ? riverFlows[idx] : 0;
       const hasRiver = riverFlow > 0.28 && !isOceanLake;
 
       if (!isOceanLake && !hasRiver) continue;
@@ -277,6 +499,10 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
       const pWx = centerX + (dx0 - dy1) * halfW;
       const pWy = centerY + (dx0 + dy1) * halfH - dropElev;
 
+      if (pEx < -16 || pWx > canvasW + 16 || pSy < -16 || pNy > canvasH + 16) {
+        continue;
+      }
+
       ctx.beginPath();
       ctx.moveTo(pNx, pNy);
       ctx.lineTo(pEx, pEy);
@@ -284,18 +510,16 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
       ctx.lineTo(pWx, pWy);
       ctx.closePath();
 
-      const shimmer = 0.5 + 0.3 * Math.sin(now * 0.003 + x * 1.5 + y * 2.1);
+      const sinVal = Math.sin(timePhase + x * 1.5 + y * 2.1);
+      const shimmerNorm = 0.5 + 0.5 * sinVal;
+      const sIdx = shimmerNorm >= 1 ? SHIMMER_STEPS - 1 : shimmerNorm <= 0 ? 0 : (shimmerNorm * SHIMMER_STEPS) | 0;
       if (isOceanLake) {
         const isFlowingChannel = riverFlow >= 0.45;
-        ctx.fillStyle = isFlowingChannel
-          ? `rgba(24, 144, 210, ${0.72 + 0.12 * shimmer})`
-          : `rgba(14, 116, 184, ${0.72 + 0.1 * shimmer})`;
+        ctx.fillStyle = isFlowingChannel ? OCEAN_CHANNEL_FILLS[sIdx] : OCEAN_STILL_FILLS[sIdx];
         ctx.fill();
 
-        if (zoom >= 5 && (isFlowingChannel || (zoom >= 6 && shimmer > 0.65))) {
-          ctx.strokeStyle = isFlowingChannel
-            ? `rgba(224, 242, 254, ${0.22 + 0.2 * shimmer})`
-            : `rgba(255, 255, 255, ${0.28 * shimmer})`;
+        if (zoom >= 5 && (isFlowingChannel || (zoom >= 6 && sIdx >= 5))) {
+          ctx.strokeStyle = isFlowingChannel ? CHANNEL_STROKES[sIdx] : STILL_STROKES[sIdx];
           ctx.lineWidth = isFlowingChannel ? Math.max(1, zoom * 0.1) : 1;
           ctx.beginPath();
           ctx.moveTo((pNx + pWx) * 0.5, (pNy + pWy) * 0.5);
@@ -303,7 +527,7 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
           ctx.stroke();
         }
       } else if (hasRiver) {
-        ctx.fillStyle = `rgba(56, 189, 248, ${0.65 + 0.2 * shimmer})`;
+        ctx.fillStyle = RIVER_FILLS[sIdx];
         ctx.fill();
 
         if (zoom >= 5) {
@@ -325,33 +549,46 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
 export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
   const world = r.world;
   if (!world) return;
+  const bridges = world.bridgeTiles;
+  const roads = world.roadTiles;
+  const fires = world.fireTiles;
+  const scorched = world.scorchedTiles;
+  const craters = world.craterTiles;
+  const rads = world.radiationTiles;
+  if (!bridges && !roads && !fires && !scorched && !craters && !rads) return;
+
   const ctx = r.ctx;
   const zoom = r.camera.zoom;
   const w = world.width;
   const now = r._frameNow;
   const pN = r._pN, pE = r._pE, pS = r._pS, pW = r._pW, pTmp = r._pTmp;
+  const footTraffic = world.footTraffic;
+  const firePhase = now * 0.015;
+  const radPhase = now * 0.006;
 
   for (let y = minY; y <= maxY; y++) {
+    const rowBase = y * w;
     for (let x = minX; x <= maxX; x++) {
-      const idx = y * w + x;
-      const isBridge = Boolean(world.bridgeTiles && world.bridgeTiles[idx]);
-      const isRoad = Boolean(world.roadTiles && world.roadTiles[idx]);
-      const isFire = Boolean(world.fireTiles && world.fireTiles[idx] > 0);
-      const isScorched = Boolean(world.scorchedTiles && world.scorchedTiles[idx] > 0);
-      const isCrater = Boolean(world.craterTiles && world.craterTiles[idx] > 0);
-      const isRad = Boolean(world.radiationTiles && world.radiationTiles[idx] > 0);
-      if (!isBridge && !isRoad && !isFire && !isScorched && !isCrater && !isRad) continue;
+      const idx = rowBase + x;
+      const isBridge = bridges ? bridges[idx] !== 0 : false;
+      const roadTier = roads ? roads[idx] : 0;
+      const isRoad = roadTier !== 0;
+      const fireVal = fires ? fires[idx] : 0;
+      const scorchVal = scorched ? scorched[idx] : 0;
+      const craterVal = craters ? craters[idx] : 0;
+      const radVal = rads ? rads[idx] : 0;
+      if (!isBridge && !isRoad && fireVal <= 0 && scorchVal <= 0 && craterVal <= 0 && radVal <= 0) continue;
 
       const elev = r.getTileElevation(x, y);
 
-      if (isScorched) {
+      if (scorchVal > 0) {
         r.worldToScreenFast(x, y, elev, pN);
         r.worldToScreenFast(x + 1, y, elev, pE);
         r.worldToScreenFast(x + 1, y + 1, elev, pS);
         r.worldToScreenFast(x, y + 1, elev, pW);
 
-        const scorchAlpha = Math.min(0.85, (world.scorchedTiles[idx] / 255) * 0.75 + 0.15);
-        ctx.fillStyle = `rgba(28, 25, 23, ${scorchAlpha})`;
+        const sIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, ((scorchVal / 255) * (HAZARD_STEPS - 1)) | 0));
+        ctx.fillStyle = SCORCH_FILLS[sIdx];
         ctx.beginPath();
         ctx.moveTo(pN.x, pN.y);
         ctx.lineTo(pE.x, pE.y);
@@ -361,9 +598,9 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
         ctx.fill();
       }
 
-      if (isCrater) {
+      if (craterVal > 0) {
         r.worldToScreenFast(x + 0.5, y + 0.5, elev, pTmp);
-        const intensity = Math.min(1, world.craterTiles[idx] / 220);
+        const intensity = craterVal >= 220 ? 1 : craterVal / 220;
         const rx = Math.max(3, zoom * 0.72 * (0.65 + 0.35 * intensity));
         const ry = rx * 0.52;
         ctx.fillStyle = "rgba(15, 13, 12, 0.85)";
@@ -377,15 +614,16 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
         ctx.stroke();
       }
 
-      if (isRad) {
+      if (radVal > 0) {
         r.worldToScreenFast(x, y, elev, pN);
         r.worldToScreenFast(x + 1, y, elev, pE);
         r.worldToScreenFast(x + 1, y + 1, elev, pS);
         r.worldToScreenFast(x, y + 1, elev, pW);
-        const radStrength = Math.min(1, world.radiationTiles[idx] / 255);
-        const pulse = 0.75 + 0.25 * Math.sin(now * 0.006 + x * 0.9 + y * 1.1);
-        const radAlpha = Math.min(0.62, radStrength * 0.52 * pulse + 0.08);
-        ctx.fillStyle = `rgba(132, 204, 22, ${radAlpha.toFixed(3)})`;
+        const radStrength = radVal >= 255 ? 1 : radVal / 255;
+        const pulse = 0.75 + 0.25 * Math.sin(radPhase + x * 0.9 + y * 1.1);
+        const norm = Math.min(1, radStrength * pulse);
+        const rIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, (norm * (HAZARD_STEPS - 1)) | 0));
+        ctx.fillStyle = RAD_FILLS[rIdx];
         ctx.beginPath();
         ctx.moveTo(pN.x, pN.y);
         ctx.lineTo(pE.x, pE.y);
@@ -425,7 +663,6 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
           ctx.stroke();
         }
       } else if (isRoad) {
-        const roadTier = world.roadTiles ? world.roadTiles[idx] : 1;
         if (roadTier >= 2) {
           r.worldToScreenFast(x + 0.08, y + 0.08, elev, pN);
           r.worldToScreenFast(x + 0.92, y + 0.08, elev, pE);
@@ -452,7 +689,7 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
           r.worldToScreenFast(x + 0.85, y + 0.85, elev, pS);
           r.worldToScreenFast(x + 0.15, y + 0.85, elev, pW);
 
-          const traffic = world.footTraffic ? world.footTraffic[idx] : 0;
+          const traffic = footTraffic ? footTraffic[idx] : 0;
           ctx.fillStyle = traffic >= 15 ? "rgba(180, 160, 130, 0.82)" : "rgba(195, 180, 155, 0.65)";
           ctx.beginPath();
           ctx.moveTo(pN.x, pN.y);
@@ -464,23 +701,32 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
         }
       }
 
-      if (isFire) {
+      if (fireVal > 0) {
         r.worldToScreenFast(x + 0.5, y + 0.5, elev, pTmp);
-        const flicker = 0.6 + 0.4 * Math.sin(now * 0.015 + x * 3.1 + y * 4.7);
+        const flicker = 0.6 + 0.4 * Math.sin(firePhase + x * 3.1 + y * 4.7);
         const fs = Math.max(4, zoom * 0.9 * flicker);
+        const fx = pTmp.x;
+        const fy = pTmp.y;
 
         ctx.fillStyle = "rgba(40, 10, 0, 0.65)";
         ctx.beginPath();
-        ctx.ellipse(pTmp.x, pTmp.y, fs * 0.6, fs * 0.3, 0, 0, Math.PI * 2);
+        ctx.ellipse(fx, fy, fs * 0.6, fs * 0.3, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        const flameGrad = ctx.createRadialGradient(pTmp.x, pTmp.y - fs * 0.5, 0, pTmp.x, pTmp.y - fs * 0.3, fs);
-        flameGrad.addColorStop(0, "rgba(255, 240, 120, 0.95)");
-        flameGrad.addColorStop(0.4, "rgba(249, 115, 22, 0.85)");
-        flameGrad.addColorStop(1, "rgba(220, 38, 38, 0)");
-        ctx.fillStyle = flameGrad;
+        const cy = fy - fs * 0.5;
+        ctx.fillStyle = "rgba(220, 38, 38, 0.38)";
         ctx.beginPath();
-        ctx.arc(pTmp.x, pTmp.y - fs * 0.5, fs * 0.8, 0, Math.PI * 2);
+        ctx.arc(fx, cy, fs * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(249, 115, 22, 0.82)";
+        ctx.beginPath();
+        ctx.arc(fx, cy, fs * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(255, 240, 120, 0.95)";
+        ctx.beginPath();
+        ctx.arc(fx, cy, fs * 0.28, 0, Math.PI * 2);
         ctx.fill();
       }
     }

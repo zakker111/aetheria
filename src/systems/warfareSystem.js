@@ -1157,11 +1157,14 @@ export class WarfareSystem {
       return this._enemySnapshot;
     }
     const buckets = new Map(); // settlementId -> array of agents (roster order)
+    const seenBySid = new Map();
     const agentMap = this.sim.settlementSystem?.agentSettlementMap;
     for (const wb of this.warbands.values()) {
       if (!wb.active || wb.state === "destroyed") continue;
       let arr = buckets.get(wb.settlementId);
+      let seen = seenBySid.get(wb.settlementId);
       for (const sId of wb.soldiers) {
+        if (seen && seen.has(sId)) continue;
         const a = this.sim._agentById(sId);
         // Only bucket soldiers whose home settlement matches the warband's —
         // exactly the agents the old full-roster filter could return for this
@@ -1170,8 +1173,14 @@ export class WarfareSystem {
         if (!a || !a.alive) continue;
         const home = a.settlementId || (agentMap ? agentMap.get(a.id) : null);
         if (home !== wb.settlementId) continue;
-        if (!arr) buckets.set(wb.settlementId, (arr = []));
-        if (!arr.includes(a)) arr.push(a);
+        if (!arr) {
+          arr = [];
+          seen = new Set();
+          buckets.set(wb.settlementId, arr);
+          seenBySid.set(wb.settlementId, seen);
+        }
+        seen.add(sId);
+        arr.push(a);
       }
     }
     this._enemySnapshot = { tick: tickNow, buckets };

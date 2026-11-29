@@ -7,6 +7,19 @@ function tickOf(simulation) {
   return (simulation && simulation.clock && simulation.clock.tick) || 0;
 }
 
+export function targetKeyOfXY(x, y) {
+  return -(((Math.floor(y) + 1024) << 16) + (Math.floor(x) + 1024) + 1);
+}
+
+export function targetKeyOf(t) {
+  if (!t) return null;
+  if (t.id != null) return t.id;
+  if (typeof t.x === "number" && typeof t.y === "number") {
+    return targetKeyOfXY(t.x, t.y);
+  }
+  return null;
+}
+
 function formatFullName(agent) {
   if (!agent) return "Unknown";
   const base = agent.surname && !String(agent.name || "").includes(agent.surname)
@@ -1278,7 +1291,7 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
         }
 
         agent.path = [{ x: targetX, y: targetY }];
-        agent._pathGoalKey = `${Math.floor(targetX)},${Math.floor(targetY)}`;
+        agent._pathGoalKey = targetKeyOfXY(targetX, targetY);
       }
 
       if (agent.path && agent.path.length > 0) {
@@ -1309,15 +1322,33 @@ function canStepTile(tx, ty, world, agent, isFlyingUnit) {
 function hasClearLineOfSight(x0, y0, x1, y1, world, agent, isFlyingUnit) {
   const dx = x1 - x0;
   const dy = y1 - y0;
-  const dist = Math.hypot(dx, dy);
-  if (dist <= 1.2) return true;
-  const maxCheck = Math.min(dist, 24);
+  const distSq = dx * dx + dy * dy;
+  if (distSq <= 1.44) return true;
+  const dist = Math.sqrt(distSq);
+  const maxCheck = dist < 24 ? dist : 24;
   const steps = Math.ceil(maxCheck / 0.75);
+  const scale = (maxCheck / dist) / steps;
+  const W = world.width;
+  const H = world.height;
+  const fort = world.simulation?.fortificationSystem;
+  const hasWalls = Boolean(fort && fort.segments && fort.segments.size > 0);
+  const biome = !isFlyingUnit && !hasWalls && !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
+  const water = biome ? world.waterLevel : null;
+  const bridge = biome ? world.bridgeTiles : null;
   for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const px = Math.floor(x0 + dx * (maxCheck / dist) * t);
-    const py = Math.floor(y0 + dy * (maxCheck / dist) * t);
-    if (!canStepTile(px, py, world, agent, isFlyingUnit)) return false;
+    const f = i * scale;
+    const px = Math.floor(x0 + dx * f);
+    const py = Math.floor(y0 + dy * f);
+    if (biome && water) {
+      if (px < 1 || py < 1 || px >= W - 1 || py >= H - 1) return false;
+      const idx = py * W + px;
+      if (!(bridge && bridge[idx] === 1)) {
+        const b = biome[idx];
+        if (b === undefined || b === "mountain" || b === "water" || b === "deep_water" || water[idx] > 0.3) return false;
+      }
+    } else if (!canStepTile(px, py, world, agent, isFlyingUnit)) {
+      return false;
+    }
   }
   return true;
 }
@@ -1377,7 +1408,9 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
 
   const startKey = sy * W + sx;
   const goalKey = gy * W + gx;
-  const startH = Math.hypot(gx - sx, gy - sy);
+  const sdx = gx - sx;
+  const sdy = gy - sy;
+  const startH = Math.sqrt(sdx * sdx + sdy * sdy);
 
   seenStamp[startKey] = stamp;
   gScore[startKey] = 0;
@@ -1391,6 +1424,13 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
   let bestDist = startH;
   let expansions = 0;
   const maxExpansions = 260;
+
+  const fort = world.simulation?.fortificationSystem;
+  const hasWalls = Boolean(fort && fort.segments && fort.segments.size > 0);
+  const fastBiome = !hasWalls && !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
+  const fastWater = fastBiome ? world.waterLevel : null;
+  const fastBridge = fastBiome ? world.bridgeTiles : null;
+  const roadTiles = world.roadTiles;
   const hasIsRoad = typeof world.isRoad === "function";
 
   while (heapLen > 0 && expansions < maxExpansions) {
@@ -1428,17 +1468,33 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
     closedStamp[ck] = stamp;
     expansions++;
 
-    const cx = ck % W;
     const cy = (ck / W) | 0;
-    const distToGoal = Math.hypot(gx - cx, gy - cy);
+    const cx = ck - cy * W;
+    const gdx = gx - cx;
+    const gdy = gy - cy;
+    const distSqToGoal = gdx * gdx + gdy * gdy;
+    const distToGoal = Math.sqrt(distSqToGoal);
     if (distToGoal < bestDist) {
       bestDist = distToGoal;
       bestKey = ck;
     }
 
-    if (ck === goalKey || (distToGoal <= 1.5 && canStepTile(cx, cy, world, agent, false))) {
+    if (ck === goalKey) {
       bestKey = ck;
       break;
+    }
+    if (distSqToGoal <= 2.25) {
+      let curOk;
+      if (fastBiome && fastWater) {
+        if (fastBridge && fastBridge[ck] === 1) curOk = true;
+        else {
+          const cb = fastBiome[ck];
+          curOk = cb !== undefined && cb !== "mountain" && cb !== "water" && cb !== "deep_water" && !(fastWater[ck] > 0.3);
+        }
+      } else {
+        curOk = canStepTile(cx, cy, world, agent, false);
+      }
+      if (curOk) { bestKey = ck; break; }
     }
 
     const cg = gScore[ck];
@@ -1446,15 +1502,25 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
     let cardPass0 = -1, cardPass1 = -1, cardPass2 = -1, cardPass3 = -1;
 
     for (let d = 0; d < 8; d++) {
-      const dx = ASTAR_DIRS[d][0];
-      const dy = ASTAR_DIRS[d][1];
+      const dir = ASTAR_DIRS[d];
+      const dx = dir[0];
+      const dy = dir[1];
       const nx = cx + dx;
       const ny = cy + dy;
       if (nx < minX || nx > maxX || ny < minY || ny > maxY) continue;
       const nk = ny * W + nx;
       if (closedStamp[nk] === stamp) continue;
 
-      const pass = canStepTile(nx, ny, world, agent, false);
+      let pass;
+      if (fastBiome && fastWater) {
+        if (fastBridge && fastBridge[nk] === 1) pass = true;
+        else {
+          const b = fastBiome[nk];
+          pass = b !== undefined && b !== "mountain" && b !== "water" && b !== "deep_water" && !(fastWater[nk] > 0.3);
+        }
+      } else {
+        pass = canStepTile(nx, ny, world, agent, false);
+      }
       if (d === 0) cardPass0 = pass ? 1 : 0;
       else if (d === 1) cardPass1 = pass ? 1 : 0;
       else if (d === 2) cardPass2 = pass ? 1 : 0;
@@ -1474,13 +1540,15 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
         }
       }
 
-      const roadMul = (hasIsRoad && world.isRoad(nx, ny)) ? 0.72 : 1.0;
-      const tentativeG = cg + ASTAR_DIRS[d][2] * roadMul;
+      const roadMul = roadTiles ? (roadTiles[nk] > 0 ? 0.72 : 1.0) : ((hasIsRoad && world.isRoad(nx, ny)) ? 0.72 : 1.0);
+      const tentativeG = cg + dir[2] * roadMul;
       if (seenStamp[nk] !== stamp || tentativeG < gScore[nk]) {
         cameFrom[nk] = ck;
         gScore[nk] = tentativeG;
         seenStamp[nk] = stamp;
-        const h = Math.hypot(gx - nx, gy - ny);
+        const hx = gx - nx;
+        const hy = gy - ny;
+        const h = Math.sqrt(hx * hx + hy * hy);
         const nf = tentativeG + h * 1.15;
         if (heapLen < _astarHeapK.length) {
           let i = heapLen++;
@@ -1506,8 +1574,8 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
   let cur = bestKey;
   let guard = 0;
   while (cur !== -1 && cur !== startKey && guard++ < 120) {
-    const px = cur % W;
     const py = (cur / W) | 0;
+    const px = cur - py * W;
     rev.push({ x: px + 0.5, y: py + 0.5 });
     cur = cameFrom[cur];
   }
@@ -1519,13 +1587,29 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
 function recordBlockedTarget(agent, target, world) {
   if (!target) return;
   const tickNow = world?.simulation?.clock?.tick ?? agent?.sim?.clock?.tick ?? world?.clock?.tick ?? 0;
-  const key = target.id != null ? `id:${target.id}` : `xy:${Math.floor(target.x)},${Math.floor(target.y)}`;
-  if (!Array.isArray(agent._blockedTargets)) agent._blockedTargets = [];
-  // Prune expired
-  agent._blockedTargets = agent._blockedTargets.filter(b => b && b.untilTick > tickNow);
-  if (!agent._blockedTargets.some(b => b.key === key)) {
-    agent._blockedTargets.push({ key, untilTick: tickNow + 45 });
-    if (agent._blockedTargets.length > 8) agent._blockedTargets.shift();
+  const key = targetKeyOf(target);
+  if (key == null) return;
+  let list = agent._blockedTargets;
+  if (!Array.isArray(list)) {
+    agent._blockedTargets = [{ key, untilTick: tickNow + 45 }];
+    return;
+  }
+  let writeIdx = 0;
+  let found = false;
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    if (b && b.untilTick > tickNow) {
+      if (b.key === key) {
+        b.untilTick = tickNow + 45;
+        found = true;
+      }
+      list[writeIdx++] = b;
+    }
+  }
+  list.length = writeIdx;
+  if (!found) {
+    list.push({ key, untilTick: tickNow + 45 });
+    if (list.length > 8) list.shift();
   }
 }
 
@@ -1555,8 +1639,8 @@ export function moveToward(agent, target, world, speedBoost = 1) {
     }
   }
 
-  const goalKey = target.id != null ? `id:${target.id}` : `${Math.floor(target.x)},${Math.floor(target.y)}`;
-  if (agent._pathGoalKey && agent._pathGoalKey !== goalKey) {
+  const goalKey = targetKeyOf(target);
+  if (agent._pathGoalKey != null && agent._pathGoalKey !== goalKey) {
     agent.path = null;
     agent._pathGoalKey = null;
     agent._oscillateCount = 0;
@@ -1565,8 +1649,14 @@ export function moveToward(agent, target, world, speedBoost = 1) {
   // Follow cached A* waypoints when present (non-flying)
   let steerTarget = target;
   if (!isFlyingUnit && Array.isArray(agent.path) && agent.path.length > 0 && agent._pathGoalKey === goalKey) {
-    while (agent.path.length > 0 && Math.hypot(agent.path[0].x - agent.x, agent.path[0].y - agent.y) < 0.75) {
-      agent.path.shift();
+    while (agent.path.length > 0) {
+      const wdx = agent.path[0].x - agent.x;
+      const wdy = agent.path[0].y - agent.y;
+      if (wdx * wdx + wdy * wdy < 0.5625) {
+        agent.path.shift();
+      } else {
+        break;
+      }
     }
     if (agent.path.length > 0) {
       steerTarget = agent.path[0];
@@ -1578,17 +1668,21 @@ export function moveToward(agent, target, world, speedBoost = 1) {
 
   const dx = steerTarget.x - agent.x;
   const dy = steerTarget.y - agent.y;
-  const dist = Math.hypot(dx, dy);
+  const distSq = dx * dx + dy * dy;
 
-  if (dist <= 0.1) {
+  if (distSq <= 0.01) {
     agent.path = null;
     agent._pathGoalKey = null;
     return;
   }
+  const dist = Math.sqrt(distSq);
 
-  const step = Math.min(dist, effectiveSpeed);
-  let newX = Math.max(1, Math.min(world.width - 1.1, agent.x + (dx / dist) * step));
-  let newY = Math.max(1, Math.min(world.height - 1.1, agent.y + (dy / dist) * step));
+  const step = dist < effectiveSpeed ? dist : effectiveSpeed;
+  const invDist = 1 / dist;
+  const maxW = world.width - 1.1;
+  const maxH = world.height - 1.1;
+  const newX = Math.max(1, Math.min(maxW, agent.x + dx * invDist * step));
+  const newY = Math.max(1, Math.min(maxH, agent.y + dy * invDist * step));
   const newTileX = Math.floor(newX);
   const newTileY = Math.floor(newY);
   const W = world.width;
@@ -1638,10 +1732,10 @@ export function moveToward(agent, target, world, speedBoost = 1) {
         const wp = astarPath[0];
         const wdx = wp.x - agent.x;
         const wdy = wp.y - agent.y;
-        const wd = Math.hypot(wdx, wdy) || 1;
-        const wStep = Math.min(wd, effectiveSpeed);
-        const wx = Math.max(1, Math.min(world.width - 1.1, agent.x + (wdx / wd) * wStep));
-        const wy = Math.max(1, Math.min(world.height - 1.1, agent.y + (wdy / wd) * wStep));
+        const wd = Math.sqrt(wdx * wdx + wdy * wdy) || 1;
+        const wStep = wd < effectiveSpeed ? wd : effectiveSpeed;
+        const wx = Math.max(1, Math.min(maxW, agent.x + (wdx / wd) * wStep));
+        const wy = Math.max(1, Math.min(maxH, agent.y + (wdy / wd) * wStep));
         const wtx = Math.floor(wx);
         const wty = Math.floor(wy);
         if (canStepTile(wtx, wty, world, agent, false)) {
@@ -1652,35 +1746,56 @@ export function moveToward(agent, target, world, speedBoost = 1) {
     }
   }
 
-  // Fallback gate + perpendicular tangent sidestep
+  // Fallback gate + perpendicular tangent sidestep (zero-alloc candidate checks)
+  let moved = false;
   const fort = world.simulation?.fortificationSystem;
-  const blockingSeg = fort?.getSegmentAt?.(newTileX, newTileY);
-  const candidates = [];
-  if (blockingSeg && blockingSeg.state !== "breach" && blockingSeg.settlementId && !fort.isHostileAgentToSettlement(agent, blockingSeg.settlementId)) {
-    const gate = fort.getNearestGateOrBreach(agent.x, agent.y, blockingSeg.settlementId);
-    if (gate) {
-      const gdx = (gate.x + 0.5) - agent.x;
-      const gdy = (gate.y + 0.5) - agent.y;
-      const gd = Math.hypot(gdx, gdy) || 1;
-      candidates.push({ x: agent.x + (gdx / gd) * step, y: agent.y + (gdy / gd) * step });
+  if (fort && fort.segments && fort.segments.size > 0) {
+    const blockingSeg = fort.getSegmentAt?.(newTileX, newTileY);
+    if (blockingSeg && blockingSeg.state !== "breach" && blockingSeg.settlementId && !fort.isHostileAgentToSettlement(agent, blockingSeg.settlementId)) {
+      const gate = fort.getNearestGateOrBreach(agent.x, agent.y, blockingSeg.settlementId);
+      if (gate) {
+        const gdx = (gate.x + 0.5) - agent.x;
+        const gdy = (gate.y + 0.5) - agent.y;
+        const gd = Math.sqrt(gdx * gdx + gdy * gdy) || 1;
+        const cx = Math.max(1, Math.min(maxW, agent.x + (gdx / gd) * step));
+        const cy = Math.max(1, Math.min(maxH, agent.y + (gdy / gd) * step));
+        const tx = Math.floor(cx);
+        const ty = Math.floor(cy);
+        if (canStepTile(tx, ty, world, agent, isFlyingUnit)) {
+          commitStep(cx, cy, tx, ty);
+          moved = true;
+        }
+      }
     }
   }
-  candidates.push(
-    { x: agent.x + (-dy / dist) * step * 0.75, y: agent.y + (dx / dist) * step * 0.75 },
-    { x: agent.x + (dy / dist) * step * 0.75, y: agent.y + (-dx / dist) * step * 0.75 },
-    { x: agent.x + Math.sign(world.width / 2 - agent.x) * step * 0.6, y: agent.y + Math.sign(world.height / 2 - agent.y) * step * 0.6 }
-  );
 
-  let moved = false;
-  for (const cand of candidates) {
-    const clampedX = Math.max(1, Math.min(world.width - 1.1, cand.x));
-    const clampedY = Math.max(1, Math.min(world.height - 1.1, cand.y));
-    const tileX = Math.floor(clampedX);
-    const tileY = Math.floor(clampedY);
-    if (canStepTile(tileX, tileY, world, agent, isFlyingUnit)) {
-      commitStep(clampedX, clampedY, tileX, tileY);
+  if (!moved) {
+    const perpScale = invDist * step * 0.75;
+    let cx = Math.max(1, Math.min(maxW, agent.x - dy * perpScale));
+    let cy = Math.max(1, Math.min(maxH, agent.y + dx * perpScale));
+    let tx = Math.floor(cx);
+    let ty = Math.floor(cy);
+    if (canStepTile(tx, ty, world, agent, isFlyingUnit)) {
+      commitStep(cx, cy, tx, ty);
       moved = true;
-      break;
+    } else {
+      cx = Math.max(1, Math.min(maxW, agent.x + dy * perpScale));
+      cy = Math.max(1, Math.min(maxH, agent.y - dx * perpScale));
+      tx = Math.floor(cx);
+      ty = Math.floor(cy);
+      if (canStepTile(tx, ty, world, agent, isFlyingUnit)) {
+        commitStep(cx, cy, tx, ty);
+        moved = true;
+      } else {
+        cx = Math.max(1, Math.min(maxW, agent.x + Math.sign(world.width * 0.5 - agent.x) * step * 0.6));
+        cy = Math.max(1, Math.min(maxH, agent.y + Math.sign(world.height * 0.5 - agent.y) * step * 0.6));
+        tx = Math.floor(cx);
+        ty = Math.floor(cy);
+        if (canStepTile(tx, ty, world, agent, isFlyingUnit)) {
+          commitStep(cx, cy, tx, ty);
+          moved = true;
+        }
+      }
     }
   }
 

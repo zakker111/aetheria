@@ -1,77 +1,110 @@
 // Map Overlays, Territories, Diplomacy Lines, Warbands, Monuments, Combat FX & Atmosphere Pass.
 
+const _rgbaCache = new Map();
+
 export function hexToRgba(hex, alpha) {
   if (typeof hex !== "string" || !hex.startsWith("#")) return `rgba(239, 68, 68, ${alpha})`;
+  const key = `${hex}_${alpha}`;
+  let cached = _rgbaCache.get(key);
+  if (cached) return cached;
   let h = hex.slice(1);
-  if (h.length === 3) h = h.split("").map(c => c + c).join("");
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
   const cr = parseInt(h.slice(0, 2), 16) || 239;
   const cg = parseInt(h.slice(2, 4), 16) || 68;
   const cb = parseInt(h.slice(4, 6), 16) || 68;
-  return `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
+  cached = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
+  if (_rgbaCache.size > 512) _rgbaCache.clear();
+  _rgbaCache.set(key, cached);
+  return cached;
 }
 
 export function renderSettlementTerritories(r) {
-  if (!r.simulation?.settlementSystem?.settlements) return;
+  const settlements = r.simulation?.settlementSystem?.settlements;
+  if (!settlements || settlements.size === 0) return;
   const ctx = r.ctx;
-  for (const s of r.simulation.settlementSystem.settlements.values()) {
+  const is25D = r.camera.is25D;
+  const radScale = is25D ? r.camera.zoom * 1.4 : r.camera.zoom;
+
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  ctx.font = "bold 11px sans-serif";
+  ctx.textAlign = "center";
+
+  for (const s of settlements.values()) {
     if (!s.center) continue;
     const screen = r.worldToScreen(s.center.x, s.center.y);
-    const rad = (s.radius || 8) * (r.camera.is25D ? r.camera.zoom * 1.4 : r.camera.zoom);
+    const rad = (s.radius || 8) * radScale;
 
-    ctx.save();
     const isRuined = Boolean(s.ruined || s.tier === "Ruins" || s.status === "ruined");
     ctx.strokeStyle = isRuined ? "rgba(148, 163, 184, 0.45)" : (s.factionColor || "rgba(251, 191, 36, 0.45)");
-    ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
     ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.setLineDash([]);
-    ctx.fillStyle = isRuined ? "rgba(30, 25, 25, 0.9)" : "rgba(15, 23, 42, 0.85)";
-    ctx.font = "bold 11px sans-serif";
-    ctx.textAlign = "center";
     const popCount = s.population ?? (s.agentIds ? s.agentIds.size : (s.agents?.length || 0));
     const tierIcon = s.tierIcon || "🏰";
-    const txt = isRuined
-      ? `🏚️ ${s.name || "Ruins"} (Abandoned)`
-      : `${tierIcon} ${s.name || "Settlement"} (Pop ${popCount})`;
-    const w = ctx.measureText(txt).width + 16;
-    const plaqueY = r.camera.is25D ? screen.y - rad - 20 : screen.y - Math.min(rad, 42) - 22;
-    ctx.fillRect(screen.x - w / 2, plaqueY, w, 22);
+    const sName = s.name || (isRuined ? "Ruins" : "Settlement");
+    if (
+      s._plaquePop !== popCount ||
+      s._plaqueName !== sName ||
+      s._plaqueIcon !== tierIcon ||
+      s._plaqueRuined !== isRuined
+    ) {
+      s._plaquePop = popCount;
+      s._plaqueName = sName;
+      s._plaqueIcon = tierIcon;
+      s._plaqueRuined = isRuined;
+      s._plaqueTxt = isRuined
+        ? `🏚️ ${sName} (Abandoned)`
+        : `${tierIcon} ${sName} (Pop ${popCount})`;
+      s._plaqueW = ctx.measureText(s._plaqueTxt).width + 16;
+    }
+
+    const txt = s._plaqueTxt;
+    const w = s._plaqueW;
+    const plaqueY = is25D ? screen.y - rad - 20 : screen.y - Math.min(rad, 42) - 22;
+    ctx.fillStyle = isRuined ? "rgba(30, 25, 25, 0.9)" : "rgba(15, 23, 42, 0.85)";
+    ctx.fillRect(screen.x - w * 0.5, plaqueY, w, 22);
     ctx.strokeStyle = isRuined ? "#64748b" : (s.factionColor || "#f59e0b");
-    ctx.strokeRect(screen.x - w / 2, plaqueY, w, 22);
+    ctx.strokeRect(screen.x - w * 0.5, plaqueY, w, 22);
     ctx.fillStyle = isRuined ? "#cbd5e1" : "#f8fafc";
     ctx.fillText(txt, screen.x, plaqueY + 14);
-    ctx.restore();
   }
+  ctx.restore();
 }
 
 export function renderDiplomacyLines(r) {
   if (!r.simulation?.diplomacySystem || !r.simulation?.settlementSystem) return;
   const relations = r.simulation.diplomacySystem.relations;
   const settlements = r.simulation.settlementSystem.settlements;
-  if (!relations) return;
+  if (!relations || relations.size === 0) return;
 
+  const ctx = r.ctx;
+  let saved = false;
   for (const rel of relations.values()) {
     if (rel.status === "peace" && rel.score < 80) continue;
     const s1 = settlements.get(rel.settlementA);
     const s2 = settlements.get(rel.settlementB);
     if (!s1?.center || !s2?.center) continue;
 
+    if (!saved) {
+      ctx.save();
+      ctx.setLineDash([8, 6]);
+      saved = true;
+    }
     const p1 = r.worldToScreen(s1.center.x, s1.center.y);
     const p2 = r.worldToScreen(s2.center.x, s2.center.y);
 
-    r.ctx.save();
-    r.ctx.strokeStyle = rel.status === "war" ? "#ef4444" : "#22c55e";
-    r.ctx.lineWidth = rel.status === "war" ? 2.5 : 1.5;
-    r.ctx.setLineDash([8, 6]);
-    r.ctx.beginPath();
-    r.ctx.moveTo(p1.x, p1.y);
-    r.ctx.lineTo(p2.x, p2.y);
-    r.ctx.stroke();
-    r.ctx.restore();
+    ctx.strokeStyle = rel.status === "war" ? "#ef4444" : "#22c55e";
+    ctx.lineWidth = rel.status === "war" ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
   }
+  if (saved) ctx.restore();
 }
 
 export function renderWarbandMarkers(r) {
@@ -290,18 +323,23 @@ export function renderCombatEffects(r) {
     } else if (eff.type === "explosion" || eff.type === "bomb_blast") {
       const isBomb = eff.type === "bomb_blast";
       const blastR = (isBomb ? 14 : 10) + progress * (isBomb ? 34 : 26);
-      const grad = ctx.createRadialGradient(screen.x, screen.y - 4, 0, screen.x, screen.y - 4, blastR);
-      grad.addColorStop(0, "rgba(255, 251, 235, 0.95)");
-      grad.addColorStop(0.4, isBomb ? "rgba(239, 68, 68, 0.85)" : "rgba(249, 115, 22, 0.78)");
-      grad.addColorStop(1, "rgba(127, 29, 29, 0)");
-      ctx.fillStyle = grad;
+      const ey = screen.y - 4;
+      ctx.fillStyle = isBomb ? "rgba(239, 68, 68, 0.48)" : "rgba(249, 115, 22, 0.45)";
       ctx.beginPath();
-      ctx.arc(screen.x, screen.y - 4, blastR, 0, Math.PI * 2);
+      ctx.arc(screen.x, ey, blastR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isBomb ? "rgba(239, 68, 68, 0.85)" : "rgba(249, 115, 22, 0.78)";
+      ctx.beginPath();
+      ctx.arc(screen.x, ey, blastR * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255, 251, 235, 0.95)";
+      ctx.beginPath();
+      ctx.arc(screen.x, ey, blastR * 0.25, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = isBomb ? "rgba(248, 113, 113, 0.7)" : "rgba(251, 146, 60, 0.6)";
       ctx.lineWidth = isBomb ? 2.2 : 1.5;
       ctx.beginPath();
-      ctx.arc(screen.x, screen.y - 4, blastR * 1.15, 0, Math.PI * 2);
+      ctx.arc(screen.x, ey, blastR * 1.15, 0, Math.PI * 2);
       ctx.stroke();
     } else if (eff.type === "air_strafing") {
       const pFrom = (eff.fromX !== undefined && eff.fromY !== undefined) ? r.worldToScreen(eff.fromX, eff.fromY) : screen;
@@ -417,12 +455,35 @@ export function renderCombatEffects(r) {
   ctx.restore();
 }
 
+function getCloudSprite(r) {
+  if (r._cloudSprite) return r._cloudSprite;
+  if (typeof document === "undefined") return null;
+  const sprite = document.createElement("canvas");
+  sprite.width = 128;
+  sprite.height = 128;
+  const sCtx = sprite.getContext("2d");
+  const grad = sCtx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, "rgba(255, 255, 255, 1)");
+  grad.addColorStop(0.7, "rgba(240, 245, 255, 0.8)");
+  grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+  sCtx.fillStyle = grad;
+  sCtx.beginPath();
+  sCtx.arc(64, 64, 64, 0, Math.PI * 2);
+  sCtx.fill();
+  r._cloudSprite = sprite;
+  return sprite;
+}
+
 export function renderClouds(r) {
   const ctx = r.ctx;
   const dtFactor = Math.min(3, (r._frameDtSec || 0.01667) * 60);
   const screen = r._pN;
   const ground = r._pE;
-  for (const c of r.clouds) {
+  const zoom = r.camera.zoom;
+  const sprite = getCloudSprite(r);
+
+  for (let i = 0; i < r.clouds.length; i++) {
+    const c = r.clouds[i];
     if (!r._isFrozen) {
       c.x += c.speed * dtFactor;
       if (c.x > r.world.width + 30) c.x = -30;
@@ -430,20 +491,24 @@ export function renderClouds(r) {
 
     r.worldToScreenFast(c.x, c.y, 120, screen);
     r.worldToScreenFast(c.x, c.y, 25, ground);
+    const rad = c.size * zoom * 0.4;
 
-    ctx.fillStyle = `rgba(0, 0, 0, ${c.opacity * 0.4})`;
+    ctx.fillStyle = `rgba(0, 0, 0, ${(c.opacity * 0.4).toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(ground.x, ground.y, c.size * r.camera.zoom * 0.35, c.size * r.camera.zoom * 0.18, 0, 0, Math.PI * 2);
+    ctx.ellipse(ground.x, ground.y, c.size * zoom * 0.35, c.size * zoom * 0.18, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const grad = ctx.createRadialGradient(screen.x, screen.y, 0, screen.x, screen.y, c.size * r.camera.zoom * 0.4);
-    grad.addColorStop(0, `rgba(255, 255, 255, ${c.opacity})`);
-    grad.addColorStop(0.7, `rgba(240, 245, 255, ${c.opacity * 0.8})`);
-    grad.addColorStop(1, "rgba(255, 255, 255, 0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(screen.x, screen.y, c.size * r.camera.zoom * 0.4, 0, Math.PI * 2);
-    ctx.fill();
+    if (sprite) {
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = c.opacity;
+      ctx.drawImage(sprite, screen.x - rad, screen.y - rad, rad * 2, rad * 2);
+      ctx.globalAlpha = prevAlpha;
+    } else {
+      ctx.fillStyle = `rgba(240, 245, 255, ${c.opacity})`;
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y, rad * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 }
 
@@ -621,6 +686,12 @@ export function renderSpectralSpirits(r) {
   const zoom = r.camera.zoom;
   const now = r._frameNow;
 
+  ctx.save();
+  if (zoom >= 9) {
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "center";
+  }
+
   for (let i = 0; i < spirits.length; i++) {
     const sp = spirits[i];
     if (!sp) continue;
@@ -631,14 +702,14 @@ export function renderSpectralSpirits(r) {
     const hoverY = screen.y - Math.max(8, zoom * 0.55) + Math.sin(now * 0.005 + (sp.id || i)) * 4;
     const rad = Math.max(5, zoom * 0.42);
 
-    ctx.save();
-    const glow = ctx.createRadialGradient(screen.x, hoverY, 1, screen.x, hoverY, rad * 2.2);
-    glow.addColorStop(0, "rgba(103, 232, 249, 0.72)");
-    glow.addColorStop(0.55, "rgba(167, 139, 250, 0.32)");
-    glow.addColorStop(1, "rgba(56, 189, 248, 0)");
-    ctx.fillStyle = glow;
+    ctx.fillStyle = "rgba(167, 139, 250, 0.24)";
     ctx.beginPath();
-    ctx.arc(screen.x, hoverY, rad * 2.2, 0, Math.PI * 2);
+    ctx.arc(screen.x, hoverY, rad * 2.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(103, 232, 249, 0.48)";
+    ctx.beginPath();
+    ctx.arc(screen.x, hoverY, rad * 1.15, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = "rgba(224, 242, 254, 0.88)";
@@ -653,11 +724,9 @@ export function renderSpectralSpirits(r) {
     ctx.fill();
 
     if (zoom >= 9 && sp.name) {
-      ctx.font = "bold 10px sans-serif";
-      ctx.textAlign = "center";
       ctx.fillStyle = "rgba(186, 230, 253, 0.95)";
       ctx.fillText(`👻 ${sp.name}`, screen.x, hoverY - rad * 1.1);
     }
-    ctx.restore();
   }
+  ctx.restore();
 }
