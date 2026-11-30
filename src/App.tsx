@@ -39,7 +39,35 @@ import {
   ToolType,
   SettlementSummary,
   InspectedEntityData,
+  WorldConfig,
 } from './types';
+
+const DEFAULT_WORLD_CONFIG: WorldConfig = {
+  seedInput: '',
+  width: 160,
+  height: 160,
+  terrainProfile: 'continents',
+  resourceRichness: 'balanced',
+  startingSettlements: 3,
+  disastersEnabled: true,
+};
+
+function resolveNumericSeed(seedInput: string): number {
+  const trimmed = String(seedInput || '').trim();
+  if (!trimmed) {
+    return Math.max(1, Date.now() % 2147483647);
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed) >>> 0;
+    return parsed > 0 ? parsed : 1;
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < trimmed.length; i++) {
+    hash ^= trimmed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) || 1;
+}
 
 const GuideModal = lazy(() => import('./components/GuideModal'));
 const CivilizationModal = lazy(() => import('./components/CivilizationModal'));
@@ -67,6 +95,8 @@ export const App: React.FC = () => {
   // Scenario - default to Tribal Warring Kingdoms (switchable via StartScreen or ControlsHeader)
   const [scenario, setScenario] = useState<'modern_nuclear' | 'warring'>('warring');
   const pendingScenarioRef = useRef<'modern_nuclear' | 'warring'>(scenario);
+  const [worldConfig, setWorldConfig] = useState<WorldConfig>(DEFAULT_WORLD_CONFIG);
+  const pendingWorldConfigRef = useRef<WorldConfig>(DEFAULT_WORLD_CONFIG);
   const [worldNonce, setWorldNonce] = useState(0);
 
   // UI & control state
@@ -106,6 +136,11 @@ export const App: React.FC = () => {
     (s) => s.time,
     (a, b) => a.days === b.days && a.hours === b.hours && a.tick === b.tick
   );
+  const season = useWorldHudSelector(
+    (s) => s.season,
+    (a, b) => a.id === b.id && a.year === b.year
+  );
+  const worldSeed = useWorldHudSelector((s) => s.worldSeed);
   const agentCount = useWorldHudSelector((s) => s.agentCount);
   const births = useWorldHudSelector((s) => s.births);
   const deaths = useWorldHudSelector((s) => s.deaths);
@@ -192,7 +227,19 @@ export const App: React.FC = () => {
     canvas.height = window.innerHeight;
 
     const activeScenario = pendingScenarioRef.current;
-    const sim = new Simulation(Date.now(), 160, 160, { scenario: activeScenario });
+    const activeCfg = pendingWorldConfigRef.current;
+    const numericSeed = resolveNumericSeed(activeCfg.seedInput);
+    const resolvedSeedLabel = activeCfg.seedInput.trim() || String(numericSeed);
+    const sim = new Simulation(numericSeed, activeCfg.width || 160, activeCfg.height || 160, {
+      scenario: activeScenario,
+      worldConfig: {
+        seedInput: resolvedSeedLabel,
+        terrainProfile: activeCfg.terrainProfile,
+        resourceRichness: activeCfg.resourceRichness,
+        startingSettlements: activeCfg.startingSettlements,
+        disastersEnabled: activeCfg.disastersEnabled,
+      },
+    });
     simRef.current = sim;
 
     if (gameScreenRef.current === 'playing') {
@@ -221,7 +268,9 @@ export const App: React.FC = () => {
 
     // Reset React HUD state and store cleanly for fresh world initialization
     setCurrentTool('inspect');
-    setChronicleEvents(['World awakened with 160×160 terrain and biomes.']);
+    setChronicleEvents([
+      `World awakened with ${activeCfg.width}×${activeCfg.height} ${activeCfg.terrainProfile} terrain (Seed: ${resolvedSeedLabel}).`,
+    ]);
     resetWorldHudSnapshot();
     publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
 
@@ -386,6 +435,29 @@ export const App: React.FC = () => {
       }
     };
 
+    const handleDisasterStruck = (e: any) => {
+      const label = e.kind === 'flood' ? '🌊 Valley Flood' : e.kind === 'blizzard' ? '🌨️ Winter Blizzard' : '🌋 Earthquake';
+      addChronicleEntry(`${label} struck at (${e.x}, ${e.y})!`);
+      if (!e.manual) {
+        showNotification(`${label} struck the realm!`);
+      }
+    };
+
+    const handleRefugeeArrived = (e: any) => {
+      const fromName = e.fromSettlementName || e.fromName || 'a neighbor';
+      const toName = e.toSettlementName || e.toName || 'a shrinking town';
+      addChronicleEntry(`🧭 ${e.count || 1} refugee${(e.count || 1) > 1 ? 's' : ''} departed ${fromName} to resettle ${toName}.`);
+    };
+
+    const handleFestivalCelebrated = (e: any) => {
+      addChronicleEntry(`${e.icon || '🎉'} ${e.settlementName || 'A town'} celebrated the ${e.title || 'Seasonal Festival'}!`);
+    };
+
+    const handleCoalitionRelief = (e: any) => {
+      addChronicleEntry(`🛡️ Coalition Relief: ${e.helperName || 'An ally'} marched to defend ${e.allyName || 'its partner'} against ${e.enemyName || 'an invader'}!`);
+      showNotification(`🛡️ ${e.helperName || 'Ally'} marched to relieve ${e.allyName || 'coalition partner'}!`);
+    };
+
     sim.eventBus.on('AGENT_CREATED', handleAgentCreated);
     sim.eventBus.on('AGENT_DIED', handleAgentDied);
     sim.eventBus.on('CONSTRUCTION_COMPLETED', handleConstruction);
@@ -417,6 +489,10 @@ export const App: React.FC = () => {
     sim.eventBus.on('FORTIFICATIONS_BUILT', handleFortificationsBuilt);
     sim.eventBus.on('WALL_BREACHED', handleWallBreached);
     sim.eventBus.on('BUILDING_UPGRADED', handleBuildingUpgraded);
+    sim.eventBus.on('DISASTER_STRUCK', handleDisasterStruck);
+    sim.eventBus.on('REFUGEE_ARRIVED', handleRefugeeArrived);
+    sim.eventBus.on('FESTIVAL_CELEBRATED', handleFestivalCelebrated);
+    sim.eventBus.on('COALITION_RELIEF', handleCoalitionRelief);
 
     // Typed UI store subscriptions (replacing window.dispatchEvent channels)
     const unsubInspect = subscribeEntityInspect((detail) => {
@@ -1115,10 +1191,13 @@ export const App: React.FC = () => {
     }
   };
 
-  const handlePlayNewGame = (chosenScenario: 'warring' | 'modern_nuclear') => {
+  const handlePlayNewGame = (chosenScenario: 'warring' | 'modern_nuclear', chosenConfig?: WorldConfig) => {
     if (typeof document !== 'undefined') {
       document.body.dataset.screen = 'playing';
     }
+    const nextCfg = chosenConfig || worldConfig;
+    pendingWorldConfigRef.current = nextCfg;
+    setWorldConfig(nextCfg);
     gameScreenRef.current = 'playing';
     setGameScreen('playing');
     soundManager.playClick();
@@ -1201,6 +1280,8 @@ export const App: React.FC = () => {
           version={packageJson.version}
           selectedScenario={scenario}
           onSelectScenario={setScenario}
+          worldConfig={worldConfig}
+          onChangeWorldConfig={setWorldConfig}
           savedMeta={savedMeta}
           onPlayNewGame={handlePlayNewGame}
           onContinueSavedGame={handleContinueSavedGame}
@@ -1217,6 +1298,8 @@ export const App: React.FC = () => {
               <div className="shrink-0">
                 <TopBar
                   time={timeState}
+                  season={season}
+                  worldSeed={worldSeed}
                   agentCount={agentCount}
                   births={births}
                   deaths={deaths}

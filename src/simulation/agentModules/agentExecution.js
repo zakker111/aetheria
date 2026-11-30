@@ -564,7 +564,11 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
         break;
       }
       if (agent.distanceTo(action.target) < 1.8) {
-        if ((agent.needs?.food ?? 100) >= 25 && (agent._harvestTicks || 0) < 1) {
+        const curSeason = simulation?.clock?.getSeason?.() || "spring";
+        const curWeather = simulation?.weatherSystem?.currentWeather || "clear";
+        const isFrozenSeason = curSeason === "winter" || curWeather === "blizzard";
+        const neededHarvestTicks = isFrozenSeason ? 2 : 1;
+        if ((agent.needs?.food ?? 100) >= 25 && (agent._harvestTicks || 0) < neededHarvestTicks) {
           agent._harvestTicks = (agent._harvestTicks || 0) + 1;
           break;
         }
@@ -586,7 +590,9 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
             y: action.target.y
           });
         }
-        agent.inventory.wheat = (agent.inventory.wheat || 0) + 1;
+        const autumnBonus = curSeason === "autumn" && ((tickOf(simulation) + agent.id) % 2 === 0) ? 1 : 0;
+        const wheatGain = 1 + autumnBonus;
+        agent.inventory.wheat = (agent.inventory.wheat || 0) + wheatGain;
         agent.needs.food = Math.min(100, agent.needs.food + 30);
         {
           const stageMul = agent.lifeStage === "child" ? 1.5 : (agent.lifeStage === "elder" ? 0.5 : 1.0);
@@ -599,7 +605,7 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
             x: action.target.x,
             y: action.target.y,
             type: "resource_gain",
-            label: "+1 🌾",
+            label: wheatGain > 1 ? `+${wheatGain} 🌾` : "+1 🌾",
             duration: 20
           });
         }
@@ -1335,6 +1341,7 @@ function hasClearLineOfSight(x0, y0, x1, y1, world, agent, isFlyingUnit) {
   const biome = !isFlyingUnit && !hasWalls && !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
   const water = biome ? world.waterLevel : null;
   const bridge = biome ? world.bridgeTiles : null;
+  const ice = biome && world._winterIceActive ? world.iceTiles : null;
   for (let i = 1; i <= steps; i++) {
     const f = i * scale;
     const px = Math.floor(x0 + dx * f);
@@ -1342,7 +1349,7 @@ function hasClearLineOfSight(x0, y0, x1, y1, world, agent, isFlyingUnit) {
     if (biome && water) {
       if (px < 1 || py < 1 || px >= W - 1 || py >= H - 1) return false;
       const idx = py * W + px;
-      if (!(bridge && bridge[idx] === 1)) {
+      if (!(bridge && bridge[idx] === 1) && !(ice && ice[idx] === 1)) {
         const b = biome[idx];
         if (b === undefined || b === "mountain" || b === "water" || b === "deep_water" || water[idx] > 0.3) return false;
       }
@@ -1430,6 +1437,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
   const fastBiome = !hasWalls && !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
   const fastWater = fastBiome ? world.waterLevel : null;
   const fastBridge = fastBiome ? world.bridgeTiles : null;
+  const fastIce = fastBiome && world._winterIceActive ? world.iceTiles : null;
   const roadTiles = world.roadTiles;
   const hasIsRoad = typeof world.isRoad === "function";
 
@@ -1486,7 +1494,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
     if (distSqToGoal <= 2.25) {
       let curOk;
       if (fastBiome && fastWater) {
-        if (fastBridge && fastBridge[ck] === 1) curOk = true;
+        if ((fastBridge && fastBridge[ck] === 1) || (fastIce && fastIce[ck] === 1)) curOk = true;
         else {
           const cb = fastBiome[ck];
           curOk = cb !== undefined && cb !== "mountain" && cb !== "water" && cb !== "deep_water" && !(fastWater[ck] > 0.3);
@@ -1513,7 +1521,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
 
       let pass;
       if (fastBiome && fastWater) {
-        if (fastBridge && fastBridge[nk] === 1) pass = true;
+        if ((fastBridge && fastBridge[nk] === 1) || (fastIce && fastIce[nk] === 1)) pass = true;
         else {
           const b = fastBiome[nk];
           pass = b !== undefined && b !== "mountain" && b !== "water" && b !== "deep_water" && !(fastWater[nk] > 0.3);

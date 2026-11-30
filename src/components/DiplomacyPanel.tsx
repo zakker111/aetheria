@@ -155,7 +155,12 @@ const DiplomacyPanelComponent: React.FC<DiplomacyPanelProps> = ({
                   key={idx}
                   className="bg-green-500/10 border border-green-500/25 rounded-md py-1 px-2 mb-1 text-[11px] text-green-300"
                 >
-                  🤝 {t.title}
+                  <div>🤝 {t.title}</div>
+                  {t.coalitionReason && (
+                    <div className="text-[10px] text-sky-300/90 mt-0.5">
+                      🛡️ {t.coalitionReason}
+                    </div>
+                  )}
                 </div>
               ))
             )}

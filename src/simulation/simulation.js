@@ -152,13 +152,21 @@ export class Simulation {
 
   constructor(seed = Date.now(), width = 160, height = 160, options = {}) {
     this.seed = seed;
+    const rawCfg = options.worldConfig || {};
+    this.worldConfig = {
+      seedInput: rawCfg.seedInput != null ? String(rawCfg.seedInput) : String(seed),
+      terrainProfile: rawCfg.terrainProfile || 'continents',
+      resourceRichness: rawCfg.resourceRichness || 'balanced',
+      startingSettlements: Math.max(2, Math.min(6, Number(rawCfg.startingSettlements ?? 3) || 3)),
+      disastersEnabled: rawCfg.disastersEnabled !== false,
+    };
     // Step H: Warring scenario is active by default and always on.
     this._scenario = (options.scenario !== undefined && options.scenario !== null) ? options.scenario : 'warring';
     this.idGen = new IDGenerator();
     // Isolated per-simulation bus: no shared listeners/history across sims (determinism fix)
     this.eventBus = new EventBus({ isolated: true });
     this.clock = new SimulationClock();
-    this.world = new WorldState(width, height, seed, { skipTerrain: !!options.skipInit });
+    this.world = new WorldState(width, height, seed, { skipTerrain: !!options.skipInit, worldConfig: this.worldConfig });
     
     this.agents = [];
     this.maxAgents = options.maxAgents ?? 360;
@@ -467,10 +475,11 @@ export class Simulation {
     
     // Cluster starting agents into habitable walkable centers across the map
     const margin = 14;
-    const minCenterDist = this.world.width >= 160 ? 30 : 24;
+    const targetCenters = this.worldConfig?.startingSettlements ?? 3;
+    const minCenterDist = this.world.width >= 160 ? (targetCenters > 4 ? 24 : 30) : (targetCenters > 4 ? 19 : 24);
     const centers = [];
     
-    for (let attempt = 0; attempt < 250 && centers.length < 3; attempt++) {
+    for (let attempt = 0; attempt < 360 && centers.length < targetCenters; attempt++) {
       const cx = margin + this._rng().next() * (this.world.width - margin * 2);
       const cy = margin + this._rng().next() * (this.world.height - margin * 2);
       const tx = Math.floor(cx);
@@ -490,10 +499,11 @@ export class Simulation {
       centers.push({ x: this.world.width / 2, y: this.world.height / 2 });
     }
     
-    // Create exactly 20 initial agents in safe walkable tiles (young adults ready to build society)
+    // Create initial agents in safe walkable tiles (default 20 for 3 centers; scaled when >3 centers)
+    const targetAgents = targetCenters <= 3 ? 20 : Math.min(36, targetCenters * 6);
     let spawned = 0;
     let attempts = 0;
-    while (spawned < 20 && attempts < 600) {
+    while (spawned < targetAgents && attempts < 750) {
       attempts++;
       const center = centers[spawned % centers.length];
       const x = center.x + (this._rng().next() - 0.5) * 14;
@@ -632,10 +642,12 @@ export class Simulation {
       }
     }
     
-    // Distribute abundant biome-specific resources scaled to map area
-    const areaScale = (this.world.width * this.world.height) / (128 * 128);
+    // Distribute biome-specific resources scaled to map area and resourceRichness
+    const richness = this.worldConfig?.resourceRichness || 'balanced';
+    const richMult = richness === 'sparse' ? 0.6 : (richness === 'abundant' ? 1.55 : 1.0);
+    const areaScale = ((this.world.width * this.world.height) / (128 * 128)) * richMult;
     // 1. Wood (Forests & Jungles)
-    const woodTarget = Math.max(80, Math.round(220 * areaScale));
+    const woodTarget = Math.max(45, Math.round(220 * areaScale));
     let woodSpawned = 0;
     attempts = 0;
     while (woodSpawned < woodTarget && attempts < Math.round(2500 * Math.max(1, areaScale))) {
@@ -655,7 +667,7 @@ export class Simulation {
     }
 
     // 2. Food (Grasslands, Savannas, Plains & Riverbanks)
-    const foodTarget = Math.max(60, Math.round(180 * areaScale));
+    const foodTarget = Math.max(35, Math.round(180 * areaScale));
     let foodSpawned = 0;
     attempts = 0;
     while (foodSpawned < foodTarget && attempts < Math.round(2000 * Math.max(1, areaScale))) {
@@ -675,7 +687,7 @@ export class Simulation {
     }
 
     // 3. Ore (Mountains, Highlands & Caverns)
-    const oreTarget = Math.max(50, Math.round(160 * areaScale));
+    const oreTarget = Math.max(30, Math.round(160 * areaScale));
     let oreSpawned = 0;
     attempts = 0;
     while (oreSpawned < oreTarget && attempts < Math.round(2000 * Math.max(1, areaScale))) {
@@ -695,7 +707,7 @@ export class Simulation {
     }
 
     // 4. Freshwater sources across world
-    const waterTarget = Math.max(25, Math.round(60 * areaScale));
+    const waterTarget = Math.max(18, Math.round(60 * areaScale));
     for (let i = 0; i < waterTarget; i++) {
       const x = Math.floor(this._rng().next() * (this.world.width - 4)) + 2;
       const y = Math.floor(this._rng().next() * (this.world.height - 4)) + 2;

@@ -4,14 +4,24 @@ import {
   InspectedEntityData,
   RelationSummary,
   ResourceSummary,
+  SeasonSummary,
   SettlementSummary,
   TimeState,
   TreatySummary,
   WarSummary,
 } from '../types';
 
+const SEASON_DISPLAY: Record<string, { name: string; icon: string }> = {
+  spring: { name: 'Spring', icon: '🌸' },
+  summer: { name: 'Summer', icon: '☀️' },
+  autumn: { name: 'Autumn', icon: '🍂' },
+  winter: { name: 'Winter', icon: '❄️' },
+};
+
 export interface WorldHudSnapshot {
   time: TimeState;
+  season: SeasonSummary;
+  worldSeed: string;
   agentCount: number;
   births: number;
   deaths: number;
@@ -76,12 +86,16 @@ export function buildSettlementInspectPayload(
   ).length;
 
   const tickNow = sim.clock?.tick ?? 0;
+  const currentSeason = sim.clock?.getSeason?.() || 'spring';
+  const currentWeather = sim.weatherSystem?.currentWeather || 'clear';
 
   return {
     kind: 'settlement',
     entity: {
       ...settlement,
       currentTick: tickNow,
+      currentSeason,
+      currentWeather,
       age: ageSummary,
       nuclearProgram,
       guilds,
@@ -275,6 +289,8 @@ export function buildWorldHudSnapshot(
       treaties = rawTreaties.map((tr: any) => ({
         title: tr.title || 'Defensive Alliance',
         settlements: Array.isArray(tr.settlements) ? tr.settlements : [],
+        coalitionReason: tr.coalitionReason || undefined,
+        commonEnemyName: tr.commonEnemyName || undefined,
       }));
 
       if (includeDiplomacy) {
@@ -310,9 +326,20 @@ export function buildWorldHudSnapshot(
 
   const speed = sim.clock?.speed ?? 0;
   const rawChronicle = sim.chronicleSystem?.getHighlights ? sim.chronicleSystem.getHighlights(80) : [];
+  const rawSeason = (sim.clock?.getSeason?.() || 'spring') as SeasonSummary['id'];
+  const sMeta = SEASON_DISPLAY[rawSeason] || SEASON_DISPLAY.spring;
+  const season: SeasonSummary = {
+    id: rawSeason,
+    name: sMeta.name,
+    icon: sMeta.icon,
+    year: sim.clock?.getYear?.() || 1,
+  };
+  const worldSeed = String(sim.worldConfig?.seedInput || sim.seed || '');
 
   return {
     time,
+    season,
+    worldSeed,
     agentCount: Array.isArray(sim.agents) ? sim.agents.length : 0,
     births: sim.birthsThisSession || 0,
     deaths: sim.deathsThisSession || 0,

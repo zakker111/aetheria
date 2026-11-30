@@ -1,9 +1,11 @@
 import React from 'react';
 import pantheonEmblem from '../assets/images/god_avatar_pantheon_1790511705368.jpg';
-import { TimeState, ResourceSummary } from '../types';
+import { TimeState, ResourceSummary, SeasonSummary } from '../types';
 
 interface TopBarProps {
   time: TimeState;
+  season?: SeasonSummary;
+  worldSeed?: string;
   agentCount: number;
   births: number;
   deaths: number;
@@ -19,6 +21,8 @@ interface TopBarProps {
 
 const TopBarComponent: React.FC<TopBarProps> = ({
   time,
+  season,
+  worldSeed,
   agentCount,
   births,
   deaths,
@@ -60,6 +64,20 @@ const TopBarComponent: React.FC<TopBarProps> = ({
       </div>
 
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-0.5 font-mono-tabular">
+        {season && (
+          <div className="col-span-2 flex justify-between items-center text-[11px] text-slate-300 border-b border-white/6 pb-1 mb-0.5 gap-2">
+            <span className="inline-flex items-center gap-1 font-semibold text-slate-100">
+              <span>{season.icon}</span>
+              <span>{season.name}</span>
+              <span className="text-slate-400 font-normal">· Year {season.year}</span>
+            </span>
+            {worldSeed && (
+              <span className="text-slate-400 truncate max-w-[140px]" title={`World Seed: ${worldSeed}`}>
+                Seed: {worldSeed}
+              </span>
+            )}
+          </div>
+        )}
         <div className="flex justify-between text-xs gap-1">
           <span className="text-slate-400">Day / Hour:</span>
           <span className="font-semibold text-slate-50">

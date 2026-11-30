@@ -22,6 +22,7 @@ export class WorldState {
     this.width = width;
     this.height = height;
     this.seed = seed;
+    this.worldConfig = options.worldConfig ? { ...options.worldConfig } : { terrainProfile: 'continents' };
     this.rng = new RNG(seed);
 
     // Phase 8: Enhanced terrain data with heightmap (0-100 scale)
@@ -54,6 +55,8 @@ export class WorldState {
     this.skullMonuments = [];
     this.nextMonumentId = 1;
     this.bridgeTiles = new Uint8Array(width * height); // 1 = bridge deck (walkable over water)
+    this.iceTiles = new Uint8Array(width * height); // 1 = seasonal winter ice crossing on shallow rivers
+    this._winterIceActive = false;
 
     // Spatial index for fast queries (doc 02: spatial indexes)
     this.spatialIndex = new Map();
@@ -161,6 +164,7 @@ export class WorldState {
   generateHeightmap() {
     const baseFreq = 0.05; // Base frequency for continental shapes
     
+    const profile = this.worldConfig?.terrainProfile || 'continents';
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
         const idx = y * this.width + x;
@@ -188,7 +192,15 @@ export class WorldState {
         );
         const continentMask = Math.max(0, 1 - distFromCenter * 0.8);
         
-        elevation = elevation * 0.7 + continentMask * 0.3;
+        if (profile === 'archipelago') {
+          const islandRidge = this.smoothNoise(x * 0.085 + 313, y * 0.085 + 313);
+          elevation = elevation * 0.55 + islandRidge * 0.30 + continentMask * 0.15 - 0.12;
+        } else if (profile === 'highlands') {
+          const alpineRidge = this.smoothNoise(x * 0.065 + 719, y * 0.065 + 719);
+          elevation = elevation * 0.58 + alpineRidge * 0.24 + continentMask * 0.18 + 0.14;
+        } else {
+          elevation = elevation * 0.7 + continentMask * 0.3;
+        }
         
         this.elevation[idx] = Math.max(0, Math.min(100, elevation * 100)); // Scale to 0-100
       }
@@ -784,6 +796,7 @@ export class WorldState {
    * Milestone 8.3: Assign biomes based on elevation, moisture, and temperature
    */
   assignBiomes() {
+    const isArchipelago = this.worldConfig?.terrainProfile === 'archipelago';
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
         const idx = y * this.width + x;
@@ -793,9 +806,12 @@ export class WorldState {
         const water = this.waterLevel[idx];
         const flow = this.riverFlow[idx];
 
-        // Wide rivers and lakes both resolve to navigable 'water' biome
-        if (water > 1.4 || flow >= 0.45) {
+        // Wide rivers, lakes, and archipelago ocean straits resolve to navigable 'water' biome
+        if (water > 1.4 || flow >= 0.45 || (isArchipelago && elev < 24)) {
           this.biome[idx] = 'water';
+          if (isArchipelago && elev < 24 && water < 1.5) {
+            this.waterLevel[idx] = 2.0;
+          }
         } else if (elev < 16) {
           this.biome[idx] = 'beach';
         } else if (elev > 80) {
@@ -947,12 +963,57 @@ export class WorldState {
     if (agent && (agent.combatRole === 'plane' || agent.combat?.isFlying)) {
       return x >= 1 && y >= 1 && x < this.width - 1 && y < this.height - 1;
     }
-    if (!this.isWalkable(x, y)) return false;
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const frozenIce = Boolean(
+      this._winterIceActive &&
+      ix >= 0 && iy >= 0 && ix < this.width && iy < this.height &&
+      this.iceTiles[iy * this.width + ix] === 1
+    );
+    if (!frozenIce && !this.isWalkable(x, y)) return false;
     const fort = agent ? this.simulation?.fortificationSystem : null;
     if (fort && fort.segments && fort.segments.size > 0 && fort.isBlockedForAgent(x, y, agent)) {
       return false;
     }
     return true;
+  }
+
+  isFrozenIce(x, y) {
+    if (!this._winterIceActive) return false;
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    if (ix < 0 || iy < 0 || ix >= this.width || iy >= this.height) return false;
+    return this.iceTiles[iy * this.width + ix] === 1;
+  }
+
+  /**
+   * Freeze shallow river channels & shoreline shallows during deep winter (or blizzards)
+   * so citizens and caravans can cross rivers without bridges, then thaw cleanly in spring.
+   */
+  updateSeasonalIce(season, weather = 'clear') {
+    const shouldFreeze = season === 'winter' || weather === 'blizzard';
+    if (!shouldFreeze) {
+      if (this._winterIceActive) {
+        this.iceTiles.fill(0);
+        this._winterIceActive = false;
+      }
+      return false;
+    }
+    if (this._winterIceActive) return true;
+    const len = this.width * this.height;
+    let frozenCount = 0;
+    for (let i = 0; i < len; i++) {
+      const isRiverShallow = this.riverFlow[i] >= 0.25 && this.waterLevel[i] <= 2.35;
+      const isShoreShallow = this.biome[i] === 'water' && this.waterLevel[i] > 0.3 && this.waterLevel[i] <= 1.75;
+      if (isRiverShallow || isShoreShallow) {
+        this.iceTiles[i] = 1;
+        frozenCount++;
+      } else {
+        this.iceTiles[i] = 0;
+      }
+    }
+    this._winterIceActive = frozenCount > 0;
+    return this._winterIceActive;
   }
 
   // Bridge network accessors (persistent ground layer, survives save/load).
@@ -1704,12 +1765,15 @@ export class WorldState {
       radiationTiles: Array.from(this.radiationTiles || []),
       skullMonuments: Array.isArray(this.skullMonuments) ? this.skullMonuments.map(m => ({ ...m })) : [],
       nextMonumentId: this.nextMonumentId || 1,
-      bridgeTiles: Array.from(this.bridgeTiles)
+      bridgeTiles: Array.from(this.bridgeTiles),
+      worldConfig: this.worldConfig ? { ...this.worldConfig } : { terrainProfile: 'continents' }
     };
   }
 
   static deserialize(data) {
-    const world = new WorldState(data.width, data.height, data.seed);
+    const world = new WorldState(data.width, data.height, data.seed, {
+      worldConfig: data.worldConfig || { terrainProfile: 'continents' }
+    });
     // determinism: restore RNG stream position from the save (terrain gen in
     // the constructor above advanced it); fall back to legacy saves.
     if (data.rngState) {

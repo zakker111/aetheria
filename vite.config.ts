@@ -3,8 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 // https://vitejs.dev/config/
-export default defineConfig({
-  base: './',
+export default defineConfig(({ command }) => ({
+  base: command === 'build' ? './' : '/',
   plugins: [react(), tailwindcss()],
   build: {
     rollupOptions: {
@@ -49,4 +49,4 @@ export default defineConfig({
     port: 3000,
     allowedHosts: true,
   },
-});
+}));

@@ -1,7 +1,7 @@
 /**
  * Weather & Environmental Cataclysm System
- * Governs dynamic weather cycles (Clear, Rain, Thunderstorm, Drought),
- * physical environmental interactions, lightning strikes, and wildfire dousing.
+ * Governs dynamic seasonal weather cycles (Clear, Rain, Thunderstorm, Drought, Snow, Blizzard),
+ * physical environmental interactions, lightning strikes, wildfire dousing, and disasters.
  */
 
 export const WEATHER_TYPES = {
@@ -9,6 +9,15 @@ export const WEATHER_TYPES = {
   RAIN: { id: 'rain', name: 'Rainstorm', icon: '🌧️', ambientLight: 0.85, description: 'Precipitation douses wildfires & enriches soil' },
   STORM: { id: 'storm', name: 'Thunderstorm', icon: '⛈️', ambientLight: 0.65, description: 'Severe thunder, dark tempest & lightning strikes' },
   DROUGHT: { id: 'drought', name: 'Solar Drought', icon: '🔥', ambientLight: 1.15, description: 'Intense sun increases wildfire hazards' },
+  SNOW: { id: 'snow', name: 'Snowfall', icon: '❄️', ambientLight: 0.92, description: 'Crisp winter snowfall frosting shallow rivers and slowing crops' },
+  BLIZZARD: { id: 'blizzard', name: 'Blizzard', icon: '🌨️', ambientLight: 0.72, description: 'Gale-force snowstorm freezing rivers and straining town firewood' },
+};
+
+const SEASON_WEATHER_POOLS = {
+  spring: ['clear', 'rain', 'clear', 'rain', 'storm', 'clear'],
+  summer: ['clear', 'clear', 'drought', 'clear', 'storm', 'drought'],
+  autumn: ['clear', 'rain', 'clear', 'storm', 'rain', 'clear'],
+  winter: ['snow', 'clear', 'snow', 'blizzard', 'snow', 'rain'],
 };
 
 export class WeatherSystem {
@@ -18,6 +27,9 @@ export class WeatherSystem {
     this.weatherDuration = 500;
     this.weatherStartTick = 0;
     this.recentLightning = null; // { x, y, tick, expires }
+    this.recentDisaster = null; // { kind, x, y, radius, tick, expires }
+    this.lastDisasterTick = -999;
+    this.disastersEnabled = simulation?.worldConfig?.disastersEnabled !== false;
   }
 
   getWeatherInfo() {
@@ -38,6 +50,8 @@ export class WeatherSystem {
     this.weatherStartTick = this.sim.clock.tick;
 
     const wConfig = Object.values(WEATHER_TYPES).find(w => w.id === type) || WEATHER_TYPES.CLEAR;
+    const season = this.sim?.clock?.getSeason?.() || 'spring';
+    this.sim?.world?.updateSeasonalIce?.(season, type);
 
     this.sim.eventBus.emit('WEATHER_CHANGED', {
       weather: type,
@@ -75,6 +89,15 @@ export class WeatherSystem {
           }
         }
       }
+    } else if (this.currentWeather === 'snow' || this.currentWeather === 'blizzard') {
+      // Snow gently dampens open wildfires
+      if (world.fireTiles && this.sim._fireActive) {
+        for (let i = 0; i < world.fireTiles.length; i++) {
+          if (world.fireTiles[i] > 0) {
+            world.fireTiles[i] = Math.max(0, world.fireTiles[i] - 1);
+          }
+        }
+      }
     }
 
     // Storm lightning strikes
@@ -98,13 +121,178 @@ export class WeatherSystem {
         }
       }
     }
+
+    // Deterministic seasonal environmental disasters (when enabled in WorldConfig)
+    const disastersOn = this.disastersEnabled && this.sim?.worldConfig?.disastersEnabled !== false;
+    if (disastersOn && tick >= 240 && tick % 200 === 0 && (tick - (this.lastDisasterTick ?? -999)) >= 480) {
+      const settlements = Array.from(this.sim.settlementSystem?.settlements?.values() || [])
+        .filter((s) => s && !s.ruined && s.center);
+      if (settlements.length > 0) {
+        const rng = this.sim._rng();
+        if (rng.next() < 0.22) {
+          const season = this.sim?.clock?.getSeason?.() || 'spring';
+          const kind = season === 'winter'
+            ? 'blizzard'
+            : (season === 'spring' || season === 'autumn')
+              ? (rng.next() < 0.55 ? 'flood' : 'earthquake')
+              : 'earthquake';
+          const target = settlements[Math.floor(rng.next() * settlements.length)];
+          const ox = Math.floor((rng.next() - 0.5) * 14);
+          const oy = Math.floor((rng.next() - 0.5) * 14);
+          const dx = Math.max(6, Math.min(world.width - 6, Math.floor(target.center.x + ox)));
+          const dy = Math.max(6, Math.min(world.height - 6, Math.floor(target.center.y + oy)));
+          this.triggerDisaster(kind, dx, dy, false);
+        }
+      }
+    }
   }
 
-  cycleNaturalWeather(tick) {
-    const types = ['clear', 'clear', 'rain', 'clear', 'storm', 'drought'];
+  cycleNaturalWeather(_tick) {
+    const season = this.sim?.clock?.getSeason?.() || 'spring';
+    const types = SEASON_WEATHER_POOLS[season] || SEASON_WEATHER_POOLS.spring;
     const rng = this.sim._rng();
     const nextType = types[Math.floor(rng.next() * types.length)];
     this.setWeather(nextType, 450 + Math.floor(rng.next() * 350));
+  }
+
+  /**
+   * Trigger a deterministic environmental disaster ('flood', 'earthquake', 'blizzard')
+   * centered near (cx, cy). Returns impact telemetry for HUD/tests.
+   */
+  triggerDisaster(kind, cx, cy, manual = false) {
+    const world = this.sim?.world;
+    if (!world) return null;
+    const tick = this.sim.clock?.tick ?? 0;
+    const tx = Math.max(2, Math.min(world.width - 3, Math.floor(cx)));
+    const ty = Math.max(2, Math.min(world.height - 3, Math.floor(cy)));
+    const radius = kind === 'blizzard' ? 18 : (kind === 'flood' ? 9 : 8);
+
+    this.lastDisasterTick = tick;
+    this.recentDisaster = {
+      kind,
+      x: tx,
+      y: ty,
+      radius,
+      tick,
+      expires: (typeof Date !== 'undefined' ? Date.now() : 0) + 1800,
+    };
+
+    let damagedBuildings = 0;
+    let dousedFires = 0;
+    let affectedAgents = 0;
+
+    if (kind === 'blizzard') {
+      this.setWeather('blizzard', 280);
+      for (const a of (this.sim.agents || [])) {
+        if (!a || !a.alive) continue;
+        if (Math.hypot(a.x - tx, a.y - ty) <= radius) {
+          affectedAgents++;
+          if (a.needs) a.needs.rest = Math.max(0, (a.needs.rest ?? 80) - 8);
+        }
+      }
+      this.sim.chronicleSystem?.add?.(
+        'disaster',
+        `🌨️ A howling Winter Blizzard swept across the realm!`,
+        { icon: '🌨️', x: tx, y: ty }
+      );
+    } else if (kind === 'flood') {
+      if (this.currentWeather === 'clear' || this.currentWeather === 'drought') {
+        this.setWeather('rain', 300);
+      }
+      dousedFires = this.douseFireArea(tx, ty, radius);
+      const r2 = radius * radius;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (dx * dx + dy * dy > r2) continue;
+          const gx = tx + dx;
+          const gy = ty + dy;
+          if (gx < 1 || gy < 1 || gx >= world.width - 1 || gy >= world.height - 1) continue;
+          const idx = gy * world.width + gx;
+          if (world.moisture) world.moisture[idx] = Math.min(1, (world.moisture[idx] || 0.5) + 0.25);
+          // Floodwaters wash away fragile un-paved dirt roads at the core
+          if (dx * dx + dy * dy <= 16 && world.roadTiles && world.roadTiles[idx] === 1) {
+            world.roadTiles[idx] = 0;
+          }
+        }
+      }
+      for (const b of (this.sim.buildings || [])) {
+        if (!b || b.isRuined) continue;
+        const dist = Math.hypot(b.x - tx, b.y - ty);
+        if (dist <= radius) {
+          const isMonument = Boolean(b.isHeritage || String(b.buildingType || '').startsWith('monument_'));
+          const dmg = isMonument ? 3 : (b.buildingType === 'dock' ? 4 : 12);
+          if (typeof b.applyDamage === 'function') {
+            b.applyDamage(dmg, { cause: 'flood', tick });
+          } else {
+            b.health = Math.max(0, (b.health || 100) - dmg);
+            if (b.health <= 0) { b.isRuined = true; b.ruinedAtTick = tick; }
+          }
+          damagedBuildings++;
+        }
+      }
+      this.sim.chronicleSystem?.add?.(
+        'disaster',
+        `🌊 Heavy River Floods inundated the valley at (${tx}, ${ty})!`,
+        { icon: '🌊', x: tx, y: ty }
+      );
+    } else if (kind === 'earthquake') {
+      const r2 = radius * radius;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (dx * dx + dy * dy > r2) continue;
+          const gx = tx + dx;
+          const gy = ty + dy;
+          if (gx < 1 || gy < 1 || gx >= world.width - 1 || gy >= world.height - 1) continue;
+          const idx = gy * world.width + gx;
+          if (world.craterTiles && (dx * dx + dy * dy <= 9)) {
+            world.craterTiles[idx] = Math.min(200, (world.craterTiles[idx] || 0) + 55);
+          }
+        }
+      }
+      for (const b of (this.sim.buildings || [])) {
+        if (!b || b.isRuined) continue;
+        const dist = Math.hypot(b.x - tx, b.y - ty);
+        if (dist <= radius) {
+          const isMonument = Boolean(b.isHeritage || String(b.buildingType || '').startsWith('monument_'));
+          const dmg = isMonument ? 4 : Math.max(8, Math.round(22 - dist * 1.4));
+          if (typeof b.applyDamage === 'function') {
+            b.applyDamage(dmg, { cause: 'earthquake', tick });
+          } else {
+            b.health = Math.max(0, (b.health || 100) - dmg);
+            if (b.health <= 0) { b.isRuined = true; b.ruinedAtTick = tick; }
+          }
+          damagedBuildings++;
+        }
+      }
+      for (const a of (this.sim.agents || [])) {
+        if (!a || !a.alive) continue;
+        if (Math.hypot(a.x - tx, a.y - ty) <= radius) {
+          affectedAgents++;
+          a.health = Math.max(8, (a.health ?? 100) - 6);
+          if (a.needs) a.needs.health = a.health;
+          a.path = null;
+        }
+      }
+      this.sim.chronicleSystem?.add?.(
+        'disaster',
+        `🌋 An Earthquake shook the earth near (${tx}, ${ty}) (${damagedBuildings} structures shaken)!`,
+        { icon: '🌋', x: tx, y: ty }
+      );
+    }
+
+    this.sim.eventBus.emit('DISASTER_STRUCK', {
+      kind,
+      x: tx,
+      y: ty,
+      radius,
+      manual,
+      damagedBuildings,
+      dousedFires,
+      affectedAgents,
+      tick,
+    });
+
+    return { kind, x: tx, y: ty, radius, damagedBuildings, dousedFires, affectedAgents };
   }
 
   strikeLightning(x, y, manual = false) {
@@ -169,6 +357,9 @@ export class WeatherSystem {
       currentWeather: this.currentWeather,
       weatherDuration: this.weatherDuration,
       weatherStartTick: this.weatherStartTick,
+      lastDisasterTick: this.lastDisasterTick ?? -999,
+      disastersEnabled: this.disastersEnabled !== false,
+      recentDisaster: this.recentDisaster ? { ...this.recentDisaster } : null,
     };
   }
 
@@ -178,7 +369,13 @@ export class WeatherSystem {
       sys.currentWeather = data.currentWeather || 'clear';
       sys.weatherDuration = data.weatherDuration || 600;
       sys.weatherStartTick = data.weatherStartTick || 0;
+      sys.lastDisasterTick = data.lastDisasterTick ?? -999;
+      sys.disastersEnabled = data.disastersEnabled !== undefined
+        ? Boolean(data.disastersEnabled)
+        : (sim?.worldConfig?.disastersEnabled !== false);
+      sys.recentDisaster = data.recentDisaster ? { ...data.recentDisaster } : null;
     }
     return sys;
   }
 }
+

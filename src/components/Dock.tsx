@@ -221,6 +221,27 @@ export const Dock: React.FC<DockProps> = ({ currentTool, onSelectTool }) => {
           >
             💧 Douse
           </button>
+          <button
+            className={getToolBtnClass('blizzard')}
+            onClick={() => onSelectTool('blizzard')}
+            title="Summon a Winter Blizzard that freezes shallow rivers"
+          >
+            🌨️ Blizzard
+          </button>
+          <button
+            className={getToolBtnClass('flood')}
+            onClick={() => onSelectTool('flood')}
+            title="Unleash a valley Flood (douses fires, erodes dirt roads)"
+          >
+            🌊 Flood
+          </button>
+          <button
+            className={getToolBtnClass('quake')}
+            onClick={() => onSelectTool('quake')}
+            title="Trigger a seismic Earthquake tremor"
+          >
+            🌋 Quake
+          </button>
 
           <div className="w-px h-6 bg-white/12 mx-1 shrink-0" />
 

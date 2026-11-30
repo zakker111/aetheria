@@ -26,6 +26,7 @@ export function serializeSimulation(sim) {
   return {
     seed: sim.seed ?? sim.world.seed,
     scenario: sim._scenario || "warring",
+    worldConfig: sim.worldConfig ? { ...sim.worldConfig } : null,
     worldSeed: sim.world.seed,
     maxAgents: sim.maxAgents ?? 360,
     birthsThisSession: sim.birthsThisSession || 0,
@@ -109,7 +110,12 @@ export function serializeSimulation(sim) {
 export function deserializeSimulation(SimulationClass, data) {
   const w = data.world?.width || 160;
   const h = data.world?.height || 160;
-  const sim = new SimulationClass(data.seed, w, h, { skipInit: true, maxAgents: data.maxAgents ?? 360 });
+  const restoredCfg = data.worldConfig || data.world?.worldConfig || undefined;
+  const sim = new SimulationClass(data.seed, w, h, {
+    skipInit: true,
+    maxAgents: data.maxAgents ?? 360,
+    worldConfig: restoredCfg,
+  });
   sim.birthsThisSession = data.birthsThisSession || 0;
   sim.deathsThisSession = data.deathsThisSession || 0;
   if (data.scenario) sim._scenario = data.scenario;
@@ -256,6 +262,7 @@ export function deserializeSimulation(SimulationClass, data) {
   if (data.weather) {
     sim.weatherSystem = WeatherSystem.deserialize(data.weather, sim);
   }
+  sim.world?.updateSeasonalIce?.(sim.clock.getSeason(), sim.weatherSystem?.currentWeather || "clear");
   if (data.dynasties && sim.dynastySystem) {
     sim.dynastySystem = DynastySystem.deserialize(data.dynasties, sim);
   }

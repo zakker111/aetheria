@@ -9,9 +9,13 @@ class SoundManager {
   private muted: boolean = false;
 
   constructor() {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('aetheria_muted');
-      this.muted = saved === 'true';
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+        const saved = window.localStorage.getItem('aetheria_muted');
+        this.muted = saved === 'true';
+      }
+    } catch {
+      this.muted = false;
     }
   }
 
@@ -38,8 +42,12 @@ class SoundManager {
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('aetheria_muted', String(this.muted));
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+        window.localStorage.setItem('aetheria_muted', String(this.muted));
+      }
+    } catch {
+      // Ignore storage restrictions in private/sandboxed iframes
     }
     if (!this.muted) {
       this.playClick();

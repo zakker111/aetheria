@@ -8,7 +8,9 @@ export function updateEnvironment(sim) {
   // deterministic and save-safe).
   if (sim.clock.seasonChanged()) {
     const season = sim.clock.getSeason();
-    sim.eventBus.emit("SEASON_CHANGED", { season, year: sim.clock.getYear(), tick: sim.clock.tick });
+    const year = sim.clock.getYear();
+    sim.world?.updateSeasonalIce?.(season, sim.weatherSystem?.currentWeather || "clear");
+    sim.eventBus.emit("SEASON_CHANGED", { season, year, tick: sim.clock.tick });
 
     // Phase 3b Step 5: seasonal tribute collection for tributary/vassal settlements
     if (sim.settlementSystem?.settlements) {
@@ -44,11 +46,46 @@ export function updateEnvironment(sim) {
         }
       }
     }
+
+    sim.cultureSystem?.onSeasonChanged?.(season, year, sim.clock.tick);
   }
 
-  // Dynamic Weather System (Rain, Storms, Lightning, Droughts)
+  // Dynamic Weather System (Rain, Storms, Lightning, Droughts, Snow, Blizzards, Disasters)
   if (sim.weatherSystem) {
     sim.weatherSystem.update(sim.clock.tick);
+  }
+
+  // Winter hearth firewood upkeep & cold exposure when timber runs dry
+  const curSeason = sim.clock.getSeason();
+  const curWeather = sim.weatherSystem?.currentWeather || "clear";
+  if ((curSeason === "winter" || curWeather === "blizzard") && sim.clock.tick > 0 && sim.clock.tick % 25 === 0) {
+    if (sim.settlementSystem?.settlements) {
+      const blizzardBoost = curWeather === "blizzard" ? 1 : 0;
+      for (const s of sim.settlementSystem.settlements.values()) {
+        if (!s || s.ruined || !s.stockpile) continue;
+        const pop = s.population || s.agentIds?.size || 0;
+        if (pop <= 0) continue;
+        const woodNeed = Math.max(1, Math.min(4, Math.ceil(pop / 8) + blizzardBoost));
+        if ((s.stockpile.wood || 0) >= woodNeed) {
+          s.stockpile.wood -= woodNeed;
+          s.winterHeatedUntil = sim.clock.tick + 30;
+        } else {
+          s.stockpile.wood = 0;
+          s.winterColdTicks = (s.winterColdTicks || 0) + 1;
+          for (const aid of (s.agentIds || [])) {
+            const a = sim._agentById(aid);
+            if (!a || !a.alive) continue;
+            if (a.needs) {
+              a.needs.rest = Math.max(5, (a.needs.rest ?? 80) - (curWeather === "blizzard" ? 4 : 2));
+            }
+            if (curWeather === "blizzard" && (a.health ?? 100) > 25) {
+              a.health = Math.max(25, (a.health ?? 100) - 1);
+              if (a.needs) a.needs.health = a.health;
+            }
+          }
+        }
+      }
+    }
   }
 
   // Persistent Nuclear Fallout & Radiation Sickness (must run independently of active fires)
@@ -1037,6 +1074,190 @@ export function updatePioneers(sim) {
       }
       break;
     }
+  }
+
+  // Low-population refugee recruitment & resettlement: struggling small towns attract
+  // willing migrants from friendly/surplus neighbors without breaking maxAgents.
+  processRefugeeMigration(sim);
+}
+
+export function processRefugeeMigration(sim) {
+  const ssys = sim?.settlementSystem;
+  if (!ssys || !ssys.settlements || ssys.settlements.size < 2) return;
+  const tick = sim.clock?.tick ?? 0;
+  if (tick < 160 || tick % 80 !== 0) return;
+
+  const activeSettlements = [...ssys.settlements.values()]
+    .filter((s) => s && !s.ruined && s.center)
+    .sort((a, b) => a.id - b.id);
+  if (activeSettlements.length < 2) return;
+
+  const recipients = activeSettlements.filter((s) => {
+    const pop = s.population || s.agentIds?.size || 0;
+    const peak = s.peakPopulation || pop;
+    const isLowPop = pop >= 1 && (pop <= 5 || (pop <= 6 && peak >= 10));
+    const hasBasicFood = (s.stockpile?.food ?? 0) >= 4;
+    const cooldownOk = (s.refugeeCooldownUntil || 0) <= tick;
+    return isLowPop && hasBasicFood && cooldownOk;
+  });
+
+  if (recipients.length === 0) return;
+
+  const diplomacy = sim.diplomacySystem;
+
+  for (const recipient of recipients) {
+    const donors = activeSettlements
+      .filter((d) => {
+        if (d.id === recipient.id) return false;
+        const dPop = d.population || d.agentIds?.size || 0;
+        if (dPop < 10) return false;
+        if (diplomacy) {
+          const rel = diplomacy.getRelation?.(d.id, recipient.id);
+          if (rel && (rel.status === "war" || rel.status === "tension")) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const ra = diplomacy?.getRelation?.(a.id, recipient.id);
+        const rb = diplomacy?.getRelation?.(b.id, recipient.id);
+        const sa = (ra?.status === "alliance" ? 25 : 0) + (ra?.score ?? 50);
+        const sb = (rb?.status === "alliance" ? 25 : 0) + (rb?.score ?? 50);
+        if (sb !== sa) return sb - sa;
+        const pa = a.population || a.agentIds?.size || 0;
+        const pb = b.population || b.agentIds?.size || 0;
+        return (pb - pa) || (a.id - b.id);
+      });
+
+    if (donors.length === 0) continue;
+    const donor = donors[0];
+    const donorPop = donor.population || donor.agentIds?.size || 0;
+    const maxTransfer = Math.min(2, donorPop - 8);
+    if (maxTransfer <= 0) continue;
+
+    const candidates = [];
+    for (const aid of (donor.agentIds || [])) {
+      const a = sim._agentById(aid);
+      if (
+        a &&
+        a.alive &&
+        a.lifeStage === "adult" &&
+        !a.isMonarch &&
+        !a.militaryDuty &&
+        !a.captive &&
+        !a.isRebel &&
+        (a.migrationCooldownUntil || 0) <= tick
+      ) {
+        candidates.push(a);
+      }
+    }
+    if (candidates.length === 0) continue;
+
+    // Deterministically prefer citizens with lower morale/comfort seeking fresh opportunity
+    candidates.sort((a, b) => {
+      const ma = (a.needs?.morale ?? 80) + (a.needs?.social ?? 80) * 0.25;
+      const mb = (b.needs?.morale ?? 80) + (b.needs?.social ?? 80) * 0.25;
+      if (Math.abs(ma - mb) > 0.01) return ma - mb;
+      return a.id - b.id;
+    });
+
+    const chosen = candidates.slice(0, maxTransfer);
+    const destJobs = ["farmer", "builder", "lumberjack"];
+
+    for (let idx = 0; idx < chosen.length; idx++) {
+      const migrant = chosen[idx];
+      donor.agentIds?.delete(migrant.id);
+      ssys.agentSettlementMap?.delete(migrant.id);
+      migrant.settlementId = recipient.id;
+      migrant.factionId = recipient.factionId ?? null;
+      migrant.homeId = null;
+      migrant.workplace = null;
+      migrant.constructionTarget = null;
+      migrant.path = null;
+      migrant.migratedFrom = donor.name;
+      migrant.migrationCooldownUntil = tick + 360;
+
+      recipient.agentIds?.add(migrant.id);
+      ssys.agentSettlementMap?.set(migrant.id, recipient.id);
+
+      const dist = Math.hypot((migrant.x ?? 0) - recipient.center.x, (migrant.y ?? 0) - recipient.center.y);
+      if (dist > 65) {
+        // Long-distance / cross-sea convoy arrival near recipient town edge
+        if (migrant._sx !== undefined) sim.world.removeFromSpatialIndex(migrant._sx, migrant._sy, migrant);
+        let placedX = recipient.center.x;
+        let placedY = recipient.center.y;
+        for (let r = 2; r <= 6; r++) {
+          const cx = Math.floor(recipient.center.x + (idx % 2 === 0 ? r : -r));
+          const cy = Math.floor(recipient.center.y + (r % 2 === 0 ? 1 : -1));
+          if (sim.world.isWalkable(cx, cy)) {
+            placedX = cx + 0.5;
+            placedY = cy + 0.5;
+            break;
+          }
+        }
+        migrant.x = placedX;
+        migrant.y = placedY;
+        sim.world.addToSpatialIndex(Math.floor(migrant.x), Math.floor(migrant.y), migrant);
+      } else {
+        migrant.goals = [
+          {
+            type: "wander_to_town",
+            priority: 85,
+            target: { x: recipient.center.x, y: recipient.center.y, settlementId: recipient.id }
+          }
+        ];
+      }
+
+      const newJob = destJobs[idx % destJobs.length];
+      migrant.job = newJob;
+      migrant.jobTitle = newJob.charAt(0).toUpperCase() + newJob.slice(1);
+      if (sim.economySystem?.agentJobs) {
+        sim.economySystem.agentJobs.set(migrant.id, {
+          job: newJob,
+          salary: 12,
+          satisfaction: 84,
+          assignedAt: tick
+        });
+      }
+
+      if (typeof migrant.addLifeEvent === "function") {
+        migrant.addLifeEvent(
+          "MIGRATION",
+          `Resettled from ${donor.name} to aid dwindling ${recipient.name}`,
+          tick,
+          "🕊️",
+          true
+        );
+      }
+    }
+
+    donor.population = donor.agentIds?.size || 0;
+    recipient.population = recipient.agentIds?.size || 0;
+    if (!recipient.stats) {
+      recipient.stats = { births: 0, deaths: 0, buildingsBuilt: 0, warsFought: 0, battlesWon: 0, peakPopulation: recipient.population };
+    }
+    recipient.stats.refugeesReceived = (recipient.stats.refugeesReceived || 0) + chosen.length;
+    recipient.stats.peakPopulation = Math.max(recipient.stats.peakPopulation || 0, recipient.population);
+    recipient.refugeeCooldownUntil = tick + 160;
+
+    if (diplomacy) {
+      const rel = diplomacy.getRelation?.(donor.id, recipient.id);
+      if (rel) rel.score = Math.min(100, (rel.score || 50) + 3);
+    }
+
+    sim.chronicleSystem?.add?.(
+      "migration",
+      `🕊️ ${chosen.length} migrant${chosen.length > 1 ? "s" : ""} from ${donor.name} resettled in low-population ${recipient.name}.`,
+      { icon: "🕊️", x: recipient.center.x, y: recipient.center.y }
+    );
+
+    sim.eventBus.emit("REFUGEE_ARRIVED", {
+      fromSettlementId: donor.id,
+      fromSettlementName: donor.name,
+      toSettlementId: recipient.id,
+      toSettlementName: recipient.name,
+      count: chosen.length,
+      tick
+    });
   }
 }
 

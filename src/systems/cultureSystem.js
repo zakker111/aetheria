@@ -3,6 +3,12 @@
 
 import { RNG } from "../core/rng.js";
 
+const SEASONAL_FESTIVALS = {
+  spring: { title: "Spring Blossom Festival", icon: "🌸" },
+  autumn: { title: "Autumn Harvest Feast", icon: "🎃" },
+  winter: { title: "Midwinter Hearth Solstice", icon: "🕯️" }
+};
+
 export class CultureSystem {
   constructor(simulation) {
     this.simulation = simulation;
@@ -95,8 +101,6 @@ export class CultureSystem {
     return this._fallbackRng;
   }
 
-
-
   // Initialize or assign culture to a new settlement
   initSettlementCulture(settlement) {
     if (!settlement) return null;
@@ -125,10 +129,133 @@ export class CultureSystem {
       values,
       traditions,
       festivalsHeld: 0,
-      culturalRenown: 10
+      culturalRenown: 10,
+      lastFestivalYearSeason: null
     };
 
     return settlement.culture;
+  }
+
+  onSeasonChanged(season, year, tick) {
+    if (!this.simulation || !this.simulation.settlementSystem) return;
+    if (!SEASONAL_FESTIVALS[season]) return;
+    const settlements = Array.from(this.simulation.settlementSystem.settlements.values())
+      .filter((s) => s && !s.ruined)
+      .sort((a, b) => a.id - b.id);
+    for (const s of settlements) {
+      this.tryHostSeasonalFestival(s, season, year, tick);
+    }
+  }
+
+  tryHostSeasonalFestival(settlement, season, year, tick) {
+    if ((tick ?? 0) < 100) return false;
+    const fest = SEASONAL_FESTIVALS[season];
+    if (!fest || !settlement || settlement.ruined || !settlement.center) return false;
+    if (!settlement.culture || !settlement.culture.values) {
+      this.initSettlementCulture(settlement);
+    }
+    const culture = settlement.culture;
+    if (!culture) return false;
+
+    const seasonKey = `${year}_${season}`;
+    if (culture.lastFestivalYearSeason === seasonKey) return false;
+
+    const pop = settlement.population || settlement.agentIds?.size || 0;
+    if (pop < 5) return false;
+    if ((settlement.stockpile?.food ?? 0) < 12) return false;
+
+    const diplomacy = this.simulation?.diplomacySystem;
+    const atWar = Boolean(
+      diplomacy?.activeWars?.some(
+        (w) => w.active && (w.attackerId === settlement.id || w.defenderId === settlement.id)
+      )
+    );
+    const hasHearthOrRites = Array.isArray(culture.traditions) &&
+      (culture.traditions.includes("sacred_rites") || culture.traditions.includes("communal_hearth"));
+    if (atWar && !hasHearthOrRites) return false;
+
+    const besieged = Boolean(
+      Array.from(this.simulation?.warfareSystem?.warbands?.values() || []).some(
+        (wb) => wb.active && wb.targetSettlementId === settlement.id && (wb.state === "sieging" || wb.state === "breaching")
+      )
+    );
+    if (besieged) return false;
+
+    // Spend modest feast provisions & record cultural renown
+    settlement.stockpile.food = Math.max(0, (settlement.stockpile.food || 0) - 3);
+    culture.lastFestivalYearSeason = seasonKey;
+    culture.festivalsHeld = (culture.festivalsHeld || 0) + 1;
+    const ritesBonus = Array.isArray(culture.traditions) && culture.traditions.includes("sacred_rites") ? 2 : 0;
+    culture.culturalRenown = (culture.culturalRenown || 10) + 4 + ritesBonus;
+
+    // Uplift citizens' morale & social bonds and record milestone on up to 4 celebrants
+    const celebrants = [];
+    for (const aid of (settlement.agentIds || [])) {
+      const a = typeof this.simulation._agentById === "function"
+        ? this.simulation._agentById(aid)
+        : this.simulation.agents?.find((ag) => ag.id === aid);
+      if (!a || !a.alive) continue;
+      if (a.needs) {
+        a.needs.morale = Math.min(100, (a.needs.morale ?? 70) + 12);
+        a.needs.social = Math.min(100, (a.needs.social ?? 60) + 6);
+      }
+      celebrants.push(a);
+    }
+    celebrants.sort((a, b) => a.id - b.id);
+    for (let i = 0; i < Math.min(4, celebrants.length); i++) {
+      const c = celebrants[i];
+      if (typeof c.addLifeEvent === "function") {
+        c.addLifeEvent("FESTIVAL", `Celebrated the ${fest.title} in ${settlement.name}`, tick, fest.icon, false);
+      }
+    }
+    if (celebrants.length >= 2 && typeof celebrants[0]._exchangeGossip === "function") {
+      celebrants[0]._exchangeGossip(celebrants[1], tick);
+    }
+
+    // Warm peaceful relations with nearby neighboring realms
+    if (diplomacy && this.simulation.settlementSystem?.settlements) {
+      for (const other of this.simulation.settlementSystem.settlements.values()) {
+        if (!other || other.id === settlement.id || other.ruined || !other.center) continue;
+        const dist = Math.hypot(other.center.x - settlement.center.x, other.center.y - settlement.center.y);
+        if (dist > 90) continue;
+        const rel = diplomacy.getRelation?.(settlement.id, other.id);
+        if (rel && (rel.status === "peace" || rel.status === "alliance")) {
+          rel.score = Math.min(100, (rel.score || 50) + 2);
+        }
+      }
+    }
+
+    if (this.simulation.warfareSystem?.combatEffects && this.simulation.warfareSystem.combatEffects.length < 44) {
+      this.simulation.warfareSystem.combatEffects.push({
+        x: settlement.center.x,
+        y: settlement.center.y,
+        type: "loot",
+        label: `${fest.icon} ${fest.title}!`,
+        duration: 32
+      });
+    }
+
+    this.simulation.chronicleSystem?.add?.(
+      "culture",
+      `${fest.icon} ${settlement.name} hosted the ${fest.title} (Renown ${culture.culturalRenown}).`,
+      { icon: fest.icon, x: settlement.center.x, y: settlement.center.y }
+    );
+
+    if (this.simulation.eventBus) {
+      this.simulation.eventBus.emit("FESTIVAL_CELEBRATED", {
+        settlementId: settlement.id,
+        settlementName: settlement.name,
+        season,
+        year,
+        title: fest.title,
+        icon: fest.icon,
+        festivalsHeld: culture.festivalsHeld,
+        culturalRenown: culture.culturalRenown,
+        tick
+      });
+    }
+
+    return true;
   }
 
   // Periodic culture update
@@ -136,7 +263,11 @@ export class CultureSystem {
     if (!this.simulation || !this.simulation.settlementSystem) return;
 
     if (tick % 60 === 0) {
-      const settlements = Array.from(this.simulation.settlementSystem.settlements.values());
+      const settlements = Array.from(this.simulation.settlementSystem.settlements.values())
+        .sort((a, b) => a.id - b.id);
+      const season = this.simulation.clock?.getSeason?.() || "spring";
+      const year = this.simulation.clock?.getYear?.() || 1;
+      const midSeasonCheck = tick >= 120 && tick % 120 === 0 && Boolean(SEASONAL_FESTIVALS[season]);
 
       for (const settlement of settlements) {
         if (!settlement.culture || !settlement.culture.values) {
@@ -164,6 +295,10 @@ export class CultureSystem {
         if (pop >= 20 && !culture.traditions.includes("militia_drills")) {
           culture.traditions.push("militia_drills");
           this.emitCultureEvent(settlement, "Adopted Tradition: Militia Drills");
+        }
+
+        if (midSeasonCheck && !settlement.ruined) {
+          this.tryHostSeasonalFestival(settlement, season, year, tick);
         }
 
         // Cultural diffusion: exchange values with close settlements

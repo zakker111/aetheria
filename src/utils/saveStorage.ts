@@ -47,9 +47,9 @@ export function extractSavedWorldMeta(parsed: any): SavedWorldMeta | null {
 }
 
 export function readLegacySavedWorldMetaSync(): SavedWorldMeta | null {
-  if (typeof localStorage === 'undefined') return null;
   try {
-    const compactMeta = localStorage.getItem(META_KEY);
+    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return null;
+    const compactMeta = window.localStorage.getItem(META_KEY);
     if (compactMeta) {
       const parsedMeta = JSON.parse(compactMeta);
       if (parsedMeta && parsedMeta.exists) {
@@ -62,7 +62,7 @@ export function readLegacySavedWorldMetaSync(): SavedWorldMeta | null {
         };
       }
     }
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = window.localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     return extractSavedWorldMeta(JSON.parse(raw));
   } catch {
@@ -71,9 +71,9 @@ export function readLegacySavedWorldMetaSync(): SavedWorldMeta | null {
 }
 
 function writeCompactMeta(meta: SavedWorldMeta): void {
-  if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(META_KEY, JSON.stringify(meta));
+    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+    window.localStorage.setItem(META_KEY, JSON.stringify(meta));
   } catch {
     // Non-critical if localStorage is full or unavailable
   }
@@ -253,9 +253,9 @@ export async function loadWorldFromStorage(): Promise<LoadWorldResult> {
   }
 
   // 2. Fallback to legacy localStorage save & opportunistically migrate into IndexedDB
-  if (typeof localStorage !== 'undefined') {
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
+  try {
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      const raw = window.localStorage.getItem(SAVE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         // Opportunistically migrate legacy save to compressed IndexedDB
@@ -266,9 +266,9 @@ export async function loadWorldFromStorage(): Promise<LoadWorldResult> {
           compressed: false,
         };
       }
-    } catch {
-      return { data: null, storage: null };
     }
+  } catch {
+    return { data: null, storage: null };
   }
 
   return { data: null, storage: null };

@@ -3,7 +3,7 @@ import type { WorldHudSnapshot } from '../simulation/worldSnapshot';
 import type { InspectedEntityData } from '../types';
 
 export interface GodEffectEvent {
-  type: 'bless' | 'bounty' | 'smite' | 'nuke';
+  type: 'bless' | 'bounty' | 'smite' | 'nuke' | 'blizzard' | 'flood' | 'earthquake';
   x: number;
   y: number;
   duration?: number;
@@ -18,6 +18,8 @@ type Listener<T> = (payload: T) => void;
 
 export const EMPTY_HUD_SNAPSHOT: WorldHudSnapshot = {
   time: { days: 0, hours: 0, tick: 0 },
+  season: { id: 'spring', name: 'Spring', icon: '🌸', year: 1 },
+  worldSeed: '',
   agentCount: 0,
   births: 0,
   deaths: 0,

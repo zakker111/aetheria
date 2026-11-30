@@ -890,8 +890,197 @@ export class DiplomacySystem {
       }
     }
 
+    // Small-town defensive coalitions against shared wartime enemies or aggressive hegemons
+    this.evaluateDefensiveCoalitions(settlements, activeWarCount, tick);
+
     // Third-party peace mediation for grueling stalled wars
     this.evaluatePeaceMediation(settlements, activeWarCount, tick);
+  }
+
+  evaluateDefensiveCoalitions(settlements, activeWarCount, tick) {
+    if (!settlements || settlements.length < 3) return;
+    const popOf = (s) => (s.population || s.agentIds?.size || 0);
+
+    // Identify aggressive or hegemonic powers capable of threatening smaller towns
+    const hegemons = settlements.filter((t) => {
+      if (!t || t.ruined) return false;
+      const p = popOf(t);
+      const bell = t.culture?.values?.belligerence ?? 0.3;
+      const atWar = (activeWarCount.get(t.id) || 0) > 0;
+      return p >= 13 && (bell >= 0.55 || atWar);
+    });
+
+    for (let i = 0; i < settlements.length; i++) {
+      const s1 = settlements[i];
+      if (!s1 || s1.ruined || !s1.center) continue;
+      const p1 = popOf(s1);
+
+      for (let j = i + 1; j < settlements.length; j++) {
+        const s2 = settlements[j];
+        if (!s2 || s2.ruined || !s2.center) continue;
+        const p2 = popOf(s2);
+        const rel = this.getRelation(s1.id, s2.id);
+        if (!rel) continue;
+
+        // Existing allies share emergency food aid & military relief if one is embattled
+        if (rel.status === DIPLOMATIC_STATUS.ALLIANCE) {
+          if ((rel.coalitionAidCooldownUntil || 0) <= tick && s1.stockpile && s2.stockpile) {
+            const w1 = (activeWarCount.get(s1.id) || 0) > 0;
+            const w2 = (activeWarCount.get(s2.id) || 0) > 0;
+            const pairs = [[s1, s2, w1], [s2, s1, w2]];
+            for (const [needy, helper, needyAtWar] of pairs) {
+              if (needyAtWar && (needy.stockpile.food || 0) < 12 && (helper.stockpile.food || 0) >= 28) {
+                const aid = Math.min(10, Math.floor((helper.stockpile.food || 0) * 0.2));
+                if (aid > 0) {
+                  helper.stockpile.food -= aid;
+                  needy.stockpile.food = (needy.stockpile.food || 0) + aid;
+                  rel.coalitionAidCooldownUntil = tick + 160;
+                  this.sim?.chronicleSystem?.add?.(
+                    "diplomacy",
+                    `🍞 Coalition Aid: ${helper.name} shipped ${aid} food rations to embattled ally ${needy.name}.`,
+                    { icon: "🍞", x: needy.center?.x ?? null, y: needy.center?.y ?? null }
+                  );
+                  break;
+                }
+              }
+            }
+          }
+
+          // Coalition military relief: if an ally is defending against an invader (or common enemy),
+          // partner joins the defense war or dispatches a relief warband.
+          if ((rel.coalitionCallCooldownUntil || 0) <= tick) {
+            const reliefPairs = [[s1, s2], [s2, s1]];
+            for (const [embattled, partner] of reliefPairs) {
+              if (popOf(partner) < 4) continue;
+              const partnerWar = this.activeWars.find((w) => {
+                if (!w.active) return false;
+                if (w.attackerId !== embattled.id && w.defenderId !== embattled.id) return false;
+                const enemyId = w.attackerId === embattled.id ? w.defenderId : w.attackerId;
+                if (enemyId === partner.id) return false;
+                const besieged = Array.from(this.sim?.warfareSystem?.warbands?.values() || []).some(
+                  (wb) => wb.active && wb.settlementId === enemyId && wb.targetSettlementId === embattled.id &&
+                    (wb.state === "sieging" || wb.state === "breaching")
+                );
+                return w.defenderId === embattled.id || rel.commonEnemyId === enemyId || besieged;
+              });
+              if (!partnerWar) continue;
+
+              const enemyId = partnerWar.attackerId === embattled.id ? partnerWar.defenderId : partnerWar.attackerId;
+              const enemy = this.sim?.settlementSystem?.settlements?.get(enemyId);
+              if (!enemy || enemy.ruined) continue;
+
+              const pRel = this.getRelation(partner.id, enemyId);
+              if (pRel && pRel.status !== DIPLOMATIC_STATUS.WAR) {
+                if (this.canDeclareWar(partner.id, enemyId, tick)) {
+                  rel.coalitionCallCooldownUntil = tick + 160;
+                  const declared = this.declareWar(
+                    partner.id,
+                    enemyId,
+                    `Defensive Coalition — Relief for ${embattled.name}`,
+                    tick,
+                    {
+                      why: `${partner.name} honored its Mutual Defense Coalition to relieve ${embattled.name} against ${enemy.name}.`,
+                      drivers: [`Mutual Defense Coalition`, `Relieving ${embattled.name}`, `Target: ${enemy.name}`],
+                      skipAllyCall: true
+                    }
+                  );
+                  if (declared) {
+                    this.sim?.chronicleSystem?.add?.(
+                      "diplomacy",
+                      `🛡️ Coalition Relief: ${partner.name} marched in arms to defend ally ${embattled.name} against ${enemy.name}!`,
+                      { icon: "🛡️", x: embattled.center?.x ?? null, y: embattled.center?.y ?? null }
+                    );
+                    this.sim?.eventBus?.emit?.("COALITION_RELIEF", {
+                      helperId: partner.id,
+                      helperName: partner.name,
+                      allyId: embattled.id,
+                      allyName: embattled.name,
+                      enemyId,
+                      enemyName: enemy.name,
+                      tick
+                    });
+                    break;
+                  }
+                }
+              } else if (pRel && pRel.status === DIPLOMATIC_STATUS.WAR && this.sim?.warfareSystem) {
+                const hasReliefBand = Array.from(this.sim.warfareSystem.warbands?.values() || []).some(
+                  (wb) => wb.active && wb.settlementId === partner.id && wb.targetSettlementId === enemyId
+                );
+                if (!hasReliefBand && popOf(partner) >= 5) {
+                  rel.coalitionCallCooldownUntil = tick + 160;
+                  this.sim.warfareSystem.mobilizeWarband?.(partner.id, enemyId, "assault");
+                  break;
+                }
+              }
+            }
+          }
+          continue;
+        }
+
+        if (rel.status === DIPLOMATIC_STATUS.WAR) continue;
+        if ((rel.sanctionedUntil || 0) > tick) continue;
+
+        const g12 = this.grievances.get(s1.id)?.get(s2.id)?.weight ?? 0;
+        const g21 = this.grievances.get(s2.id)?.get(s1.id)?.weight ?? 0;
+        const grudge = Math.max(g12, g21);
+        if (grudge >= 14) continue;
+
+        // 1. Check direct shared active wartime enemy (even between mid-sized realms)
+        let commonThreat = null;
+        let threatType = "hegemon";
+        for (const candidate of settlements) {
+          if (candidate.id === s1.id || candidate.id === s2.id || candidate.ruined) continue;
+          const r1 = this.getRelation(s1.id, candidate.id);
+          const r2 = this.getRelation(s2.id, candidate.id);
+          if (r1?.status === DIPLOMATIC_STATUS.WAR && r2?.status === DIPLOMATIC_STATUS.WAR) {
+            commonThreat = candidate;
+            threatType = "shared_war";
+            break;
+          }
+        }
+
+        // 2. Small-town defensive solidarity against a shared threatening hegemon
+        if (!commonThreat && p1 <= 14 && p2 <= 14) {
+          for (const h of hegemons) {
+            if (h.id === s1.id || h.id === s2.id || !h.center) continue;
+            const hPop = popOf(h);
+            if (p1 >= hPop * 0.78 || p2 >= hPop * 0.78) continue;
+            const d1 = Math.hypot(s1.center.x - h.center.x, s1.center.y - h.center.y);
+            const d2 = Math.hypot(s2.center.x - h.center.x, s2.center.y - h.center.y);
+            if (d1 > 120 || d2 > 120) continue;
+            const r1 = this.getRelation(s1.id, h.id);
+            const r2 = this.getRelation(s2.id, h.id);
+            const t1 = Boolean(r1 && (r1.status === DIPLOMATIC_STATUS.WAR || r1.status === DIPLOMATIC_STATUS.TENSION || r1.score < 54));
+            const t2 = Boolean(r2 && (r2.status === DIPLOMATIC_STATUS.WAR || r2.status === DIPLOMATIC_STATUS.TENSION || r2.score < 54));
+            if (t1 && t2) {
+              commonThreat = h;
+              threatType = "hegemon";
+              break;
+            }
+          }
+        }
+
+        if (!commonThreat) continue;
+
+        // Shared threat pulls both settlements out of tension and into defensive solidarity
+        rel.score = Math.min(88, (rel.score || 50) + (threatType === "shared_war" ? 4.0 : 2.5));
+        if (rel.status === DIPLOMATIC_STATUS.TENSION && rel.score >= 45) {
+          rel.status = DIPLOMATIC_STATUS.PEACE;
+        }
+
+        if (rel.score >= 52 && (rel.coalitionCooldownUntil || 0) <= tick) {
+          rel.coalitionCooldownUntil = tick + 400;
+          this.formAlliance(s1.id, s2.id, tick, {
+            coalitionReason: threatType === "shared_war"
+              ? `Joint War Coalition against ${commonThreat.name}`
+              : `Small-Town Mutual Defense Coalition against ${commonThreat.name}`,
+            commonEnemyId: commonThreat.id,
+            commonEnemyName: commonThreat.name,
+            threatType,
+          });
+        }
+      }
+    }
   }
 
   evaluateProliferationConcern(s1, s2, rel, tick) {
@@ -1319,16 +1508,23 @@ export class DiplomacySystem {
     }
   }
 
-  formAlliance(id1, id2, tick) {
+  formAlliance(id1, id2, tick, options = {}) {
     const rel = this.getRelation(id1, id2);
     if (!rel || rel.status === DIPLOMATIC_STATUS.ALLIANCE) return;
 
     rel.status = DIPLOMATIC_STATUS.ALLIANCE;
-    rel.score = Math.max(rel.score, 85);
+    rel.score = Math.max(rel.score, options.coalitionReason ? 78 : 85);
+    if (options.commonEnemyId != null) rel.commonEnemyId = options.commonEnemyId;
+    if (options.coalitionReason) rel.coalitionReason = options.coalitionReason;
 
     const s1 = this.sim.settlementSystem.settlements.get(id1);
     const s2 = this.sim.settlementSystem.settlements.get(id2);
     if (!s1 || !s2) return;
+
+    const isCoalition = Boolean(options.coalitionReason && options.commonEnemyName);
+    const treatyTitle = isCoalition
+      ? `Defense Coalition vs ${options.commonEnemyName}`
+      : "Pact of Mutual Brotherhood";
 
     const treaty = {
       id: this.nextTreatyId++,
@@ -1336,7 +1532,14 @@ export class DiplomacySystem {
       settlements: [id1, id2],
       startTick: tick,
       duration: 600, // 600 ticks
-      title: "Pact of Mutual Brotherhood"
+      title: treatyTitle,
+      ...(isCoalition
+        ? {
+            coalitionReason: options.coalitionReason,
+            commonEnemyId: options.commonEnemyId,
+            commonEnemyName: options.commonEnemyName,
+          }
+        : {}),
     };
     this.treaties.push(treaty);
 
@@ -1344,15 +1547,42 @@ export class DiplomacySystem {
       tick: tick ?? (this.sim?.clock?.tick ?? 0),
       type: "alliance",
       outcome: "signed",
-      title: `Alliance Forged: ${s1.name} & ${s2.name}`,
-      what: `${s1.name} and ${s2.name} signed a Pact of Mutual Brotherhood.`,
-      why: `High diplomatic trust (${Math.round(rel.score)}/100) and shared cooperation brought both realms together.`,
-      drivers: [`Trust Score ${Math.round(rel.score)}/100`, `600-tick mutual defense commitment`],
+      title: isCoalition
+        ? `Defensive Coalition: ${s1.name} & ${s2.name}`
+        : `Alliance Forged: ${s1.name} & ${s2.name}`,
+      what: isCoalition
+        ? `${s1.name} and ${s2.name} formed a mutual defense coalition against ${options.commonEnemyName}.`
+        : `${s1.name} and ${s2.name} signed a Pact of Mutual Brotherhood.`,
+      why: isCoalition
+        ? `Shared threat from ${options.commonEnemyName} united both smaller realms in mutual defense.`
+        : `High diplomatic trust (${Math.round(rel.score)}/100) and shared cooperation brought both realms together.`,
+      drivers: isCoalition
+        ? [
+            `Common Enemy: ${options.commonEnemyName}`,
+            options.threatType === "shared_war" ? "Co-belligerents in active war" : "Small-Town Mutual Defense",
+            `Standing ${Math.round(rel.score)}/100`,
+          ]
+        : [`Trust Score ${Math.round(rel.score)}/100`, `600-tick mutual defense commitment`],
       actors: [id1, id2],
       actorNames: [s1.name, s2.name]
     });
 
-    this.emitDiplomacyEvent(s1, s2, "🤝 Alliance Forged!", `${s1.name} and ${s2.name} signed a Grand Defensive Alliance!`);
+    if (isCoalition) {
+      this.sim?.chronicleSystem?.add?.(
+        "diplomacy",
+        `🛡️ Small-Town Coalition: ${s1.name} & ${s2.name} united in defense against ${options.commonEnemyName}!`,
+        { icon: "🛡️", x: s1.center?.x ?? null, y: s1.center?.y ?? null }
+      );
+    }
+
+    this.emitDiplomacyEvent(
+      s1,
+      s2,
+      isCoalition ? "🛡️ Defensive Coalition!" : "🤝 Alliance Forged!",
+      isCoalition
+        ? `${s1.name} and ${s2.name} formed a Mutual Defense Coalition against ${options.commonEnemyName}!`
+        : `${s1.name} and ${s2.name} signed a Grand Defensive Alliance!`
+    );
   }
 
   /**

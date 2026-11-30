@@ -22,6 +22,9 @@ export type ToolType =
   | 'rain'
   | 'lightning'
   | 'douse'
+  | 'blizzard'
+  | 'flood'
+  | 'quake'
   | 'declare_war'
   | 'rally_army'
   | 'enforce_peace'
@@ -30,6 +33,26 @@ export type ToolType =
   | 'nuke'
   | 'smite'
   | 'remove';
+
+export type TerrainProfile = 'continents' | 'archipelago' | 'highlands';
+export type ResourceRichness = 'sparse' | 'balanced' | 'abundant';
+
+export interface WorldConfig {
+  seedInput: string;
+  width: number;
+  height: number;
+  terrainProfile: TerrainProfile;
+  resourceRichness: ResourceRichness;
+  startingSettlements: number;
+  disastersEnabled: boolean;
+}
+
+export interface SeasonSummary {
+  id: 'spring' | 'summer' | 'autumn' | 'winter';
+  name: string;
+  icon: string;
+  year: number;
+}
 
 export interface TimeState {
   days: number;
@@ -197,6 +220,8 @@ export interface WarSummary {
 export interface TreatySummary {
   title: string;
   settlements: [number, number];
+  coalitionReason?: string;
+  commonEnemyName?: string;
 }
 
 export interface RelationSummary {

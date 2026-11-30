@@ -530,7 +530,14 @@ class CraftingSystem {
                     ? (this.simulation.getSettlementBuildingBonus(workshop.settlementId, 'factory')?.power || 0)
                     : 0;
                 const factoryMult = 1 + Math.min(1.0, factoryPower * 0.25);
-                const progressRate = (baseSpeed + skillBonus) * wsLevelMult * factoryMult;
+                const ownerSettlement = workshop.settlementId != null
+                    ? this.simulation?.settlementSystem?.settlements?.get(workshop.settlementId)
+                    : null;
+                const tickNow = this.simulation?.clock?.tick ?? 0;
+                const curSeason = this.simulation?.clock?.getSeason?.() || 'spring';
+                const winterHearthMult = (curSeason === 'winter' && (ownerSettlement?.winterHeatedUntil || 0) >= tickNow) ? 1.2 : 1.0;
+                const craftGuildMult = ownerSettlement?.culture?.traditions?.includes?.('craft_guilds') ? 1.15 : 1.0;
+                const progressRate = (baseSpeed + skillBonus) * wsLevelMult * factoryMult * winterHearthMult * craftGuildMult;
 
                 workshop.progress += progressRate;
 
@@ -764,6 +771,8 @@ class CraftingSystem {
                 storage: Array.from(workshop.storage.entries()),
                 maxStorage: workshop.maxStorage,
                 buildingId: workshop.buildingId ?? null,
+                settlementId: workshop.settlementId ?? null,
+                level: workshop.level ?? 1,
                 assignedWorkers: workshop.assignedWorkers
             });
         });
@@ -793,6 +802,8 @@ class CraftingSystem {
                 storage: new Map(workshopData.storage),
                 maxStorage: workshopData.maxStorage ?? 50,
                 buildingId: workshopData.buildingId ?? null,
+                settlementId: workshopData.settlementId ?? null,
+                level: workshopData.level ?? 1,
                 assignedWorkers: workshopData.assignedWorkers
             };
             craftingSystem.workshops.set(workshop.id, workshop);

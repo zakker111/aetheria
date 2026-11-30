@@ -520,6 +520,16 @@ export function renderWeather(r) {
   const w = r.canvas.width;
   const h = r.canvas.height;
   const weather = ws.currentWeather;
+  const season = r.simulation?.clock?.getSeason?.() || "spring";
+
+  // Gentle seasonal ambient tint (zero chunk-cache rebuilds)
+  if (season === "autumn" && weather !== "snow" && weather !== "blizzard") {
+    ctx.fillStyle = "rgba(217, 119, 6, 0.045)";
+    ctx.fillRect(0, 0, w, h);
+  } else if (season === "winter" && weather !== "drought") {
+    ctx.fillStyle = "rgba(186, 230, 253, 0.065)";
+    ctx.fillRect(0, 0, w, h);
+  }
 
   if (weather === "rain" || weather === "storm") {
     const dropCount = weather === "storm" ? 220 : 120;
@@ -560,11 +570,64 @@ export function renderWeather(r) {
       ctx.stroke();
     }
     ctx.restore();
+  } else if (weather === "snow" || weather === "blizzard") {
+    const isBlizzard = weather === "blizzard";
+    const flakeCount = isBlizzard ? 210 : 110;
+    ctx.save();
+    ctx.fillStyle = isBlizzard ? "rgba(224, 242, 254, 0.18)" : "rgba(224, 242, 254, 0.08)";
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.fillStyle = isBlizzard ? "rgba(248, 250, 252, 0.85)" : "rgba(240, 249, 255, 0.72)";
+    const fallSpeed = isBlizzard ? 0.42 : 0.14;
+    const windSpeed = isBlizzard ? 0.55 : 0.06;
+    for (let i = 0; i < flakeCount; i++) {
+      const sway = isBlizzard ? 0 : Math.sin(now * 0.002 + i) * 14;
+      const px = (i * 53 + now * windSpeed * (1 + (i % 4) * 0.15) + sway) % (w + 60) - 30;
+      const py = (i * 89 + now * fallSpeed * (0.8 + (i % 3) * 0.25)) % (h + 40) - 20;
+      const rad = isBlizzard ? 1.8 + (i % 3) * 0.7 : 1.5 + (i % 2) * 0.8;
+      ctx.fillRect(px, py, rad, isBlizzard ? rad * 0.8 : rad);
+    }
+    ctx.restore();
   } else if (weather === "drought") {
     ctx.save();
     const pulse = 0.05 + 0.03 * Math.sin(now * 0.002);
     ctx.fillStyle = `rgba(245, 158, 11, ${pulse})`;
     ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  // Active environmental disaster ring / flash
+  if (ws.recentDisaster && ws.recentDisaster.expires > now) {
+    const d = ws.recentDisaster;
+    const remaining = Math.max(0, d.expires - now);
+    const progress = 1 - Math.min(1, remaining / 1800);
+    const screen = r.worldToScreen(d.x, d.y);
+    const maxR = Math.max(48, (d.radius || 8) * r.camera.zoom * 1.45);
+    const ringR = Math.max(10, progress * maxR);
+    ctx.save();
+    if (d.kind === "flood") {
+      ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - progress) * 0.85})`;
+      ctx.lineWidth = Math.max(2, (1 - progress) * 7);
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (d.kind === "earthquake") {
+      ctx.strokeStyle = `rgba(217, 119, 6, ${(1 - progress) * 0.9})`;
+      ctx.lineWidth = Math.max(2, (1 - progress) * 8);
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(120, 113, 108, ${(1 - progress) * 0.65})`;
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y, ringR * 0.62, ringR * 0.34, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (d.kind === "blizzard") {
+      ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - progress) * 0.8})`;
+      ctx.lineWidth = Math.max(2, (1 - progress) * 5);
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }
@@ -645,6 +708,17 @@ export function renderVisualEffects(r, visualRng) {
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(screen.x, screen.y, progress * 45, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (fx.type === "flood" || fx.type === "earthquake" || fx.type === "blizzard") {
+      const waveR = Math.max(14, progress * Math.max(90, r.camera.zoom * 11));
+      ctx.strokeStyle = fx.type === "flood"
+        ? `rgba(56, 189, 248, ${Math.max(0, 1 - progress)})`
+        : fx.type === "blizzard"
+          ? `rgba(224, 242, 254, ${Math.max(0, 1 - progress)})`
+          : `rgba(217, 119, 6, ${Math.max(0, 1 - progress)})`;
+      ctx.lineWidth = Math.max(2, (1 - progress) * 6);
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y, waveR, waveR * 0.56, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (fx.type === "nuke") {
       if (progress < 0.16) {

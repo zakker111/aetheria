@@ -184,6 +184,8 @@ export class Building {
       upgradeHistory: Array.isArray(this.upgradeHistory) ? this.upgradeHistory.map(u => ({ ...u })) : [],
       dedication: this.dedication ?? null,
       interredAgentIds: Array.isArray(this.interredAgentIds) ? [...this.interredAgentIds] : [],
+      _orePaid: this._orePaid ?? 0,
+      _gemPaid: this._gemPaid ?? 0,
       storage: { ...this.storage }
     };
   }
@@ -220,6 +222,8 @@ export class Building {
     if (Array.isArray(data.upgradeHistory)) building.upgradeHistory = data.upgradeHistory.map(u => ({ ...u }));
     if (data.dedication != null) building.dedication = data.dedication;
     if (Array.isArray(data.interredAgentIds)) building.interredAgentIds = [...data.interredAgentIds];
+    if (data._orePaid != null) building._orePaid = data._orePaid;
+    if (data._gemPaid != null) building._gemPaid = data._gemPaid;
     building.storage = { ...data.storage };
     return building;
   }

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import gameBanner from '../assets/images/aetheria_game_banner_1790511715234.jpg';
 import pantheonEmblem from '../assets/images/god_avatar_pantheon_1790511705368.jpg';
+import { WorldConfig } from '../types';
 
 export interface SavedWorldMeta {
   exists: boolean;
@@ -14,16 +15,22 @@ interface StartScreenProps {
   version: string;
   selectedScenario: 'warring' | 'modern_nuclear';
   onSelectScenario: (scenario: 'warring' | 'modern_nuclear') => void;
+  worldConfig: WorldConfig;
+  onChangeWorldConfig: (next: WorldConfig) => void;
   savedMeta: SavedWorldMeta | null;
-  onPlayNewGame: (scenario: 'warring' | 'modern_nuclear') => void;
+  onPlayNewGame: (scenario: 'warring' | 'modern_nuclear', worldConfig: WorldConfig) => void;
   onContinueSavedGame: () => void;
   onImportWorldFile: (file: File) => Promise<boolean> | void;
 }
+
+const RANDOM_WORDS = ['VALE', 'CROWN', 'FROST', 'EMBER', 'TIDE', 'RIDGE', 'AETHER', 'OASIS'];
 
 export const StartScreen: React.FC<StartScreenProps> = ({
   version,
   selectedScenario,
   onSelectScenario,
+  worldConfig,
+  onChangeWorldConfig,
   savedMeta,
   onPlayNewGame,
   onContinueSavedGame,
@@ -31,8 +38,15 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [bannerFailed, setBannerFailed] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
 
   const hasValidSave = Boolean(savedMeta && savedMeta.exists);
+
+  const randomizeSeed = () => {
+    const word = RANDOM_WORDS[Math.floor(Math.random() * RANDOM_WORDS.length)];
+    const num = 1000 + Math.floor(Math.random() * 9000);
+    onChangeWorldConfig({ ...worldConfig, seedInput: `${word}-${num}` });
+  };
 
   return (
     <div
@@ -77,8 +91,17 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
             {/* Starting Era Preset */}
             <div>
-              <div className="text-xs font-semibold text-slate-400 mb-2">
-                Starting World Preset
+              <div className="flex items-center justify-between mb-2 gap-2">
+                <span className="text-xs font-semibold text-slate-400">
+                  Starting World Preset
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCustomizeOpen((prev) => !prev)}
+                  className="bg-transparent border-0 text-sky-400 hover:text-sky-300 text-xs font-semibold cursor-pointer px-1 py-0.5"
+                >
+                  {customizeOpen ? '▾ Hide World Setup' : '▸ Customize World'}
+                </button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
@@ -123,6 +146,169 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   </div>
                 </button>
               </div>
+
+              {customizeOpen && (
+                <div className="mt-3 pt-3 border-t border-slate-400/15 flex flex-col gap-3 text-xs">
+                  {/* World Seed Row */}
+                  <div className="flex flex-col sm:flex-row gap-2 sm:items-center justify-between">
+                    <label htmlFor="world-seed-input" className="text-slate-300 font-semibold shrink-0">
+                      World Seed
+                    </label>
+                    <div className="flex gap-2 flex-1 sm:max-w-[320px]">
+                      <input
+                        id="world-seed-input"
+                        type="text"
+                        value={worldConfig.seedInput}
+                        onChange={(e) => onChangeWorldConfig({ ...worldConfig, seedInput: e.target.value })}
+                        placeholder="Auto or enter custom seed..."
+                        maxLength={32}
+                        className="flex-1 min-h-[40px] px-3 rounded-lg bg-slate-950/75 border border-slate-400/25 text-slate-100 text-xs font-mono-tabular focus:outline-none focus:border-sky-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={randomizeSeed}
+                        className="min-h-[40px] px-3 rounded-lg bg-slate-800 border border-slate-400/25 text-slate-200 hover:bg-slate-700 text-xs font-semibold cursor-pointer shrink-0"
+                      >
+                        🎲 Randomize
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Map Dimensions & Terrain Profile */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <div className="text-slate-400 mb-1">Map Dimensions</div>
+                      <div className="grid grid-cols-3 gap-1.5 font-mono-tabular">
+                        {[
+                          { label: '120×120', size: 120 },
+                          { label: '160×160', size: 160 },
+                          { label: '200×200', size: 200 },
+                        ].map((opt) => {
+                          const active = worldConfig.width === opt.size;
+                          return (
+                            <button
+                              key={opt.size}
+                              type="button"
+                              onClick={() => onChangeWorldConfig({ ...worldConfig, width: opt.size, height: opt.size })}
+                              className={`min-h-[40px] px-2 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                active
+                                  ? 'border-sky-400 bg-sky-400/15 text-sky-200'
+                                  : 'border-slate-400/18 bg-slate-800/60 text-slate-300 hover:border-slate-400/35'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-slate-400 mb-1">Geography</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'continents', label: 'Continents' },
+                            { id: 'archipelago', label: 'Islands' },
+                            { id: 'highlands', label: 'Highlands' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = worldConfig.terrainProfile === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onChangeWorldConfig({ ...worldConfig, terrainProfile: opt.id })}
+                              className={`min-h-[40px] px-2 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                active
+                                  ? 'border-sky-400 bg-sky-400/15 text-sky-200'
+                                  : 'border-slate-400/18 bg-slate-800/60 text-slate-300 hover:border-slate-400/35'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Resource Abundance, Kingdoms & Disasters */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <div className="text-slate-400 mb-1">Resources</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: 'sparse', label: 'Sparse' },
+                            { id: 'balanced', label: 'Balanced' },
+                            { id: 'abundant', label: 'Rich' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = worldConfig.resourceRichness === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onChangeWorldConfig({ ...worldConfig, resourceRichness: opt.id })}
+                              className={`min-h-[40px] px-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                active
+                                  ? 'border-emerald-400 bg-emerald-500/15 text-emerald-200'
+                                  : 'border-slate-400/18 bg-slate-800/60 text-slate-300 hover:border-slate-400/35'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-slate-400 mb-1">Kingdoms ({worldConfig.startingSettlements})</div>
+                      <div className="grid grid-cols-5 gap-1 font-mono-tabular">
+                        {[2, 3, 4, 5, 6].map((cnt) => {
+                          const active = worldConfig.startingSettlements === cnt;
+                          return (
+                            <button
+                              key={cnt}
+                              type="button"
+                              onClick={() => onChangeWorldConfig({ ...worldConfig, startingSettlements: cnt })}
+                              className={`min-h-[40px] rounded-lg border text-xs font-bold cursor-pointer ${
+                                active
+                                  ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                                  : 'border-slate-400/18 bg-slate-800/60 text-slate-300 hover:border-slate-400/35'
+                              }`}
+                            >
+                              {cnt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-slate-400 mb-1">Disasters</div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeWorldConfig({
+                            ...worldConfig,
+                            disastersEnabled: !worldConfig.disastersEnabled,
+                          })
+                        }
+                        className={`w-full min-h-[40px] px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                          worldConfig.disastersEnabled
+                            ? 'border-amber-400/70 bg-amber-500/15 text-amber-200'
+                            : 'border-slate-400/20 bg-slate-800/60 text-slate-400'
+                        }`}
+                      >
+                        {worldConfig.disastersEnabled ? '🌋 Active (Seasons & Hazards)' : '🕊️ Calm (No Auto Disasters)'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Primary Actions */}
@@ -130,7 +316,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <div className="flex gap-3 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => onPlayNewGame(selectedScenario)}
+                  onClick={() => onPlayNewGame(selectedScenario, worldConfig)}
                   className="flex-1 min-w-[200px] min-h-[44px] px-5 py-2.5 rounded-[10px] border border-rose-400/65 bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold cursor-pointer whitespace-nowrap shadow-[0_8px_20px_rgba(225,29,72,0.3)] transition-colors"
                 >
                   Play New Game

@@ -282,7 +282,7 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
                 >
                   <div className="flex justify-between items-center">
                     <span className="font-semibold text-sky-400 text-xs">
-                      {t.type || 'Peace Treaty'}
+                      {t.title || t.type || 'Peace Treaty'}
                     </span>
                     <span className="text-[10px] text-slate-400 font-mono-tabular">
                       {t.duration ? `${t.duration} ticks` : 'Permanent'}
@@ -291,6 +291,11 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
                   <div className="text-xs font-semibold text-slate-50 mt-1">
                     {s1?.name || 'Realm'} &amp; {s2?.name || 'Realm'}
                   </div>
+                  {t.coalitionReason && (
+                    <div className="text-[10px] text-emerald-300/90 mt-1">
+                      🛡️ {t.coalitionReason}
+                    </div>
+                  )}
                 </div>
               );
             })

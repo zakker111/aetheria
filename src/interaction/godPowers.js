@@ -466,6 +466,36 @@ export class Interaction {
         break;
       }
 
+      case "blizzard": {
+        if (this.simulation.weatherSystem?.triggerDisaster) {
+          this.simulation.weatherSystem.triggerDisaster("blizzard", x, y, true);
+          soundManager.playRain();
+          emitGodEffect({ type: "blizzard", x, y, duration: 1800 });
+          this.notify(`🌨️ Divine Blizzard summoned at (${tx}, ${ty}) — shallow rivers freeze!`);
+        }
+        break;
+      }
+
+      case "flood": {
+        if (this.simulation.weatherSystem?.triggerDisaster) {
+          const res = this.simulation.weatherSystem.triggerDisaster("flood", x, y, true);
+          soundManager.playRain();
+          emitGodEffect({ type: "flood", x, y, duration: 1800 });
+          this.notify(`🌊 Valley Flood unleashed at (${tx}, ${ty})! (${res?.damagedBuildings || 0} damaged)`);
+        }
+        break;
+      }
+
+      case "quake": {
+        if (this.simulation.weatherSystem?.triggerDisaster) {
+          const res = this.simulation.weatherSystem.triggerDisaster("earthquake", x, y, true);
+          soundManager.playThunder();
+          emitGodEffect({ type: "earthquake", x, y, duration: 1800 });
+          this.notify(`🌋 Earthquake shook (${tx}, ${ty})! (${res?.damagedBuildings || 0} structures rattled)`);
+        }
+        break;
+      }
+
       case "nuke": {
         const res = this.simulation.detonateNuclearStrike
           ? this.simulation.detonateNuclearStrike({

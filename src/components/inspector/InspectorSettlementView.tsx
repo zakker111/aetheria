@@ -248,6 +248,29 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
         <NeedBar label="Belligerence" value={(e.culture?.values?.belligerence || 0.5) * 100} />
       </div>
 
+      <div className="mb-2 bg-white/3 border border-white/8 rounded-md px-2 py-1.5 font-mono-tabular">
+        <div className="flex justify-between items-center text-[10px] text-slate-300">
+          <span>
+            🎉 Festivals: <b className="text-amber-300">{e.culture?.festivalsHeld || 0}</b>
+            {' · '}⭐ Renown: <b className="text-sky-300">{e.culture?.culturalRenown || 10}</b>
+          </span>
+          {(e.stats?.refugeesReceived || 0) > 0 && (
+            <span className="text-emerald-300 font-semibold">
+              🕊️ +{e.stats.refugeesReceived} Refugees
+            </span>
+          )}
+        </div>
+        {(e.currentSeason === 'winter' || e.currentWeather === 'blizzard') && (
+          <div className="mt-1 text-[10px] font-semibold">
+            {(e.winterHeatedUntil || 0) >= (e.currentTick || 0) ? (
+              <span className="text-amber-300">🔥 Winter Hearths Heated (+20% Workshop Craft)</span>
+            ) : (
+              <span className="text-sky-300">❄️ Firewood Shortage — Citizens Braving Winter Cold</span>
+            )}
+          </div>
+        )}
+      </div>
+
       {e.culture?.traditions && e.culture.traditions.length > 0 && (
         <div className="mb-2">
           <div className="text-[11px] font-semibold text-slate-300 mb-1">

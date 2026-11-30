@@ -473,6 +473,7 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
   const camY = r.camera.y;
   const biomes = world.biome;
   const riverFlows = world.riverFlow;
+  const iceTiles = world._winterIceActive ? world.iceTiles : null;
   const timePhase = now * 0.003;
 
   for (let y = minY; y <= maxY; y++) {
@@ -482,8 +483,9 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
       const isOceanLake = biomes ? biomes[idx] === "water" : false;
       const riverFlow = riverFlows ? riverFlows[idx] : 0;
       const hasRiver = riverFlow > 0.28 && !isOceanLake;
+      const isFrozen = iceTiles ? iceTiles[idx] > 0 : false;
 
-      if (!isOceanLake && !hasRiver) continue;
+      if (!isOceanLake && !hasRiver && !isFrozen) continue;
 
       const elev = isOceanLake ? 14 : r.getTileElevation(x, y);
       const dropElev = (elev - 20) * hFactor;
@@ -509,6 +511,20 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
       ctx.lineTo(pSx, pSy);
       ctx.lineTo(pWx, pWy);
       ctx.closePath();
+
+      if (isFrozen) {
+        ctx.fillStyle = "rgba(186, 230, 253, 0.78)";
+        ctx.fill();
+        if (zoom >= 4.5) {
+          ctx.strokeStyle = "rgba(240, 249, 255, 0.72)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo((pNx + pWx) * 0.5, (pNy + pWy) * 0.5);
+          ctx.lineTo((pEx + pSx) * 0.5, (pEy + pSy) * 0.5);
+          ctx.stroke();
+        }
+        continue;
+      }
 
       const sinVal = Math.sin(timePhase + x * 1.5 + y * 2.1);
       const shimmerNorm = 0.5 + 0.5 * sinVal;

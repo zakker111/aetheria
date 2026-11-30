@@ -39,6 +39,8 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 - **City Walls, Watchtowers & Siege Breaches (`fortificationSystem.js`)**: Era-scaled 4-connected walls, friendly/hostile gates, active watchtowers, and physical siege breaches into rubble gaps.
 - **Era 1–7 Structures, Wonders & Espionage**: Lv 1–3 civic upgrades, enduring Era 1–7 heritage landmarks, outward urban expansion & Metropolis mergers, 3-stage Cultural Wonders, guild espionage, and Modern/Nuclear Total War deterrence.
 - **Historical Lives, Religion & Analytics**: Deterministic multi-generation surnames, Era-stamped `lifeHistory`, heirloom inheritance, procedural faiths with doctrinal diplomacy, cemeteries with conjured ancestor spirits, paved Era 2+ avenues, fallen realm histories, inline renaming, and interactive World Statistics SVG charts inside Chancellery (`C`).
+- **Living Seasons, Custom Worlds, Refugees & Coalitions (Phase 15 · v1.16.0)**: Dynamic seasons (`Spring`, `Summer`, `Autumn`, `Winter`) with snowfall/blizzards, winter hearth firewood upkeep, walkable frozen river ice crossings, Flood/Earthquake/Blizzard cataclysms with divine tools, custom World Builder drawer (custom seeds, map dimensions `120×120` to `200×200`, `Continents`/`Islands`/`Highlands`, resources, 2–6 kingdoms, disasters toggle), low-population refugee resettlement, and small-town mutual defense coalitions against common enemies.
+- **Seasonal Festivals, Coalition Relief & Harvest Cycles (Phase 16 · v1.17.0)**: Provisioned towns celebrate *Spring Blossom*, *Autumn Harvest*, and *Midwinter Hearth* festivals, Coalition allies mobilize relief warbands when partners are attacked, Autumn boosts wheat harvests while heated Winter hearths speed indoor crafting, and Settlement Inspector highlights festivals, refugees, and winter heating status.
 
 ### 6. High-Agent Spatial LOD Architecture
 - **Tier 0 (Focus)**: Full 60Hz cognitive steering and animation.
@@ -48,7 +50,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 
 ---
 
-## 🧪 Automated Test Suites (27/27)
+## 🧪 Automated Test Suites (29/29)
 
 1. `tests/soak.mjs` — 1,000+ tick longevity benchmark ensuring 0 crashes and demographic balance.
 2. `tests/determinism.mjs` — Bit-exact RNG and state progression across identical seeds and save/load resumes.
@@ -77,6 +79,8 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 25. `tests/soldiers.mjs` — Professional soldier recruitment, population caps, economy tracking, and save/load parity.
 26. `tests/phase13_features.mjs` — World Statistics snapshots, Era 2/6 mountain deposits, external border raids, ruin salvage, and stalemate peace.
 27. `tests/phase14_features.mjs` — Obsolete wall/road salvage, fallen realms archive, inline renaming, diverse mortality causes, procedural creeds, cemeteries & spirits, paved roads, inter-town visits, and splinter settlements.
+28. `tests/phase15_features.mjs` — Dynamic seasons & winter firewood, frozen river ice crossings, Flood/Earthquake/Blizzard disasters, Custom World Builder, refugee resettlement, and small-town coalitions.
+29. `tests/phase16_features.mjs` — Seasonal festivals & cultural renown, coalition relief armies, autumn harvest yield bonus, winter foraging frost delay, and heated winter hearth crafting speed.
 
 ---
 

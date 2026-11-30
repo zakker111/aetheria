@@ -2,6 +2,19 @@
 ## Gamebreaking issues
 - [x] **there ver error bug chek our code and fix all issues
 
+## ✅ Phase 16 — Seasonal Festivals, Coalition Relief Armies & Seasonal Ecology (COMPLETE · v1.17.0)
+- [x] **Seasonal Festivals & Cultural Renown (`cultureSystem.js`)**: Peaceful provisioned towns host *Spring Blossom Festivals*, *Autumn Harvest Feasts*, and *Midwinter Hearth Solstices*, spending surplus rations to raise `culturalRenown` & `festivalsHeld`, restore citizen morale & social bonds, log `FESTIVAL` milestones, warm neighbor relations, and display celebration FX.
+- [x] **Coalition Military Relief (`diplomacySystem.js`)**: Mutual defense coalition partners actively rally and declare relief wars or dispatch expeditionary assault warbands when a coalition ally is attacked or besieged by a common enemy.
+- [x] **Seasonal Harvest & Heated Winter Workshop Modifiers (`agentExecution.js`, `craftingSystem.js`)**: Autumn grants bountiful double-wheat harvests to fill granaries, Winter frost slows outdoor foraging by an extra tick, and heated winter hearths (`winterHeatedUntil`) plus `Craft Guilds` accelerate indoor workshop production.
+- [x] **Settlement Seasonal & Cultural Telemetry (`InspectorSettlementView.tsx`, `App.tsx`)**: Surface Festivals Held, Cultural Renown, Refugee counts, and Winter Hearth warmth badges in Settlement Inspector, fix refugee town-name logging, bump version to `1.17.0`, and add `tests/phase16_features.mjs`.
+
+## 📋 Phase 15 — Living Seasons, Custom World Builder, Refugee Resettlement & Defensive Coalitions (COMPLETE · v1.16.0)
+- [x] **Dynamic Seasons, Winter Survival & Disasters**: Couple `WeatherSystem` to `SimulationClock` seasons (`Spring`, `Summer`, `Autumn`, `Winter`) with `Snowfall` / `Blizzard` weather, winter firewood upkeep from town stockpiles, walkable frozen shallow rivers/banks during deep winter, seasonal biome/frost canvas rendering & snow particles, `Season · Year` in TopBar, and deterministic **Flood** / **Earthquake** disasters plus divine triggers.
+- [x] **Custom World Builder & Shareable Seeds**: Expand `StartScreen.tsx` with a `Customize World` panel (custom text/numeric world seed + randomize button, map dimensions `120×120` / `160×160` / `200×200`, terrain/water profile `Continents` / `Archipelago` / `Highlands`, resource abundance, starting kingdom count `2–6`, and disaster toggle) wired cleanly into `WorldState` and `Simulation` with full serialization support.
+- [x] **Low-Population Refugee Recruitment & Resettlement**: Enable endangered small towns (`1–5` citizens or steep post-war/winter decline) to attract willing migrants, war-displaced families, and surplus youths from stable friendly neighbors via deterministic migration (`MIGRATION` life milestones & Chronicle logs) without violating `maxAgents`.
+- [x] **Small-Town Defensive Coalitions & Common Enemies**: Detect aggressive/large common threats in `diplomacySystem.js`, grant threatened smaller settlements shared-enemy solidarity, unlock **Mutual Defense Coalitions** at lower standing (`>= 52`), coordinate relief warbands & emergency food sharing, and display coalition drivers in Diplomacy & Chancellery.
+- [x] **Phase 15 Automated Tests, Version Bump (`1.16.0`) & Verification**: Add dedicated deterministic test suites for Phase 15 systems, ramp `package.json` version to `1.16.0` (reflected on `StartScreen`), and pass all tests, typecheck, lint, and Vite production build.
+
 ## ✅ Phase 12 — Core Stability, Bug Fixes & Pathfinding Overhaul (COMPLETE)
 - [x] **Upgraded Local A* Pathfinding & Anti-Oscillation**: Bounded deterministic A* pathfinding around rivers/walls/mountains with road preference (`isRoad`), straight-line LOS fast path, oscillation detection, and temporary unreachable-target cooldowns.
 - [x] **Settlement Population in Any View**: Display settlement banners & live `Pop` counts across both 2.5D Isometric and 2D Top-Down views (`overlaysPass.js`, `topDownPass.js`).

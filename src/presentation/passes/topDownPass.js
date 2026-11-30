@@ -43,6 +43,7 @@ export function render2DScene(r) {
   const w = world.width;
   const biomes = world.biome;
   const elevations = world.elevation;
+  const iceTiles = world._winterIceActive ? world.iceTiles : null;
   const bridges = world.bridgeTiles;
   const roads = world.roadTiles;
   const scorched = world.scorchedTiles;
@@ -66,6 +67,11 @@ export function render2DScene(r) {
 
       ctx.fillStyle = getBiomeColor(r, biome, elev, 1.0);
       ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
+
+      if (iceTiles && iceTiles[idx] > 0) {
+        ctx.fillStyle = "rgba(186, 230, 253, 0.72)";
+        ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
+      }
 
       if (bridges && bridges[idx]) {
         ctx.fillStyle = "#854d0e";
