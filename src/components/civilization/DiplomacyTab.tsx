@@ -143,6 +143,28 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
 
       {/* Right Zone: Bilateral Controls, Treaties & Causal Diplomatic Feed */}
       <div className="w-full lg:w-[410px] shrink-0 p-4 md:p-5 lg:overflow-y-auto bg-slate-900/40 flex flex-col gap-4">
+        {(() => {
+          const tickNow = simulation?.clock?.tick ?? 0;
+          const goldenRealms = settlements.filter(
+            (s) => !s.ruined && (s.culture?.goldenAgeUntil || 0) >= tickNow && (s.culture?.goldenAgeUntil || 0) > 0
+          );
+          const coalitionCount = treaties.filter((t) => Boolean(t.commonEnemyName)).length;
+          if (goldenRealms.length === 0 && coalitionCount === 0) return null;
+          return (
+            <div className="px-3 py-2 rounded-lg bg-slate-800/50 border border-amber-400/25 text-[11px] text-slate-200 flex flex-col gap-1 font-mono-tabular">
+              {coalitionCount > 0 && (
+                <div className="text-sky-300 font-semibold">
+                  🛡️ {coalitionCount} Active Mutual Defense Coalition{coalitionCount > 1 ? 's' : ''}
+                </div>
+              )}
+              {goldenRealms.length > 0 && (
+                <div className="text-amber-300">
+                  ✨ Golden Age: {goldenRealms.map((s) => s.name).join(', ')}
+                </div>
+              )}
+            </div>
+          );
+        })()}
         {activeSettlement && settlements.length > 1 && (
           <div className="p-3 rounded-lg bg-slate-800/70 border border-sky-400/25">
             <div className="flex justify-between items-center mb-2">
@@ -169,6 +191,11 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
                         <div>{other.name}</div>
                         <div className="text-[10px] text-slate-400">
                           {rel?.status || 'peace'} · {Math.round(rel?.score ?? 50)}/100
+                          {rel?.commonEnemyId != null && (
+                            <span className="text-sky-300">
+                              {' · '}🛡️ Coalition vs {settlements.find((s) => s.id === rel.commonEnemyId)?.name || 'Rival'}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="flex gap-1 flex-wrap justify-end">

@@ -30,13 +30,20 @@ export function renderSettlementTerritories(r) {
   ctx.font = "bold 11px sans-serif";
   ctx.textAlign = "center";
 
+  const tickNow = r.simulation?.clock?.tick ?? 0;
+
   for (const s of settlements.values()) {
     if (!s.center) continue;
     const screen = r.worldToScreen(s.center.x, s.center.y);
     const rad = (s.radius || 8) * radScale;
 
     const isRuined = Boolean(s.ruined || s.tier === "Ruins" || s.status === "ruined");
-    ctx.strokeStyle = isRuined ? "rgba(148, 163, 184, 0.45)" : (s.factionColor || "rgba(251, 191, 36, 0.45)");
+    const isGoldenAge = !isRuined && (s.culture?.goldenAgeUntil || 0) >= tickNow && (s.culture?.goldenAgeUntil || 0) > 0;
+    ctx.strokeStyle = isRuined
+      ? "rgba(148, 163, 184, 0.45)"
+      : isGoldenAge
+        ? "rgba(251, 191, 36, 0.72)"
+        : (s.factionColor || "rgba(251, 191, 36, 0.45)");
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
     ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
@@ -50,26 +57,28 @@ export function renderSettlementTerritories(r) {
       s._plaquePop !== popCount ||
       s._plaqueName !== sName ||
       s._plaqueIcon !== tierIcon ||
-      s._plaqueRuined !== isRuined
+      s._plaqueRuined !== isRuined ||
+      s._plaqueGolden !== isGoldenAge
     ) {
       s._plaquePop = popCount;
       s._plaqueName = sName;
       s._plaqueIcon = tierIcon;
       s._plaqueRuined = isRuined;
+      s._plaqueGolden = isGoldenAge;
       s._plaqueTxt = isRuined
         ? `🏚️ ${sName} (Abandoned)`
-        : `${tierIcon} ${sName} (Pop ${popCount})`;
+        : `${isGoldenAge ? "✨ " : ""}${tierIcon} ${sName} (Pop ${popCount})`;
       s._plaqueW = ctx.measureText(s._plaqueTxt).width + 16;
     }
 
     const txt = s._plaqueTxt;
     const w = s._plaqueW;
     const plaqueY = is25D ? screen.y - rad - 20 : screen.y - Math.min(rad, 42) - 22;
-    ctx.fillStyle = isRuined ? "rgba(30, 25, 25, 0.9)" : "rgba(15, 23, 42, 0.85)";
+    ctx.fillStyle = isRuined ? "rgba(30, 25, 25, 0.9)" : isGoldenAge ? "rgba(30, 27, 16, 0.9)" : "rgba(15, 23, 42, 0.85)";
     ctx.fillRect(screen.x - w * 0.5, plaqueY, w, 22);
-    ctx.strokeStyle = isRuined ? "#64748b" : (s.factionColor || "#f59e0b");
+    ctx.strokeStyle = isRuined ? "#64748b" : isGoldenAge ? "#fbbf24" : (s.factionColor || "#f59e0b");
     ctx.strokeRect(screen.x - w * 0.5, plaqueY, w, 22);
-    ctx.fillStyle = isRuined ? "#cbd5e1" : "#f8fafc";
+    ctx.fillStyle = isRuined ? "#cbd5e1" : isGoldenAge ? "#fef3c7" : "#f8fafc";
     ctx.fillText(txt, screen.x, plaqueY + 14);
   }
   ctx.restore();

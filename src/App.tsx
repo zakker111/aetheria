@@ -446,7 +446,16 @@ export const App: React.FC = () => {
     const handleRefugeeArrived = (e: any) => {
       const fromName = e.fromSettlementName || e.fromName || 'a neighbor';
       const toName = e.toSettlementName || e.toName || 'a shrinking town';
-      addChronicleEntry(`🧭 ${e.count || 1} refugee${(e.count || 1) > 1 ? 's' : ''} departed ${fromName} to resettle ${toName}.`);
+      const packParts = [];
+      if (e.packFood > 0) packParts.push(`+${e.packFood} food`);
+      if (e.packWood > 0) packParts.push(`+${e.packWood} wood`);
+      const supplyText = packParts.length > 0 ? ` with ${packParts.join(', ')} relief supplies` : '';
+      const modeText = e.sanctuary
+        ? 'sought wartime sanctuary in'
+        : e.disasterRecovery
+          ? 'rallied to rebuild'
+          : 'resettled';
+      addChronicleEntry(`🧭 ${e.count || 1} settler${(e.count || 1) > 1 ? 's' : ''} departed ${fromName} and ${modeText} ${toName}${supplyText}.`);
     };
 
     const handleFestivalCelebrated = (e: any) => {
@@ -456,6 +465,30 @@ export const App: React.FC = () => {
     const handleCoalitionRelief = (e: any) => {
       addChronicleEntry(`🛡️ Coalition Relief: ${e.helperName || 'An ally'} marched to defend ${e.allyName || 'its partner'} against ${e.enemyName || 'an invader'}!`);
       showNotification(`🛡️ ${e.helperName || 'Ally'} marched to relieve ${e.allyName || 'coalition partner'}!`);
+    };
+
+    const handleCoalitionResolved = (e: any) => {
+      addChronicleEntry(`🕊️ Coalition Triumph: ${e.s1Name} & ${e.s2Name} affirmed an Enduring Alliance after outlasting ${e.enemyName}.`);
+    };
+
+    const handleDisasterRelief = (e: any) => {
+      const cargoParts = [];
+      if (e.food > 0) cargoParts.push(`${e.food} food`);
+      if (e.wood > 0) cargoParts.push(`${e.wood} wood`);
+      const cargo = cargoParts.length > 0 ? cargoParts.join(' & ') : 'aid';
+      addChronicleEntry(`🚚 Disaster Relief: ${e.helperName} dispatched ${cargo} to ${e.victimName} after the ${e.disasterKind || 'cataclysm'}.`);
+      showNotification(`🚚 ${e.helperName} sent ${cargo} relief to ${e.victimName}!`);
+    };
+
+    const handleGoldenAgeStarted = (e: any) => {
+      addChronicleEntry(`✨ Cultural Golden Age: ${e.settlementName || 'A realm'} entered a ${e.prestigeTier || 'Flourishing'} Golden Age!`);
+      showNotification(`✨ ${e.settlementName || 'A realm'} entered a Cultural Golden Age!`);
+    };
+
+    const handleFestivalTradeFair = (e: any) => {
+      if (e.commodity && e.amount > 0) {
+        addChronicleEntry(`⚖️ Festival Trade Fair: ${e.hostName} & ${e.partnerName} exchanged ${e.amount} ${e.commodity}.`);
+      }
     };
 
     sim.eventBus.on('AGENT_CREATED', handleAgentCreated);
@@ -493,6 +526,10 @@ export const App: React.FC = () => {
     sim.eventBus.on('REFUGEE_ARRIVED', handleRefugeeArrived);
     sim.eventBus.on('FESTIVAL_CELEBRATED', handleFestivalCelebrated);
     sim.eventBus.on('COALITION_RELIEF', handleCoalitionRelief);
+    sim.eventBus.on('COALITION_RESOLVED', handleCoalitionResolved);
+    sim.eventBus.on('DISASTER_RELIEF', handleDisasterRelief);
+    sim.eventBus.on('GOLDEN_AGE_STARTED', handleGoldenAgeStarted);
+    sim.eventBus.on('FESTIVAL_TRADE_FAIR', handleFestivalTradeFair);
 
     // Typed UI store subscriptions (replacing window.dispatchEvent channels)
     const unsubInspect = subscribeEntityInspect((detail) => {

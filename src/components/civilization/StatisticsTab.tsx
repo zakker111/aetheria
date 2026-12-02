@@ -348,6 +348,7 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
           </div>
           <div className="text-[11px] text-slate-500 font-mono-tabular">
             Net {demographics.births - demographics.deaths >= 0 ? '+' : ''}{demographics.births - demographics.deaths}
+            {(demographics.totalRefugeesMigrated || 0) > 0 ? ` · 🕊️ ${demographics.totalRefugeesMigrated} resettled` : ''}
           </div>
         </div>
 
@@ -362,12 +363,13 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
         </div>
 
         <div className="p-3">
-          <div className="text-[11px] text-slate-400">Civic Infrastructure</div>
+          <div className="text-[11px] text-slate-400">Civic &amp; Culture</div>
           <div className="text-lg font-bold text-slate-100 font-mono-tabular mt-0.5">
             {totalBuildings}
           </div>
           <div className="text-[11px] text-slate-500 font-mono-tabular">
-            Across {settlements.length} realms
+            {settlements.length} realms · {demographics.totalFestivalsHeld || 0} feasts
+            {(demographics.activeGoldenAges || 0) > 0 ? ` · ✨ ${demographics.activeGoldenAges} Golden` : ''}
           </div>
         </div>
       </div>
@@ -618,13 +620,15 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
                 <th className="py-2 px-3 font-semibold text-right">Ore</th>
                 <th className="py-2 px-3 font-semibold text-right">Built</th>
                 <th className="py-2 px-3 font-semibold text-right">Troops</th>
+                <th className="py-2 px-3 font-semibold text-right">Renown</th>
+                <th className="py-2 px-3 font-semibold text-right">Refugees</th>
                 <th className="py-2 px-3 font-semibold text-right">Wars</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/6">
               {settlements.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-6 text-center text-slate-400">
+                  <td colSpan={12} className="py-6 text-center text-slate-400">
                     No active settlements currently exist in the world.
                   </td>
                 </tr>
@@ -711,6 +715,21 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
                     <td className="py-2 px-3 text-right font-mono-tabular text-slate-200">{s.ore}</td>
                     <td className="py-2 px-3 text-right font-mono-tabular text-emerald-300">{s.buildingsCount}</td>
                     <td className="py-2 px-3 text-right font-mono-tabular text-slate-200">{s.soldiersCount}</td>
+                    <td
+                      title={`${s.prestigeTier || 'Nascent'} · ${s.festivalsHeld || 0} festivals`}
+                      className={`py-2 px-3 text-right font-mono-tabular whitespace-nowrap ${
+                        s.goldenAgeActive ? 'text-amber-300 font-semibold' : 'text-slate-200'
+                      }`}
+                    >
+                      {s.goldenAgeActive ? '✨ ' : ''}{s.renown ?? 10} · {s.prestigeTier || 'Nascent'}
+                    </td>
+                    <td
+                      className={`py-2 px-3 text-right font-mono-tabular whitespace-nowrap ${
+                        (s.refugeesReceived || 0) > 0 || (s.refugeesSent || 0) > 0 ? 'text-sky-300' : 'text-slate-500'
+                      }`}
+                    >
+                      +{s.refugeesReceived || 0} / -{s.refugeesSent || 0}
+                    </td>
                     <td
                       className={`py-2 px-3 text-right font-mono-tabular font-semibold ${
                         s.activeWars > 0 ? 'text-rose-400' : 'text-slate-500'

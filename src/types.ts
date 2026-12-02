@@ -189,6 +189,11 @@ export interface SettlementSummary {
   culture?: {
     symbol?: string;
     ethos?: string;
+    festivalsHeld?: number;
+    culturalRenown?: number;
+    prestigeTier?: string;
+    goldenAgeUntil?: number;
+    goldenAgeCount?: number;
     values?: {
       industriousness?: number;
       cooperation?: number;
@@ -213,6 +218,7 @@ export interface WarSummary {
   drivers?: string[];
   warScore?: number;
   totalWar?: boolean;
+  frontLine?: { x: number; y: number } | null;
   casualties: { [settlementId: number]: number };
   plundered: { food: number; wood: number; ore: number };
 }
@@ -232,6 +238,7 @@ export interface RelationSummary {
   status: 'alliance' | 'war' | 'tension' | 'peace';
   score: number;
   sanctioned?: boolean;
+  commonEnemyName?: string;
   s1Warheads?: number;
   s2Warheads?: number;
 }

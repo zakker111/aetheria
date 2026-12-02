@@ -270,8 +270,23 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
                   </div>
                 )}
 
-                {/* Peace Action */}
+                {/* Peace & Frontline Navigation Actions */}
                 <div className="flex justify-end gap-2">
+                  {onPanTo && (w.frontLine || sDefender?.center || sAttacker?.center) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = w.frontLine || sDefender?.center || sAttacker?.center;
+                        if (target) {
+                          onPanTo(target.x, target.y);
+                          onClose();
+                        }
+                      }}
+                      className="py-2 px-3 bg-slate-700/80 border border-red-400/35 rounded-md text-slate-100 font-semibold text-xs cursor-pointer hover:bg-slate-600"
+                    >
+                      🎯 Pan to Front
+                    </button>
+                  )}
                   <button
                     onClick={() => handleConveneConference(w.attackerId, w.defenderId)}
                     className="py-2 px-4 bg-gradient-to-br from-emerald-500 to-emerald-600 border-0 rounded-md text-white font-semibold text-xs cursor-pointer hover:from-emerald-400 hover:to-emerald-500"

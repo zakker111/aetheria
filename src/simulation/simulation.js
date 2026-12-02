@@ -21,7 +21,7 @@ import { TradeSystem } from "../systems/tradeSystem.js";
 import { AgeSystem } from "../systems/ageSystem.js";
 import { FormationSystem } from "../systems/formationSystem.js";
 import { InfrastructureSystem } from "../systems/infrastructureSystem.js";
-import { CultureSystem } from "../systems/cultureSystem.js";
+import { CultureSystem, getCulturalPrestigeTier } from "../systems/cultureSystem.js";
 import { DiplomacySystem } from "../systems/diplomacySystem.js";
 import { WarfareSystem } from "../systems/warfareSystem.js";
 import { AnimalSystem } from "../systems/animalSystem.js";
@@ -2029,6 +2029,9 @@ export class Simulation {
     ].filter((b) => b.count > 0);
 
     const settlements = [];
+    let totalRefugeesMigrated = 0;
+    let totalFestivalsHeld = 0;
+    let activeGoldenAges = 0;
     if (this.settlementSystem?.settlements) {
       const soldierMap = new Map();
       for (const a of (this.agents || [])) {
@@ -2043,6 +2046,7 @@ export class Simulation {
         }
       }
       const activeWars = this.diplomacySystem?.activeWars || [];
+      const nowTick = this.clock?.tick ?? 0;
       for (const s of this.settlementSystem.settlements.values()) {
         if (!s || s.ruined) continue;
         const pop = s.population || s.agentIds?.size || 0;
@@ -2052,6 +2056,15 @@ export class Simulation {
         const creedMeta = this.religionSystem?.getCreed?.(creedId) || BELIEF_CREEDS[creedId];
         const warCount = activeWars.filter((w) => w.attackerId === s.id || w.defenderId === s.id).length;
         const st = s.stockpile || {};
+        const renown = Math.round(s.culture?.culturalRenown ?? 10);
+        const prestigeTier = getCulturalPrestigeTier(renown);
+        const goldenAgeActive = (s.culture?.goldenAgeUntil ?? 0) >= nowTick;
+        const festivalsHeld = s.culture?.festivalsHeld || 0;
+        const refugeesReceived = s.stats?.refugeesReceived || 0;
+        const refugeesSent = s.stats?.refugeesSent || 0;
+        totalRefugeesMigrated += refugeesReceived;
+        totalFestivalsHeld += festivalsHeld;
+        if (goldenAgeActive) activeGoldenAges++;
         settlements.push({
           id: s.id,
           name: s.name,
@@ -2069,6 +2082,12 @@ export class Simulation {
           creedId,
           creedName: creedMeta?.name || "Folk",
           creedIcon: creedMeta?.icon || "✨",
+          renown,
+          prestigeTier,
+          goldenAgeActive,
+          festivalsHeld,
+          refugeesReceived,
+          refugeesSent,
           activeWars: warCount,
           x: s.center?.x ?? 0,
           y: s.center?.y ?? 0,
@@ -2092,6 +2111,9 @@ export class Simulation {
         averageDeathAge: Math.round((this.mortalityStats?.averageAgeAtDeath || 0) * 10) / 10,
         minDeathAge: Math.round(this.mortalityStats?.minAgeAtDeath || 0),
         maxDeathAge: Math.round(this.mortalityStats?.maxAgeAtDeath || 0),
+        totalRefugeesMigrated,
+        totalFestivalsHeld,
+        activeGoldenAges,
       },
       causesOfDeath,
       ageBrackets,

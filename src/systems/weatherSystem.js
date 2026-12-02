@@ -280,6 +280,25 @@ export class WeatherSystem {
       );
     }
 
+    const struckSettlementIds = [];
+    if (this.sim.settlementSystem?.settlements) {
+      const settlements = Array.from(this.sim.settlementSystem.settlements.values())
+        .filter((s) => s && !s.ruined && s.center)
+        .sort((a, b) => a.id - b.id);
+      const hitRange = radius + 10;
+      for (const s of settlements) {
+        if (Math.hypot(s.center.x - tx, s.center.y - ty) <= hitRange) {
+          s.lastDisasterStruckTick = tick;
+          s.lastDisasterKind = kind;
+          const pop = s.population || s.agentIds?.size || 0;
+          if (pop <= 7 || damagedBuildings >= 2) {
+            s.refugeeCooldownUntil = Math.min(s.refugeeCooldownUntil ?? tick, tick);
+          }
+          struckSettlementIds.push(s.id);
+        }
+      }
+    }
+
     this.sim.eventBus.emit('DISASTER_STRUCK', {
       kind,
       x: tx,
@@ -289,10 +308,11 @@ export class WeatherSystem {
       damagedBuildings,
       dousedFires,
       affectedAgents,
+      struckSettlementIds,
       tick,
     });
 
-    return { kind, x: tx, y: ty, radius, damagedBuildings, dousedFires, affectedAgents };
+    return { kind, x: tx, y: ty, radius, damagedBuildings, dousedFires, affectedAgents, struckSettlementIds };
   }
 
   strikeLightning(x, y, manual = false) {

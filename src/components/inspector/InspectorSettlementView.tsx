@@ -26,6 +26,17 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
         </div>
       )}
 
+      {e.recentDisaster && !e.ruined && (
+        <div className="bg-amber-500/12 border border-amber-400/35 rounded-md px-2 py-1.5 mb-2 text-[10px] text-amber-200 font-mono-tabular">
+          {e.recentDisaster.kind === 'flood'
+            ? '🌊'
+            : e.recentDisaster.kind === 'blizzard'
+              ? '🌨️'
+              : '🌋'}{' '}
+          Recovering from {String(e.recentDisaster.kind).replace(/_/g, ' ')} ({e.recentDisaster.ticksAgo}t ago · relief open)
+        </div>
+      )}
+
       <div className="flex justify-between items-center mb-2 gap-1.5">
         <span
           className="px-1.5 py-0.5 rounded text-[10px] font-semibold border text-slate-50"
@@ -204,6 +215,22 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
         </div>
       )}
 
+      {Array.isArray(e.activeCoalitions) && e.activeCoalitions.length > 0 && !e.ruined && (
+        <div className="bg-sky-500/10 border border-sky-400/25 rounded-md px-2 py-1.5 mb-2.5 text-[10px] text-sky-200 font-mono-tabular">
+          <div className="font-bold text-sky-300 mb-0.5">🛡️ Alliances &amp; Coalitions</div>
+          {e.activeCoalitions.map((c: any) => (
+            <div key={c.partnerId} className="truncate">
+              🤝 {c.partnerName}
+              {c.commonEnemyName ? (
+                <span className="text-amber-300"> · vs {c.commonEnemyName}</span>
+              ) : (
+                <span className="text-slate-400"> · {c.title || 'Defensive Pact'}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {e.nuclearProgram &&
         (e.age?.id >= 5 || e.nuclearProgram.unlocked || e.nuclearProgram.warheads > 0) &&
         (() => {
@@ -249,17 +276,35 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
       </div>
 
       <div className="mb-2 bg-white/3 border border-white/8 rounded-md px-2 py-1.5 font-mono-tabular">
-        <div className="flex justify-between items-center text-[10px] text-slate-300">
+        <div className="flex justify-between items-center text-[10px] text-slate-300 gap-1.5">
           <span>
             🎉 Festivals: <b className="text-amber-300">{e.culture?.festivalsHeld || 0}</b>
             {' · '}⭐ Renown: <b className="text-sky-300">{e.culture?.culturalRenown || 10}</b>
+            {e.prestigeTier && (
+              <span className="text-slate-400"> ({e.prestigeTier})</span>
+            )}
           </span>
-          {(e.stats?.refugeesReceived || 0) > 0 && (
-            <span className="text-emerald-300 font-semibold">
-              🕊️ +{e.stats.refugeesReceived} Refugees
+          {(e.stats?.tradeFairsHosted || 0) > 0 && (
+            <span className="text-amber-200/90 shrink-0">
+              ⚖️ {e.stats.tradeFairsHosted} Fairs
             </span>
           )}
         </div>
+        {e.goldenAgeActive && (
+          <div className="mt-1 text-[10px] font-semibold text-amber-300">
+            ✨ Cultural Golden Age Active (+15% Craft Speed · {e.goldenAgeRemaining}t)
+          </div>
+        )}
+        {((e.stats?.refugeesReceived || 0) > 0 || (e.stats?.refugeesSent || 0) > 0) && (
+          <div className="mt-1 flex justify-between text-[10px] text-emerald-300 font-semibold">
+            {(e.stats?.refugeesReceived || 0) > 0 && (
+              <span>🕊️ +{e.stats.refugeesReceived} Refugees Settled</span>
+            )}
+            {(e.stats?.refugeesSent || 0) > 0 && (
+              <span className="text-slate-400">Sent {e.stats.refugeesSent} Migrants</span>
+            )}
+          </div>
+        )}
         {(e.currentSeason === 'winter' || e.currentWeather === 'blizzard') && (
           <div className="mt-1 text-[10px] font-semibold">
             {(e.winterHeatedUntil || 0) >= (e.currentTick || 0) ? (

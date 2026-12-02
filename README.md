@@ -1,6 +1,6 @@
 # 🌍 Aetheria — 2.5D Emergent Civilization & History Simulator
 
-[![Build & Tests](https://img.shields.io/badge/tests-29%2F29%20passing-brightgreen)](#-automated-test-suites)
+[![Build & Tests](https://img.shields.io/badge/tests-33%2F33%20passing-brightgreen)](#-automated-test-suites)
 [![React 19](https://img.shields.io/badge/React-19.3-blue)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.x-blue)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.x-purple)](https://vitejs.dev/)
@@ -48,6 +48,10 @@
 - **Paved Stone Roads, Elder/Disgruntled Splinters & World Statistics**: Heavy-traffic Era 2+ avenues upgrade into `1.85x` speed stone roads, citizens visit peaceful neighboring towns, Elder pioneers or disgruntled citizens split off into new colonies, deaths span seasonal disease, accidents, and rare procedural misadventures, and the **World Statistics** dashboard plots interactive SVG pie charts & fallen realm histories alongside inline renaming.
 - **Living Seasons, Custom Worlds, Refugees & Coalitions (Phase 15 · v1.16.0)**: Dynamic seasons (`Spring`, `Summer`, `Autumn`, `Winter`) with snowfall/blizzards, winter hearth firewood upkeep, walkable frozen river ice crossings, Flood/Earthquake/Blizzard cataclysms with divine tools, custom World Builder drawer (custom seeds, map dimensions `120×120` to `200×200`, `Continents`/`Islands`/`Highlands`, resources, 2–6 kingdoms, disasters toggle), low-population refugee resettlement, and small-town mutual defense coalitions against common enemies.
 - **Seasonal Festivals, Coalition Relief & Harvest Cycles (Phase 16 · v1.17.0)**: Provisioned towns host *Spring Blossom*, *Autumn Harvest*, and *Midwinter Hearth* festivals raising Cultural Renown & citizen morale, Mutual Defense Coalition allies dispatch military relief warbands when partners are attacked, Autumn boosts wheat yields while heated Winter hearths accelerate indoor workshop crafting, and Settlement Inspector surfaces festivals, refugees, and winter heating telemetry.
+- **Cultural Golden Ages, Festival Trade Fairs & Refugee Integration (Phase 17 · v1.18.0)**: High-renown towns unlock Cultural Prestige Tiers (*Nascent* → *Legendary*) and 240-tick **Golden Ages** (`+15%` workshop speed, `✨` gold town plaques, citizen milestones), festivals host reciprocal surplus **Trade Fairs** with peaceful neighbors, refugees prioritize Golden Age towns into shortage-aware jobs with donor `refugeesSent` tracking, and Diplomacy displays shared coalition enemy badges.
+- **Coalition Resolution, Timber Aid & Resettlement Supply Packs (Phase 18 · v1.19.0)**: Mutual Defense Coalitions transition cleanly into enduring alliances when shared threats fall or peace holds, allies ship emergency winter timber alongside food relief, allied refugee donors send starter `+3 food / +2 wood` resettlement packs with immediate shelter claims, and Settlement Inspector surfaces active alliance & coalition partners.
+- **World Statistics Cultural Ledger & Wartime Sanctuary (Phase 19 · v1.20.0)**: World Statistics tracks cultural renown tiers, active Golden Ages, hosted festivals, and realm-by-realm refugee inflow/outflow (`+in / -out`), while new alliances and peace treaties clear refugee cooldowns on devastated realms and peaceful third parties extend wartime sanctuary settlement.
+- **Disaster Relief Convoys & War Room Frontline Jump (Phase 20 · v1.21.0)**: Floods, earthquakes, and blizzards trigger humanitarian food/wood relief convoys and recovery settlers from friendly neighbors, Settlement Inspector shows active disaster-recovery status, and War Room adds direct frontline camera navigation.
 
 ### ⚓ Coastal, River & Bridge Engineering
 - **Great Lakes & Connected River Watersheds**: Procedural worlds carve expansive organic lakes (up to 28 tiles across) linked naturally high-to-low by meandering 2–4 tile wide rivers, flared lake inlets/outlets, highland feeder tributaries, and gentle riparian valley banks.
@@ -122,13 +126,13 @@ Open your browser and navigate to `http://localhost:3000`.
 
 ## 🧪 Automated Test Suites
 
-Aetheria maintains 29 comprehensive automated test suites enforcing 100% save/load determinism, economic loops, living ecology, deeper structures, Era 1–6 upgradable buildings, Era 1–7 heritage landmarks, continuous city expansion, historical agent lives, heirlooms, warfare rules, Nuclear Age deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, coalitions, and high-population performance:
+Aetheria maintains 33 comprehensive automated test suites enforcing 100% save/load determinism, economic loops, living ecology, deeper structures, Era 1–6 upgradable buildings, Era 1–7 heritage landmarks, continuous city expansion, historical agent lives, heirlooms, warfare rules, Nuclear Age deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and high-population performance:
 
 ```bash
-# Run all 29 automated test suites (CI parity)
+# Run all 33 automated test suites (CI parity)
 npm test
 
-# Run fast verification & determinism tier (17 rapid suites)
+# Run fast verification & determinism tier (21 rapid suites)
 npm run test:fast
 
 # Run deep multi-thousand-tick endurance tier (12 suites)
@@ -175,6 +179,10 @@ npm run build
 | **Procedural Faiths, Cemeteries, Paved Roads & Mortality** | `tests/phase14_features.mjs` | Obsolete wall/road salvage, fallen settlements, inline renaming, disease/accident/misadventure deaths, procedural creeds, cemetery burials & conjured spirits, paved stone roads, inter-town visits, and splinter colonies |
 | **Seasons, Disasters, Custom Worlds & Coalitions** | `tests/phase15_features.mjs` | Dynamic seasons & winter firewood, frozen river ice crossings, Flood/Earthquake/Blizzard disasters, Custom World Builder, refugee resettlement, and small-town coalitions |
 | **Festivals, Coalition Relief & Seasonal Ecology** | `tests/phase16_features.mjs` | Seasonal festivals & cultural renown, coalition military relief warbands, autumn harvest bonus, winter frost delay, and heated hearth workshop bonuses |
+| **Golden Ages, Trade Fairs & Refugee Integration** | `tests/phase17_features.mjs` | Cultural Prestige Tiers, 240-tick Golden Ages (+15% craft speed), reciprocal Festival Trade Fairs, Golden Age refugee priority, shortage-aware jobs, and coalition enemy tags |
+| **Coalition Resolution & Resettlement Supply Packs** | `tests/phase18_features.mjs` | Coalition threat resolution into Enduring Alliances, emergency winter timber aid, cold-crisis refugee eligibility, and allied resettlement supply packs |
+| **Cultural Ledger & Wartime Refugee Sanctuary** | `tests/phase19_features.mjs` | Wartime third-party sanctuary resettlement, alliance/peace cooldown reset, and World Statistics cultural prestige & refugee flow telemetry |
+| **Disaster Relief Convoys & Recovery** | `tests/phase20_features.mjs` | Cataclysm impact tracking, allied food/wood disaster relief convoys, recovery settlers, inspector banners, and frontline HUD camera jump |
 
 ---
 
@@ -230,7 +238,7 @@ git push -u origin main
 │   │   ├── chronicleSystem.js  # Living historical chronicle and event logger
 │   │   └── religionSystem.js   # Beliefs, temples, missionaries, and inquisitions
 │   └── utils/             # Deterministic PRNG, math, spatial hashing & gzipped IndexedDB saveStorage.ts
-├── tests/                 # 29 automated regression & determinism test suites
+├── tests/                 # 33 automated regression & determinism test suites
 ├── index.html             # HTML5 entry point
 ├── package.json           # Scripts and dependencies
 └── vite.config.ts         # Vite bundler configuration (relative base for Pages)

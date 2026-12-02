@@ -137,6 +137,81 @@ export class TradeSystem {
         );
     }
 
+    onFestivalHosted(hostSettlement, tick = 0) {
+        if (!hostSettlement || hostSettlement.ruined || !hostSettlement.center || !this.sim?.settlementSystem?.settlements) {
+            return 0;
+        }
+        const diplomacy = this.sim.diplomacySystem;
+        const partners = Array.from(this.sim.settlementSystem.settlements.values())
+            .filter((other) => {
+                if (!other || other.id === hostSettlement.id || other.ruined || !other.center) return false;
+                const dist = Math.hypot(other.center.x - hostSettlement.center.x, other.center.y - hostSettlement.center.y);
+                if (dist > 95) return false;
+                if (diplomacy) {
+                    const rel = diplomacy.getRelation?.(hostSettlement.id, other.id);
+                    if (!rel || (rel.status !== 'peace' && rel.status !== 'alliance')) return false;
+                }
+                return true;
+            })
+            .sort((a, b) => {
+                const da = Math.hypot(a.center.x - hostSettlement.center.x, a.center.y - hostSettlement.center.y);
+                const db = Math.hypot(b.center.x - hostSettlement.center.x, b.center.y - hostSettlement.center.y);
+                return da - db || a.id - b.id;
+            })
+            .slice(0, 2);
+
+        if (partners.length === 0) return 0;
+
+        if (!hostSettlement.stats) {
+            hostSettlement.stats = { births: 0, deaths: 0, buildingsBuilt: 0, warsFought: 0, battlesWon: 0, peakPopulation: hostSettlement.population || 0 };
+        }
+        hostSettlement.stats.tradeFairsHosted = (hostSettlement.stats.tradeFairsHosted || 0) + 1;
+
+        let exchanges = 0;
+        const commodities = ['food', 'wood', 'ore', 'bread', 'plank'];
+        for (const partner of partners) {
+            let tradedItem = null;
+            let tradedAmount = 0;
+            if (hostSettlement.stockpile && partner.stockpile) {
+                for (const key of commodities) {
+                    const hAmt = hostSettlement.stockpile[key] || 0;
+                    const pAmt = partner.stockpile[key] || 0;
+                    if (hAmt >= 18 && pAmt < 14) {
+                        const qty = Math.min(3, hAmt - 14);
+                        hostSettlement.stockpile[key] -= qty;
+                        partner.stockpile[key] = pAmt + qty;
+                        tradedItem = key;
+                        tradedAmount = qty;
+                        break;
+                    }
+                    if (pAmt >= 18 && hAmt < 14) {
+                        const qty = Math.min(3, pAmt - 14);
+                        partner.stockpile[key] -= qty;
+                        hostSettlement.stockpile[key] = hAmt + qty;
+                        tradedItem = key;
+                        tradedAmount = qty;
+                        break;
+                    }
+                }
+            }
+            if (diplomacy) {
+                const rel = diplomacy.getRelation?.(hostSettlement.id, partner.id);
+                if (rel) rel.score = Math.min(100, (rel.score || 50) + 1);
+            }
+            exchanges++;
+            this.eventBus?.emit?.('FESTIVAL_TRADE_FAIR', {
+                hostId: hostSettlement.id,
+                hostName: hostSettlement.name,
+                partnerId: partner.id,
+                partnerName: partner.name,
+                commodity: tradedItem,
+                amount: tradedAmount,
+                tick
+            });
+        }
+        return exchanges;
+    }
+
     createTradeRoute(s1, s2) {
         const isWaterRoute = Boolean(this.sim?.navalSystem?.routeUsesWater(s1, s2));
         const route = {

@@ -537,7 +537,8 @@ class CraftingSystem {
                 const curSeason = this.simulation?.clock?.getSeason?.() || 'spring';
                 const winterHearthMult = (curSeason === 'winter' && (ownerSettlement?.winterHeatedUntil || 0) >= tickNow) ? 1.2 : 1.0;
                 const craftGuildMult = ownerSettlement?.culture?.traditions?.includes?.('craft_guilds') ? 1.15 : 1.0;
-                const progressRate = (baseSpeed + skillBonus) * wsLevelMult * factoryMult * winterHearthMult * craftGuildMult;
+                const goldenAgeMult = (ownerSettlement?.culture?.goldenAgeUntil || 0) >= tickNow ? 1.15 : 1.0;
+                const progressRate = (baseSpeed + skillBonus) * wsLevelMult * factoryMult * winterHearthMult * craftGuildMult * goldenAgeMult;
 
                 workshop.progress += progressRate;
 

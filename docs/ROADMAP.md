@@ -41,6 +41,10 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 - **Historical Lives, Religion & Analytics**: Deterministic multi-generation surnames, Era-stamped `lifeHistory`, heirloom inheritance, procedural faiths with doctrinal diplomacy, cemeteries with conjured ancestor spirits, paved Era 2+ avenues, fallen realm histories, inline renaming, and interactive World Statistics SVG charts inside Chancellery (`C`).
 - **Living Seasons, Custom Worlds, Refugees & Coalitions (Phase 15 · v1.16.0)**: Dynamic seasons (`Spring`, `Summer`, `Autumn`, `Winter`) with snowfall/blizzards, winter hearth firewood upkeep, walkable frozen river ice crossings, Flood/Earthquake/Blizzard cataclysms with divine tools, custom World Builder drawer (custom seeds, map dimensions `120×120` to `200×200`, `Continents`/`Islands`/`Highlands`, resources, 2–6 kingdoms, disasters toggle), low-population refugee resettlement, and small-town mutual defense coalitions against common enemies.
 - **Seasonal Festivals, Coalition Relief & Harvest Cycles (Phase 16 · v1.17.0)**: Provisioned towns celebrate *Spring Blossom*, *Autumn Harvest*, and *Midwinter Hearth* festivals, Coalition allies mobilize relief warbands when partners are attacked, Autumn boosts wheat harvests while heated Winter hearths speed indoor crafting, and Settlement Inspector highlights festivals, refugees, and winter heating status.
+- **Cultural Golden Ages, Festival Trade Fairs & Refugee Integration (Phase 17 · v1.18.0)**: High-renown realms enter 240-tick Cultural Golden Ages (`+15%` crafting speed, `✨` gold settlement plaques, prestige tiers *Nascent* → *Legendary*), seasonal festivals trigger peaceful surplus Trade Fairs, refugees settle into shortage-aware jobs prioritizing Golden Age cities, and Diplomacy surfaces shared coalition enemy tags.
+- **Coalition Resolution, Timber Aid & Resettlement Supply Packs (Phase 18 · v1.19.0)**: Mutual Defense Coalitions resolve into enduring alliances when common enemies fall or peace returns, allies send emergency winter timber alongside food aid, allied refugee donors supply starter food/wood packs with immediate shelter claims, and Settlement Inspector lists active coalitions.
+- **World Statistics Cultural Ledger & Wartime Sanctuary (Phase 19 · v1.20.0)**: World Statistics exposes realm prestige tiers, Golden Ages, festivals, and refugee flows (`+in / -out`), while alliances and peace treaties clear refugee cooldowns on devastated realms and peaceful neighbors send wartime sanctuary settlers.
+- **Disaster Relief Convoys & Frontline Navigation (Phase 20 · v1.21.0)**: Floods, earthquakes, and blizzards open refugee recovery windows and trigger friendly humanitarian food/wood convoys, Settlement Inspector surfaces disaster recovery timers, and War Room adds direct `Pan to Front` camera jumping.
 
 ### 6. High-Agent Spatial LOD Architecture
 - **Tier 0 (Focus)**: Full 60Hz cognitive steering and animation.
@@ -50,7 +54,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 
 ---
 
-## 🧪 Automated Test Suites (29/29)
+## 🧪 Automated Test Suites (33/33)
 
 1. `tests/soak.mjs` — 1,000+ tick longevity benchmark ensuring 0 crashes and demographic balance.
 2. `tests/determinism.mjs` — Bit-exact RNG and state progression across identical seeds and save/load resumes.
@@ -81,6 +85,10 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 27. `tests/phase14_features.mjs` — Obsolete wall/road salvage, fallen realms archive, inline renaming, diverse mortality causes, procedural creeds, cemeteries & spirits, paved roads, inter-town visits, and splinter settlements.
 28. `tests/phase15_features.mjs` — Dynamic seasons & winter firewood, frozen river ice crossings, Flood/Earthquake/Blizzard disasters, Custom World Builder, refugee resettlement, and small-town coalitions.
 29. `tests/phase16_features.mjs` — Seasonal festivals & cultural renown, coalition relief armies, autumn harvest yield bonus, winter foraging frost delay, and heated winter hearth crafting speed.
+30. `tests/phase17_features.mjs` — Cultural Prestige Tiers, 240-tick Golden Ages (+15% craft speed), Festival Trade Fairs, refugee shortage-aware jobs & donor/recipient stats, and save/load parity.
+31. `tests/phase18_features.mjs` — Coalition threat resolution into enduring alliances, winter timber aid, cold-crisis refugee eligibility, and allied resettlement supply packs.
+32. `tests/phase19_features.mjs` — Wartime third-party refugee sanctuary, alliance/peace cooldown reset, and World Statistics cultural prestige & refugee telemetry.
+33. `tests/phase20_features.mjs` — Cataclysm impact tracking, allied food/wood disaster relief convoys, recovery settlers, inspector banners, and frontline HUD jump.
 
 ---
 

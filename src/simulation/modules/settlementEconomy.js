@@ -1095,10 +1095,20 @@ export function processRefugeeMigration(sim) {
   const recipients = activeSettlements.filter((s) => {
     const pop = s.population || s.agentIds?.size || 0;
     const peak = s.peakPopulation || pop;
-    const isLowPop = pop >= 1 && (pop <= 5 || (pop <= 6 && peak >= 10));
+    const coldCrisis = (s.winterColdTicks || 0) >= 2 && pop <= 6;
+    const disasterRecovery = s.lastDisasterStruckTick != null && (tick - s.lastDisasterStruckTick) <= 140 && pop <= 7;
+    const isLowPop = pop >= 1 && (pop <= 5 || (pop <= 6 && peak >= 10) || coldCrisis || disasterRecovery);
     const hasBasicFood = (s.stockpile?.food ?? 0) >= 4;
     const cooldownOk = (s.refugeeCooldownUntil || 0) <= tick;
     return isLowPop && hasBasicFood && cooldownOk;
+  }).sort((a, b) => {
+    const ga = (a.culture?.goldenAgeUntil || 0) >= tick ? 1 : 0;
+    const gb = (b.culture?.goldenAgeUntil || 0) >= tick ? 1 : 0;
+    if (gb !== ga) return gb - ga;
+    const ra = a.culture?.culturalRenown || 10;
+    const rb = b.culture?.culturalRenown || 10;
+    if (rb !== ra) return rb - ra;
+    return a.id - b.id;
   });
 
   if (recipients.length === 0) return;
@@ -1161,7 +1171,26 @@ export function processRefugeeMigration(sim) {
     });
 
     const chosen = candidates.slice(0, maxTransfer);
-    const destJobs = ["farmer", "builder", "lumberjack"];
+    const lowWood = (recipient.stockpile?.wood ?? 0) < 8;
+    const lowFood = (recipient.stockpile?.food ?? 0) < 10;
+    const destJobs = lowWood
+      ? ["lumberjack", "farmer", "builder"]
+      : lowFood
+        ? ["farmer", "lumberjack", "builder"]
+        : ["farmer", "builder", "lumberjack"];
+
+    const recipientPop = recipient.population || recipient.agentIds?.size || 0;
+    const isSanctuary = Boolean(
+      diplomacy?.activeWars?.some(
+        (w) => w && w.active && (w.attackerId === recipient.id || w.defenderId === recipient.id)
+      )
+    );
+    const isDisasterRecovery = Boolean(
+      !isSanctuary &&
+      recipient.lastDisasterStruckTick != null &&
+      (tick - recipient.lastDisasterStruckTick) <= 140 &&
+      recipientPop <= 7
+    );
 
     for (let idx = 0; idx < chosen.length; idx++) {
       const migrant = chosen[idx];
@@ -1174,7 +1203,11 @@ export function processRefugeeMigration(sim) {
       migrant.constructionTarget = null;
       migrant.path = null;
       migrant.migratedFrom = donor.name;
+      migrant.migratedReason = isSanctuary ? "sanctuary" : (isDisasterRecovery ? "disaster_relief" : "resettlement");
       migrant.migrationCooldownUntil = tick + 360;
+      if (migrant.needs) {
+        migrant.needs.morale = Math.min(100, (migrant.needs.morale ?? 70) + 12);
+      }
 
       recipient.agentIds?.add(migrant.id);
       ssys.agentSettlementMap?.set(migrant.id, recipient.id);
@@ -1207,6 +1240,8 @@ export function processRefugeeMigration(sim) {
         ];
       }
 
+      ssys.claimHome?.(migrant.id, recipient.center.x, recipient.center.y, recipient.id);
+
       const newJob = destJobs[idx % destJobs.length];
       migrant.job = newJob;
       migrant.jobTitle = newJob.charAt(0).toUpperCase() + newJob.slice(1);
@@ -1222,7 +1257,11 @@ export function processRefugeeMigration(sim) {
       if (typeof migrant.addLifeEvent === "function") {
         migrant.addLifeEvent(
           "MIGRATION",
-          `Resettled from ${donor.name} to aid dwindling ${recipient.name}`,
+          isSanctuary
+            ? `Found wartime sanctuary in ${recipient.name} via ${donor.name}`
+            : isDisasterRecovery
+              ? `Journeyed from ${donor.name} to help rebuild disaster-struck ${recipient.name}`
+              : `Resettled from ${donor.name} to aid dwindling ${recipient.name}`,
           tick,
           "🕊️",
           true
@@ -1230,8 +1269,29 @@ export function processRefugeeMigration(sim) {
       }
     }
 
+    // Allied & Coalition donors accompany migrants with a starter resettlement supply pack
+    let packFood = 0;
+    let packWood = 0;
+    const rel = diplomacy?.getRelation?.(donor.id, recipient.id);
+    if (rel && rel.status === "alliance" && donor.stockpile && recipient.stockpile) {
+      if ((donor.stockpile.food ?? 0) >= 18) {
+        packFood = 3;
+        donor.stockpile.food -= packFood;
+        recipient.stockpile.food = (recipient.stockpile.food || 0) + packFood;
+      }
+      if ((donor.stockpile.wood ?? 0) >= 12) {
+        packWood = 2;
+        donor.stockpile.wood -= packWood;
+        recipient.stockpile.wood = (recipient.stockpile.wood || 0) + packWood;
+      }
+    }
+
     donor.population = donor.agentIds?.size || 0;
     recipient.population = recipient.agentIds?.size || 0;
+    if (!donor.stats) {
+      donor.stats = { births: 0, deaths: 0, buildingsBuilt: 0, warsFought: 0, battlesWon: 0, peakPopulation: donor.population };
+    }
+    donor.stats.refugeesSent = (donor.stats.refugeesSent || 0) + chosen.length;
     if (!recipient.stats) {
       recipient.stats = { births: 0, deaths: 0, buildingsBuilt: 0, warsFought: 0, battlesWon: 0, peakPopulation: recipient.population };
     }
@@ -1239,14 +1299,24 @@ export function processRefugeeMigration(sim) {
     recipient.stats.peakPopulation = Math.max(recipient.stats.peakPopulation || 0, recipient.population);
     recipient.refugeeCooldownUntil = tick + 160;
 
-    if (diplomacy) {
-      const rel = diplomacy.getRelation?.(donor.id, recipient.id);
-      if (rel) rel.score = Math.min(100, (rel.score || 50) + 3);
-    }
+    if (rel) rel.score = Math.min(100, (rel.score || 50) + 3);
 
+    const supplyNote = (packFood > 0 || packWood > 0)
+      ? ` (+${packFood} food, +${packWood} wood relief pack)`
+      : "";
+    const migrantNoun = isSanctuary
+      ? (chosen.length > 1 ? "sanctuary settlers" : "sanctuary settler")
+      : isDisasterRecovery
+        ? (chosen.length > 1 ? "recovery settlers" : "recovery settler")
+        : (chosen.length > 1 ? "migrants" : "migrant");
+    const townStateLabel = isSanctuary
+      ? "war-battered"
+      : isDisasterRecovery
+        ? "disaster-struck"
+        : "low-population";
     sim.chronicleSystem?.add?.(
       "migration",
-      `🕊️ ${chosen.length} migrant${chosen.length > 1 ? "s" : ""} from ${donor.name} resettled in low-population ${recipient.name}.`,
+      `🕊️ ${chosen.length} ${migrantNoun} from ${donor.name} resettled in ${townStateLabel} ${recipient.name}${supplyNote}.`,
       { icon: "🕊️", x: recipient.center.x, y: recipient.center.y }
     );
 
@@ -1256,6 +1326,10 @@ export function processRefugeeMigration(sim) {
       toSettlementId: recipient.id,
       toSettlementName: recipient.name,
       count: chosen.length,
+      packFood,
+      packWood,
+      sanctuary: isSanctuary,
+      disasterRecovery: isDisasterRecovery,
       tick
     });
   }

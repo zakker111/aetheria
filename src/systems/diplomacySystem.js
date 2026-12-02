@@ -893,12 +893,116 @@ export class DiplomacySystem {
     // Small-town defensive coalitions against shared wartime enemies or aggressive hegemons
     this.evaluateDefensiveCoalitions(settlements, activeWarCount, tick);
 
+    // Humanitarian relief shipments from peaceful neighbors & allies after disasters
+    this.evaluateDisasterRelief(settlements, tick);
+
     // Third-party peace mediation for grueling stalled wars
     this.evaluatePeaceMediation(settlements, activeWarCount, tick);
   }
 
+  evaluateDisasterRelief(settlements, tick) {
+    if (!settlements || settlements.length < 2) return 0;
+    let reliefsSent = 0;
+
+    for (const victim of settlements) {
+      if (!victim || victim.ruined || !victim.stockpile) continue;
+      if (victim.lastDisasterStruckTick == null || (tick - victim.lastDisasterStruckTick) > 140) continue;
+      if ((victim.disasterAidCooldownUntil || 0) > tick) continue;
+
+      const helpers = settlements
+        .filter((h) => {
+          if (!h || h.id === victim.id || h.ruined || !h.stockpile) return false;
+          if (h.lastDisasterStruckTick != null && (tick - h.lastDisasterStruckTick) <= 140) return false;
+          const rel = this.getRelation(h.id, victim.id);
+          if (!rel) return false;
+          if ((rel.sanctionedUntil || 0) > tick) return false;
+          const friendly = rel.status === DIPLOMATIC_STATUS.ALLIANCE ||
+            (rel.status === DIPLOMATIC_STATUS.PEACE && (rel.score ?? 50) >= 58);
+          if (!friendly) return false;
+          const canSendFood = (victim.stockpile.food || 0) < 16 && (h.stockpile.food || 0) >= 16;
+          const canSendWood = (victim.stockpile.wood || 0) < 14 && (h.stockpile.wood || 0) >= 14;
+          return canSendFood || canSendWood;
+        })
+        .sort((a, b) => {
+          const ra = this.getRelation(a.id, victim.id);
+          const rb = this.getRelation(b.id, victim.id);
+          const pa = (ra?.status === DIPLOMATIC_STATUS.ALLIANCE ? 100 : 0) + (ra?.score ?? 50);
+          const pb = (rb?.status === DIPLOMATIC_STATUS.ALLIANCE ? 100 : 0) + (rb?.score ?? 50);
+          return (pb - pa) || (a.id - b.id);
+        });
+
+      if (helpers.length === 0) continue;
+      const helper = helpers[0];
+      const rel = this.getRelation(helper.id, victim.id);
+
+      const aidFood = ((victim.stockpile.food || 0) < 16 && (helper.stockpile.food || 0) >= 16)
+        ? Math.min(4, Math.floor(helper.stockpile.food) - 10)
+        : 0;
+      const aidWood = ((victim.stockpile.wood || 0) < 14 && (helper.stockpile.wood || 0) >= 14)
+        ? Math.min(4, Math.floor(helper.stockpile.wood) - 8)
+        : 0;
+
+      if (aidFood <= 0 && aidWood <= 0) continue;
+
+      if (aidFood > 0) {
+        helper.stockpile.food -= aidFood;
+        victim.stockpile.food = (victim.stockpile.food || 0) + aidFood;
+      }
+      if (aidWood > 0) {
+        helper.stockpile.wood -= aidWood;
+        victim.stockpile.wood = (victim.stockpile.wood || 0) + aidWood;
+      }
+
+      victim.disasterAidCooldownUntil = tick + 160;
+      if (rel) {
+        rel.score = Math.min(100, Math.round((rel.score ?? 50) + 4));
+      }
+
+      const dKind = victim.lastDisasterKind || "cataclysm";
+      const parts = [];
+      if (aidFood > 0) parts.push(`${aidFood} food`);
+      if (aidWood > 0) parts.push(`${aidWood} wood`);
+      const cargoSummary = parts.join(" & ");
+
+      this.recordDiplomaticEvent({
+        tick,
+        type: "disaster_relief",
+        outcome: "delivered",
+        title: `Disaster Relief: ${helper.name} → ${victim.name}`,
+        what: `${helper.name} rushed ${cargoSummary} relief supplies to disaster-stricken ${victim.name}.`,
+        why: `Friendly neighbors rallied after a ${dKind} struck ${victim.name}.`,
+        drivers: [`Disaster: ${dKind}`, `Relief Cargo: ${cargoSummary}`, `Standing ${Math.round(rel?.score ?? 60)}/100`],
+        actors: [helper.id, victim.id],
+        actorNames: [helper.name, victim.name],
+        x: victim.center?.x ?? null,
+        y: victim.center?.y ?? null,
+      });
+
+      this.sim?.chronicleSystem?.add?.(
+        "diplomacy",
+        `🚚 Disaster Relief: ${helper.name} dispatched ${cargoSummary} to ${victim.name} following the ${dKind}!`,
+        { icon: "🚚", x: victim.center?.x ?? null, y: victim.center?.y ?? null }
+      );
+
+      this.sim?.eventBus?.emit?.("DISASTER_RELIEF", {
+        helperId: helper.id,
+        helperName: helper.name,
+        victimId: victim.id,
+        victimName: victim.name,
+        disasterKind: dKind,
+        food: aidFood,
+        wood: aidWood,
+        tick,
+      });
+
+      reliefsSent++;
+    }
+
+    return reliefsSent;
+  }
+
   evaluateDefensiveCoalitions(settlements, activeWarCount, tick) {
-    if (!settlements || settlements.length < 3) return;
+    if (!settlements || settlements.length < 2) return;
     const popOf = (s) => (s.population || s.agentIds?.size || 0);
 
     // Identify aggressive or hegemonic powers capable of threatening smaller towns
@@ -922,22 +1026,100 @@ export class DiplomacySystem {
         const rel = this.getRelation(s1.id, s2.id);
         if (!rel) continue;
 
-        // Existing allies share emergency food aid & military relief if one is embattled
+        // Existing allies share emergency food/timber aid, resolve defeated threats & send military relief
         if (rel.status === DIPLOMATIC_STATUS.ALLIANCE) {
+          if (rel.commonEnemyId != null) {
+            const enemyId = rel.commonEnemyId;
+            const enemy = this.sim?.settlementSystem?.settlements?.get(enemyId);
+            const r1e = enemy && !enemy.ruined ? this.getRelation(s1.id, enemyId) : null;
+            const r2e = enemy && !enemy.ruined ? this.getRelation(s2.id, enemyId) : null;
+            const enemyNeutralized = !enemy || enemy.ruined;
+            const mutualPeaceRestored = Boolean(
+              enemy && !enemy.ruined &&
+              r1e && r2e &&
+              r1e.status !== DIPLOMATIC_STATUS.WAR &&
+              r2e.status !== DIPLOMATIC_STATUS.WAR &&
+              r1e.status !== DIPLOMATIC_STATUS.TENSION &&
+              r2e.status !== DIPLOMATIC_STATUS.TENSION &&
+              (r1e.score ?? 50) >= 55 &&
+              (r2e.score ?? 50) >= 55
+            );
+            if (enemyNeutralized || mutualPeaceRestored) {
+              const matchingTreaty = this.treaties.find(
+                (t) =>
+                  t.type === "DEFENSIVE_ALLIANCE" &&
+                  t.settlements.includes(s1.id) &&
+                  t.settlements.includes(s2.id) &&
+                  t.commonEnemyId === enemyId
+              );
+              const enemyName = matchingTreaty?.commonEnemyName || enemy?.name || "Rival Power";
+              rel.commonEnemyId = null;
+              rel.coalitionReason = null;
+              rel.score = Math.min(92, Math.round((rel.score || 75) + 2));
+              if (matchingTreaty) {
+                matchingTreaty.title = enemyNeutralized ? "Coalition Victors Pact" : "Enduring Alliance Pact";
+                delete matchingTreaty.commonEnemyId;
+                delete matchingTreaty.commonEnemyName;
+                matchingTreaty.coalitionReason = `Outlasted shared threat from ${enemyName}`;
+              }
+              this.recordDiplomaticEvent({
+                tick,
+                type: "alliance",
+                outcome: "coalition_resolved",
+                title: `Coalition Triumph: ${s1.name} & ${s2.name}`,
+                what: `${s1.name} and ${s2.name} preserved their enduring alliance after the threat from ${enemyName} ended.`,
+                why: enemyNeutralized
+                  ? `${enemyName} collapsed into ruin, fulfilling the mutual defense pact.`
+                  : `Peaceful relations were restored with ${enemyName}, turning wartime solidarity into an enduring alliance.`,
+                drivers: [`Threat Ended: ${enemyName}`, `Enduring Alliance (${Math.round(rel.score)}/100)`],
+                actors: [s1.id, s2.id],
+                actorNames: [s1.name, s2.name]
+              });
+              this.sim?.chronicleSystem?.add?.(
+                "diplomacy",
+                `🕊️ Coalition Triumph: The threat from ${enemyName} ended; ${s1.name} & ${s2.name} affirmed an Enduring Alliance!`,
+                { icon: "🕊️", x: s1.center?.x ?? null, y: s1.center?.y ?? null }
+              );
+              this.sim?.eventBus?.emit?.("COALITION_RESOLVED", {
+                s1Id: s1.id,
+                s1Name: s1.name,
+                s2Id: s2.id,
+                s2Name: s2.name,
+                enemyId,
+                enemyName,
+                enemyRuined: enemyNeutralized,
+                tick
+              });
+            }
+          }
+
           if ((rel.coalitionAidCooldownUntil || 0) <= tick && s1.stockpile && s2.stockpile) {
             const w1 = (activeWarCount.get(s1.id) || 0) > 0;
             const w2 = (activeWarCount.get(s2.id) || 0) > 0;
+            const curSeason = this.sim?.clock?.getSeason?.() || "spring";
             const pairs = [[s1, s2, w1], [s2, s1, w2]];
             for (const [needy, helper, needyAtWar] of pairs) {
-              if (needyAtWar && (needy.stockpile.food || 0) < 12 && (helper.stockpile.food || 0) >= 28) {
-                const aid = Math.min(10, Math.floor((helper.stockpile.food || 0) * 0.2));
-                if (aid > 0) {
-                  helper.stockpile.food -= aid;
-                  needy.stockpile.food = (needy.stockpile.food || 0) + aid;
+              const needFood = needyAtWar && (needy.stockpile.food || 0) < 12 && (helper.stockpile.food || 0) >= 28;
+              const needWood = (needyAtWar || curSeason === "winter") && (needy.stockpile.wood || 0) < 8 && (helper.stockpile.wood || 0) >= 20;
+              if (needFood || needWood) {
+                const foodAid = needFood ? Math.min(10, Math.floor((helper.stockpile.food || 0) * 0.2)) : 0;
+                const woodAid = needWood ? Math.min(6, Math.floor((helper.stockpile.wood || 0) * 0.2)) : 0;
+                if (foodAid > 0 || woodAid > 0) {
+                  if (foodAid > 0) {
+                    helper.stockpile.food -= foodAid;
+                    needy.stockpile.food = (needy.stockpile.food || 0) + foodAid;
+                  }
+                  if (woodAid > 0) {
+                    helper.stockpile.wood -= woodAid;
+                    needy.stockpile.wood = (needy.stockpile.wood || 0) + woodAid;
+                  }
                   rel.coalitionAidCooldownUntil = tick + 160;
+                  const aidParts = [];
+                  if (foodAid > 0) aidParts.push(`${foodAid} food`);
+                  if (woodAid > 0) aidParts.push(`${woodAid} wood`);
                   this.sim?.chronicleSystem?.add?.(
                     "diplomacy",
-                    `🍞 Coalition Aid: ${helper.name} shipped ${aid} food rations to embattled ally ${needy.name}.`,
+                    `🍞 Coalition Aid: ${helper.name} shipped ${aidParts.join(" & ")} to embattled ally ${needy.name}.`,
                     { icon: "🍞", x: needy.center?.x ?? null, y: needy.center?.y ?? null }
                   );
                   break;
@@ -1521,6 +1703,16 @@ export class DiplomacySystem {
     const s2 = this.sim.settlementSystem.settlements.get(id2);
     if (!s1 || !s2) return;
 
+    const nowTick = tick ?? (this.sim?.clock?.tick ?? 0);
+    const pop1 = s1.population || s1.agentIds?.size || 0;
+    const pop2 = s2.population || s2.agentIds?.size || 0;
+    if (pop1 <= 5 && pop2 >= 12) {
+      s1.refugeeCooldownUntil = Math.min(s1.refugeeCooldownUntil ?? nowTick, nowTick);
+    }
+    if (pop2 <= 5 && pop1 >= 12) {
+      s2.refugeeCooldownUntil = Math.min(s2.refugeeCooldownUntil ?? nowTick, nowTick);
+    }
+
     const isCoalition = Boolean(options.coalitionReason && options.commonEnemyName);
     const treatyTitle = isCoalition
       ? `Defense Coalition vs ${options.commonEnemyName}`
@@ -1828,6 +2020,14 @@ export class DiplomacySystem {
     if (this.sim.warfareSystem) {
       this.sim.warfareSystem.demobilizeSettlement(id1, id2);
       this.sim.warfareSystem.demobilizeSettlement(id2, id1);
+    }
+
+    // Clear refugee cooldown on war-battered small realms so friendly neighbors can aid recovery
+    for (const sObj of [s1, s2]) {
+      const pop = sObj.population || sObj.agentIds?.size || 0;
+      if (!sObj.ruined && pop >= 1 && pop <= 5) {
+        sObj.refugeeCooldownUntil = Math.min(sObj.refugeeCooldownUntil ?? now, now);
+      }
     }
 
     const victorName = victor ? victor.name : null;

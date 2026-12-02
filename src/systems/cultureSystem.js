@@ -9,6 +9,13 @@ const SEASONAL_FESTIVALS = {
   winter: { title: "Midwinter Hearth Solstice", icon: "🕯️" }
 };
 
+export function getCulturalPrestigeTier(renown = 10) {
+  if (renown >= 55) return "Legendary";
+  if (renown >= 35) return "Illustrious";
+  if (renown >= 20) return "Flourishing";
+  return "Nascent";
+}
+
 export class CultureSystem {
   constructor(simulation) {
     this.simulation = simulation;
@@ -130,6 +137,9 @@ export class CultureSystem {
       traditions,
       festivalsHeld: 0,
       culturalRenown: 10,
+      goldenAgeUntil: 0,
+      goldenAgeCooldownUntil: 0,
+      goldenAgeCount: 0,
       lastFestivalYearSeason: null
     };
 
@@ -251,7 +261,52 @@ export class CultureSystem {
         icon: fest.icon,
         festivalsHeld: culture.festivalsHeld,
         culturalRenown: culture.culturalRenown,
+        prestigeTier: getCulturalPrestigeTier(culture.culturalRenown),
         tick
+      });
+    }
+
+    // Reciprocal Festival Trade Fair with nearby peaceful/allied towns
+    this.simulation.tradeSystem?.onFestivalHosted?.(settlement, tick);
+
+    // Cultural Golden Age: high renown or sustained festival heritage inspires a 240-tick Golden Age
+    const nowTick = tick ?? 0;
+    const eligibleGoldenAge = (culture.culturalRenown || 0) >= 30 || (culture.festivalsHeld || 0) >= 3;
+    if (
+      eligibleGoldenAge &&
+      (culture.goldenAgeUntil || 0) <= nowTick &&
+      (culture.goldenAgeCooldownUntil || 0) <= nowTick
+    ) {
+      culture.goldenAgeUntil = nowTick + 240;
+      culture.goldenAgeCooldownUntil = nowTick + 360;
+      culture.goldenAgeCount = (culture.goldenAgeCount || 0) + 1;
+      for (const c of celebrants) {
+        if (c.needs) {
+          c.needs.morale = Math.min(100, (c.needs.morale ?? 70) + 10);
+        }
+      }
+      for (let i = 0; i < Math.min(3, celebrants.length); i++) {
+        celebrants[i].addLifeEvent?.(
+          "GOLDEN_AGE",
+          `Witnessed the Cultural Golden Age of ${settlement.name}`,
+          nowTick,
+          "✨",
+          true
+        );
+      }
+      this.simulation.chronicleSystem?.add?.(
+        "culture",
+        `✨ Golden Age: ${settlement.name} entered a Cultural Golden Age (${getCulturalPrestigeTier(culture.culturalRenown)} Renown ${culture.culturalRenown})!`,
+        { icon: "✨", x: settlement.center.x, y: settlement.center.y }
+      );
+      this.simulation.eventBus?.emit?.("GOLDEN_AGE_STARTED", {
+        settlementId: settlement.id,
+        settlementName: settlement.name,
+        culturalRenown: culture.culturalRenown,
+        prestigeTier: getCulturalPrestigeTier(culture.culturalRenown),
+        goldenAgeCount: culture.goldenAgeCount,
+        untilTick: culture.goldenAgeUntil,
+        tick: nowTick
       });
     }
 

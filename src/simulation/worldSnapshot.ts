@@ -88,6 +88,47 @@ export function buildSettlementInspectPayload(
   const tickNow = sim.clock?.tick ?? 0;
   const currentSeason = sim.clock?.getSeason?.() || 'spring';
   const currentWeather = sim.weatherSystem?.currentWeather || 'clear';
+  const renown = settlement.culture?.culturalRenown ?? 10;
+  const prestigeTier =
+    renown >= 55 ? 'Legendary' : renown >= 35 ? 'Illustrious' : renown >= 20 ? 'Flourishing' : 'Nascent';
+  const goldenAgeUntil = settlement.culture?.goldenAgeUntil ?? 0;
+  const goldenAgeActive = goldenAgeUntil >= tickNow && goldenAgeUntil > 0;
+  const goldenAgeRemaining = goldenAgeActive ? Math.max(0, goldenAgeUntil - tickNow) : 0;
+
+  const activeCoalitions: Array<{
+    partnerId: number;
+    partnerName: string;
+    commonEnemyName?: string;
+    title?: string;
+  }> = [];
+  const sMap = sim.settlementSystem?.settlements;
+  const seenPartners = new Set<number>();
+  for (const t of sim.diplomacySystem?.treaties || []) {
+    if (t.type !== 'DEFENSIVE_ALLIANCE' || !Array.isArray(t.settlements) || !t.settlements.includes(sId)) continue;
+    const partnerId = t.settlements.find((id: number) => id !== sId);
+    if (partnerId == null || seenPartners.has(partnerId)) continue;
+    const partner = sMap?.get(partnerId);
+    if (!partner || partner.ruined) continue;
+    seenPartners.add(partnerId);
+    const rel = sim.diplomacySystem?.getRelation?.(sId, partnerId);
+    const enemyName =
+      t.commonEnemyName || (rel?.commonEnemyId != null ? sMap?.get(rel.commonEnemyId)?.name : undefined);
+    activeCoalitions.push({
+      partnerId,
+      partnerName: partner.name,
+      commonEnemyName: enemyName,
+      title: t.title,
+    });
+  }
+
+  const recentDisaster =
+    settlement.lastDisasterStruckTick != null && tickNow - settlement.lastDisasterStruckTick <= 180
+      ? {
+          kind: settlement.lastDisasterKind || 'disaster',
+          tick: settlement.lastDisasterStruckTick,
+          ticksAgo: Math.max(0, tickNow - settlement.lastDisasterStruckTick),
+        }
+      : null;
 
   return {
     kind: 'settlement',
@@ -96,6 +137,11 @@ export function buildSettlementInspectPayload(
       currentTick: tickNow,
       currentSeason,
       currentWeather,
+      prestigeTier,
+      goldenAgeActive,
+      goldenAgeRemaining,
+      recentDisaster,
+      activeCoalitions,
       age: ageSummary,
       nuclearProgram,
       guilds,
@@ -281,6 +327,7 @@ export function buildWorldHudSnapshot(
         drivers: Array.isArray(w.drivers) ? w.drivers.slice(0, 6) : [],
         warScore: diplomacy.calculateWarScore ? diplomacy.calculateWarScore(w) : 0,
         totalWar: Boolean(w.totalWar),
+        frontLine: w.frontLine || null,
         casualties: w.casualties || {},
         plundered: w.plundered || { food: 0, wood: 0, ore: 0 },
       }));
@@ -302,6 +349,10 @@ export function buildWorldHudSnapshot(
             const s2: any = allSettlements[j];
             const rel = diplomacy.getRelation(s1.id, s2.id);
             if (rel) {
+              const commonEnemyName =
+                rel.commonEnemyId != null
+                  ? settlementMap.get(rel.commonEnemyId)?.name || undefined
+                  : undefined;
               relArr.push({
                 s1Id: s1.id,
                 s1Name: s1.name,
@@ -310,6 +361,7 @@ export function buildWorldHudSnapshot(
                 status: rel.status,
                 score: rel.score,
                 sanctioned: (rel.sanctionedUntil || 0) > tickNow,
+                commonEnemyName,
                 s1Warheads: sim.civilizationAgeSystem?.getNuclearProgram?.(s1.id)?.warheads || 0,
                 s2Warheads: sim.civilizationAgeSystem?.getNuclearProgram?.(s2.id)?.warheads || 0,
               });
