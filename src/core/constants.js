@@ -17,7 +17,8 @@ export const JOB_TYPES = {
   PRIEST: 'priest',
   CRAFTER: 'crafter',
   HUNTER: 'hunter',
-  EXPLORER: 'explorer'
+  EXPLORER: 'explorer',
+  SCHOLAR: 'scholar'
 };
 
 export const BUILDING_TYPES = {
@@ -43,16 +44,24 @@ export const BUILDING_TYPES = {
   BANK: 'bank',
   FACTORY: 'factory',
   RESEARCH_LAB: 'research_lab',
+  ACADEMY: 'academy',
+  RAIL_DEPOT: 'rail_depot',
+  DATA_HUB: 'data_hub',
+  FUSION_LAB: 'fusion_lab',
   RADAR_STATION: 'radar_station',
   NUCLEAR_PLANT: 'nuclear_plant',
   MISSILE_SILO: 'missile_silo',
   MONUMENT_CAIRN: 'monument_cairn',
+  MONUMENT_SUN_MONOLITH: 'monument_sun_monolith',
   MONUMENT_PYRAMID: 'monument_pyramid',
   MONUMENT_COLOSSEUM: 'monument_colosseum',
   MONUMENT_CITADEL: 'monument_citadel',
+  MONUMENT_OBSERVATORY: 'monument_observatory',
   MONUMENT_FOUNDRY: 'monument_foundry',
   MONUMENT_MONOLITH: 'monument_monolith',
-  MONUMENT_ATOMIC_DOME: 'monument_atomic_dome'
+  MONUMENT_ATOMIC_DOME: 'monument_atomic_dome',
+  MONUMENT_QUANTUM_NEXUS: 'monument_quantum_nexus',
+  MONUMENT_ORBITAL_RING: 'monument_orbital_ring'
 };
 
 export function isMonumentBuildingType(buildingType) {
@@ -84,16 +93,24 @@ export const STORAGE_CAPACITY = {
   bank: 120,
   factory: 90,
   research_lab: 40,
+  academy: 50,
+  rail_depot: 160,
+  data_hub: 60,
+  fusion_lab: 80,
   radar_station: 30,
   nuclear_plant: 80,
   missile_silo: 30,
   monument_cairn: 30,
+  monument_sun_monolith: 45,
   monument_pyramid: 60,
   monument_colosseum: 40,
   monument_citadel: 100,
+  monument_observatory: 65,
   monument_foundry: 100,
   monument_monolith: 60,
-  monument_atomic_dome: 80
+  monument_atomic_dome: 80,
+  monument_quantum_nexus: 90,
+  monument_orbital_ring: 120
 };
 
 // Building material costs (units of plank / iron_ingot / gem). Construction
@@ -123,16 +140,24 @@ export const BUILD_COSTS = {
   bank:          { plank: 6, iron_ingot: 4 },
   factory:       { plank: 6, iron_ingot: 4 },
   research_lab:  { plank: 5, iron_ingot: 4 },
+  academy:       { plank: 6, iron_ingot: 3 },
+  rail_depot:    { plank: 8, iron_ingot: 6 },
+  data_hub:      { plank: 6, iron_ingot: 6 },
+  fusion_lab:    { plank: 8, iron_ingot: 8 },
   radar_station: { plank: 4, iron_ingot: 5 },
   nuclear_plant: { plank: 6, iron_ingot: 6 },
   missile_silo:  { plank: 4, iron_ingot: 6 },
-  monument_cairn:       { plank: 4 },
-  monument_pyramid:     { plank: 8, iron_ingot: 2 },
-  monument_colosseum:   { plank: 8, iron_ingot: 4 },
-  monument_citadel:     { plank: 10, iron_ingot: 5 },
-  monument_foundry:     { plank: 10, iron_ingot: 6 },
-  monument_monolith:    { plank: 8, iron_ingot: 6 },
-  monument_atomic_dome: { plank: 10, iron_ingot: 8 }
+  monument_cairn:         { plank: 4 },
+  monument_sun_monolith:  { plank: 6, iron_ingot: 1 },
+  monument_pyramid:       { plank: 8, iron_ingot: 2 },
+  monument_colosseum:     { plank: 8, iron_ingot: 4 },
+  monument_citadel:       { plank: 10, iron_ingot: 5 },
+  monument_observatory:   { plank: 9, iron_ingot: 5 },
+  monument_foundry:       { plank: 10, iron_ingot: 6 },
+  monument_monolith:      { plank: 8, iron_ingot: 6 },
+  monument_atomic_dome:   { plank: 10, iron_ingot: 8 },
+  monument_quantum_nexus: { plank: 10, iron_ingot: 8 },
+  monument_orbital_ring:  { plank: 12, iron_ingot: 10 }
 };
 
 // Era unlock & multi-level upgrade specification for all civic buildings.
@@ -231,9 +256,9 @@ export const BUILDING_METADATA = {
   church: {
     name: 'Parish Church',
     icon: '⛪',
-    minEra: 2,
+    minEra: 3,
     maxLevel: 3,
-    upgradeEras: { 2: 3, 3: 5 },
+    upgradeEras: { 2: 5, 3: 6 },
     upgradeCosts: { 2: { wood: 20, ore: 12 }, 3: { wood: 30, ore: 20 } },
     levelNames: ['Stone Chapel', 'Bell-Tower Church', 'Grand Abbey'],
     roleSummary: 'Bell-tower parish hall anchoring congregation sermons, charity & priesthood.',
@@ -263,7 +288,7 @@ export const BUILDING_METADATA = {
     icon: '⚖️',
     minEra: 1,
     maxLevel: 3,
-    upgradeEras: { 2: 2, 3: 4 },
+    upgradeEras: { 2: 3, 3: 5 },
     upgradeCosts: { 2: { wood: 16, ore: 8 }, 3: { wood: 26, ore: 16 } },
     levelNames: ['Bazaar Stalls', 'Merchant Exchange', 'Grand Emporium'],
     roleSummary: 'Coordinates caravans & local surplus distribution.',
@@ -278,7 +303,7 @@ export const BUILDING_METADATA = {
     icon: '🛡️',
     minEra: 1,
     maxLevel: 3,
-    upgradeEras: { 2: 2, 3: 5 },
+    upgradeEras: { 2: 3, 3: 6 },
     upgradeCosts: { 2: { wood: 18, ore: 12 }, 3: { wood: 28, ore: 22 } },
     levelNames: ['Militia Barracks', 'Garrison Bastion', 'Military Academy'],
     roleSummary: 'Trains soldiers, stores armaments & bolsters garrison readiness.',
@@ -293,7 +318,7 @@ export const BUILDING_METADATA = {
     icon: '📦',
     minEra: 1,
     maxLevel: 3,
-    upgradeEras: { 2: 3, 3: 5 },
+    upgradeEras: { 2: 4, 3: 6 },
     upgradeCosts: { 2: { wood: 22, ore: 10 }, 3: { wood: 34, ore: 18 } },
     levelNames: ['Timber Warehouse', 'Masonry Depot', 'Logistics Hub'],
     roleSummary: 'Expands municipal bulk stockpile capacity for growth & war.',
@@ -308,7 +333,7 @@ export const BUILDING_METADATA = {
     icon: '⚓',
     minEra: 1,
     maxLevel: 3,
-    upgradeEras: { 2: 3, 3: 5 },
+    upgradeEras: { 2: 3, 3: 6 },
     upgradeCosts: { 2: { wood: 20, ore: 8 }, 3: { wood: 32, ore: 16 } },
     levelNames: ['Timber Pier', 'Shipyard Quay', 'Deepwater Port'],
     roleSummary: 'Launches fishing boats, trade barges & amphibious expeditions.',
@@ -323,7 +348,7 @@ export const BUILDING_METADATA = {
     icon: '🗼',
     minEra: 1,
     maxLevel: 3,
-    upgradeEras: { 2: 2, 3: 5 },
+    upgradeEras: { 2: 3, 3: 6 },
     upgradeCosts: { 2: { wood: 14, ore: 12 }, 3: { wood: 24, ore: 22 } },
     levelNames: ['Timber Watchtower', 'Stone Bastion Tower', 'Bunker Turret'],
     roleSummary: 'Fires defensive volleys at hostile raiders approaching the town.',
@@ -338,7 +363,7 @@ export const BUILDING_METADATA = {
     icon: '🌬️',
     minEra: 2,
     maxLevel: 3,
-    upgradeEras: { 2: 3, 3: 5 },
+    upgradeEras: { 2: 4, 3: 7 },
     upgradeCosts: { 2: { wood: 18, ore: 8 }, 3: { wood: 28, ore: 15 } },
     levelNames: ['Timber Windmill', 'Stone Flour Mill', 'Industrial Grain Mill'],
     roleSummary: 'Amplifies nearby farm yields & mills steady grain into food stockpiles.',
@@ -353,7 +378,7 @@ export const BUILDING_METADATA = {
     icon: '🍺',
     minEra: 2,
     maxLevel: 3,
-    upgradeEras: { 2: 3, 3: 5 },
+    upgradeEras: { 2: 4, 3: 7 },
     upgradeCosts: { 2: { wood: 18, ore: 8 }, 3: { wood: 28, ore: 14 } },
     levelNames: ['Wayfarer Tavern', 'Grand Civic Inn', 'Grand Social Hall'],
     roleSummary: 'Restores citizen rest & social morale while dampening urban unrest.',
@@ -364,18 +389,18 @@ export const BUILDING_METADATA = {
     ]
   },
   library: {
-    name: 'Library & Academy',
+    name: 'Library & Scriptorium',
     icon: '📚',
     minEra: 3,
     maxLevel: 3,
-    upgradeEras: { 2: 4, 3: 6 },
+    upgradeEras: { 2: 5, 3: 7 },
     upgradeCosts: { 2: { wood: 20, ore: 12 }, 3: { wood: 30, ore: 20 } },
     levelNames: ['Scroll Library', 'Classical Academy', 'National University'],
-    roleSummary: 'Accelerates citizen skill XP, Era research & Wonder construction.',
+    roleSummary: 'Generates Scholar Knowledge Points, boosts XP & accelerates Wonders.',
     levelBonuses: [
-      '+35% skill XP · +2 Wonder labor · -10% Era hurdle',
-      '+55% skill XP · +4 Wonder labor · -16% Era hurdle',
-      '+80% skill XP · +6 Wonder labor · -22% Era hurdle'
+      '+3.8 Knowledge/cycle · +35% skill XP · +2 Wonder labor',
+      '+5.5 Knowledge/cycle · +55% skill XP · +4 Wonder labor',
+      '+7.2 Knowledge/cycle · +80% skill XP · +6 Wonder labor'
     ]
   },
   apothecary: {
@@ -383,22 +408,22 @@ export const BUILDING_METADATA = {
     icon: '⚕️',
     minEra: 3,
     maxLevel: 3,
-    upgradeEras: { 2: 5, 3: 6 },
+    upgradeEras: { 2: 6, 3: 8 },
     upgradeCosts: { 2: { wood: 18, ore: 14 }, 3: { wood: 26, ore: 24 } },
     levelNames: ['Herbal Apothecary', 'Field Infirmary', 'Modern Hospital'],
-    roleSummary: 'Treats wounded soldiers & heals sick/irradiated citizens in town.',
+    roleSummary: 'Treats wounded soldiers, heals plague/pollution sickness & stabilizes fallout.',
     levelBonuses: [
       'Heals +7 HP / 30t · Clears combat wounds',
-      'Heals +12 HP / 30t · Stabilizes fallout',
+      'Heals +12 HP / 30t · Mitigates plagues',
       'Heals +18 HP / 30t · Intensive triage'
     ]
   },
   castle: {
     name: 'Citadel Keep',
     icon: '🏰',
-    minEra: 4,
+    minEra: 5,
     maxLevel: 3,
-    upgradeEras: { 2: 5, 3: 6 },
+    upgradeEras: { 2: 6, 3: 8 },
     upgradeCosts: { 2: { wood: 28, ore: 22 }, 3: { wood: 40, ore: 34 } },
     levelNames: ['Stone Keep', 'Imperial Fortress', 'Command Citadel'],
     roleSummary: 'Long-range fortress defense & sovereign seat of power.',
@@ -411,9 +436,9 @@ export const BUILDING_METADATA = {
   bank: {
     name: 'Treasury & Bank',
     icon: '🪙',
-    minEra: 4,
+    minEra: 5,
     maxLevel: 3,
-    upgradeEras: { 2: 5, 3: 6 },
+    upgradeEras: { 2: 6, 3: 8 },
     upgradeCosts: { 2: { wood: 22, ore: 18 }, 3: { wood: 32, ore: 28 } },
     levelNames: ['Royal Mint', 'Merchant Bank', 'Central Reserve Bank'],
     roleSummary: 'Multiplies caravan & barge trade yields and generates civic dividends.',
@@ -423,12 +448,27 @@ export const BUILDING_METADATA = {
       '+60% caravan/barge trade · +5 dividend / 90t'
     ]
   },
+  academy: {
+    name: 'Academy & Printing Press',
+    icon: '🎓',
+    minEra: 6,
+    maxLevel: 3,
+    upgradeEras: { 2: 7, 3: 9 },
+    upgradeCosts: { 2: { wood: 24, ore: 16 }, 3: { wood: 34, ore: 26 } },
+    levelNames: ['Printing Guild Academy', 'Royal Polytechnic', 'National Research University'],
+    roleSummary: 'Multiplies Scholar Knowledge generation & elevates civic renown.',
+    levelBonuses: [
+      '+5.6 Knowledge/cycle · +2 cultural renown / 120t',
+      '+8.1 Knowledge/cycle · +4 cultural renown / 120t',
+      '+10.6 Knowledge/cycle · +6 cultural renown / 120t'
+    ]
+  },
   factory: {
     name: 'Industrial Factory',
     icon: '🏭',
-    minEra: 5,
+    minEra: 7,
     maxLevel: 3,
-    upgradeEras: { 2: 6, 3: 7 },
+    upgradeEras: { 2: 8, 3: 9 },
     upgradeCosts: { 2: { wood: 24, ore: 22 }, 3: { wood: 36, ore: 34 } },
     levelNames: ['Steam Factory', 'Assembly Plant', 'Automated Mega-Foundry'],
     roleSummary: 'Powers workshop production, mechanized warbands & nuclear fabrication.',
@@ -438,42 +478,57 @@ export const BUILDING_METADATA = {
       '+65% town craft speed · Peak industrial output'
     ]
   },
+  rail_depot: {
+    name: 'Steam Rail & Logistics Depot',
+    icon: '🚂',
+    minEra: 7,
+    maxLevel: 3,
+    upgradeEras: { 2: 8, 3: 10 },
+    upgradeCosts: { 2: { wood: 24, ore: 22 }, 3: { wood: 36, ore: 34 } },
+    levelNames: ['Coal Rail Terminus', 'Electrified Freight Yard', 'Maglev Logistics Hub'],
+    roleSummary: 'Accelerates regional trade & generates steady refined ore/plank logistics.',
+    levelBonuses: [
+      'Storage 160 · +25% trade efficiency · +2 ore/plank per 80t',
+      'Storage 256 · +45% trade efficiency · +4 ore/plank per 80t',
+      'Storage 352 · +65% trade efficiency · +6 ore/plank per 80t'
+    ]
+  },
   research_lab: {
     name: 'Research Lab',
     icon: '🔬',
-    minEra: 5,
+    minEra: 7,
     maxLevel: 3,
-    upgradeEras: { 2: 6, 3: 7 },
+    upgradeEras: { 2: 8, 3: 10 },
     upgradeCosts: { 2: { wood: 20, ore: 22 }, 3: { wood: 30, ore: 34 } },
     levelNames: ['Science Lab', 'Applied Institute', 'Atomic Physics Center'],
-    roleSummary: 'Drives Era research breakthroughs & accelerates warhead enrichment.',
+    roleSummary: 'Drives high-tier Knowledge breakthroughs & accelerates warhead enrichment.',
     levelBonuses: [
-      '+5 enrichment/cycle · +3 Wonder labor',
-      '+9 enrichment/cycle · +5 Wonder labor',
-      '+13 enrichment/cycle · +7 Wonder labor'
+      '+7.8 Knowledge/cycle · +5 enrichment · +3 Wonder labor',
+      '+11.3 Knowledge/cycle · +9 enrichment · +5 Wonder labor',
+      '+14.8 Knowledge/cycle · +13 enrichment · +7 Wonder labor'
     ]
   },
   radar_station: {
     name: 'Air Defense Radar',
     icon: '📡',
-    minEra: 6,
+    minEra: 8,
     maxLevel: 3,
-    upgradeEras: { 2: 7, 3: 7 },
+    upgradeEras: { 2: 9, 3: 10 },
     upgradeCosts: { 2: { wood: 18, ore: 24 }, 3: { wood: 26, ore: 36 } },
     levelNames: ['Early-Warning Radar', 'SAM Air Defense Grid', 'Strategic Aegis Array'],
-    roleSummary: 'Intercepts hostile strike aircraft & extends garrison watchtower range.',
+    roleSummary: 'Intercepts hostile strike aircraft & drones while extending tower range.',
     levelBonuses: [
-      '16t Air Defense flak (42 DMG vs planes) · +2t tower range',
-      '19t Air Defense flak (60 DMG vs planes) · +3t tower range',
-      '22t Air Defense flak (82 DMG vs planes) · +4t tower range'
+      '16t Air Defense flak (42 DMG vs air) · +2t tower range',
+      '19t Air Defense flak (60 DMG vs air) · +3t tower range',
+      '22t Air Defense flak (82 DMG vs air) · +4t tower range'
     ]
   },
   nuclear_plant: {
     name: 'Nuclear Power Plant',
     icon: '☢️',
-    minEra: 6,
+    minEra: 8,
     maxLevel: 3,
-    upgradeEras: { 2: 7, 3: 7 },
+    upgradeEras: { 2: 9, 3: 10 },
     upgradeCosts: { 2: { wood: 24, ore: 30 }, 3: { wood: 34, ore: 44 } },
     levelNames: ['Fission Reactor', 'Dual-Core Plant', 'Breeder Reactor Complex'],
     roleSummary: 'Supplies fissile power required to enrich atomic warheads.',
@@ -486,9 +541,9 @@ export const BUILDING_METADATA = {
   missile_silo: {
     name: 'Missile Silo',
     icon: '🚀',
-    minEra: 6,
+    minEra: 8,
     maxLevel: 3,
-    upgradeEras: { 2: 7, 3: 7 },
+    upgradeEras: { 2: 9, 3: 10 },
     upgradeCosts: { 2: { wood: 20, ore: 28 }, 3: { wood: 30, ore: 42 } },
     levelNames: ['Launch Silo', 'Hardened ICBM Bunker', 'MIRV Strategic Complex'],
     roleSummary: 'Stores nuclear warheads (+2/+3/+4 cap) & enables strategic deterrence.',
@@ -496,6 +551,36 @@ export const BUILDING_METADATA = {
       '+2 Max Warheads · +3 enrichment · 260 HP',
       '+3 Max Warheads · +5 enrichment · 390 HP',
       '+4 Max Warheads · +7 enrichment · 520 HP'
+    ]
+  },
+  data_hub: {
+    name: 'Data Hub & Solar Grid',
+    icon: '💻',
+    minEra: 9,
+    maxLevel: 3,
+    upgradeEras: { 2: 10, 3: 10 },
+    upgradeCosts: { 2: { wood: 24, ore: 32 }, 3: { wood: 34, ore: 46 } },
+    levelNames: ['Fiber Data Center', 'Solar Smart-Grid Node', 'Quantum Cloud Hub'],
+    roleSummary: 'Powers clean urban grids, accelerates Digital Knowledge & shields against blackouts.',
+    levelBonuses: [
+      '+11.5 Knowledge/cycle · -45% Blackout/Cyber severity',
+      '+16.6 Knowledge/cycle · +20% town output',
+      '+21.8 Knowledge/cycle · Autonomous grid resilience'
+    ]
+  },
+  fusion_lab: {
+    name: 'Fusion & Orbital Launchpad',
+    icon: '🛰️',
+    minEra: 10,
+    maxLevel: 3,
+    upgradeEras: { 2: 10, 3: 10 },
+    upgradeCosts: { 2: { wood: 30, ore: 42 }, 3: { wood: 44, ore: 58 } },
+    levelNames: ['Tokamak Launch Complex', 'Orbital Tether Bay', 'Planetary Starport Foundry'],
+    roleSummary: 'Generates boundless fusion power, Space-Age Knowledge & solar-storm shielding.',
+    levelBonuses: [
+      '+16.0 Knowledge/cycle · Orbital shield & exo-logistics',
+      '+23.2 Knowledge/cycle · +30% fusion production',
+      '+30.4 Knowledge/cycle · Peak Planetary Starport'
     ]
   },
   monument_cairn: {
@@ -508,24 +593,41 @@ export const BUILDING_METADATA = {
     upgradeEras: { 2: 3, 3: 5 },
     upgradeCosts: { 2: { wood: 16, ore: 10 }, 3: { wood: 24, ore: 18 } },
     levelNames: ['Standing Stones', 'Hallowed Megalith Ring', 'World Heritage Henge'],
-    roleSummary: 'Tribal Era grand sanctuary that endures across ages to anchor harvest & civic resilience.',
+    roleSummary: 'Stone Age grand sanctuary enduring across epochs to anchor harvest & civic resilience.',
     levelBonuses: [
       '+15% harvest & civic cohesion · 550 HP Stone Heritage',
       '+25% harvest aura · 795 HP Preserved Sanctuary',
       '+35% harvest aura · 1045 HP Immortal Landmark'
     ]
   },
-  monument_pyramid: {
-    name: 'Great Pyramidal Shrine',
-    icon: '🔺',
+  monument_sun_monolith: {
+    name: 'Megalithic Sun Monolith',
+    icon: '☀️',
     minEra: 2,
     maxLevel: 3,
     isMonument: true,
     heritageSurvivable: true,
     upgradeEras: { 2: 4, 3: 6 },
+    upgradeCosts: { 2: { wood: 18, ore: 12 }, 3: { wood: 26, ore: 20 } },
+    levelNames: ['Solstice Menhir', 'Carved Sun Calendar', 'Ancient Solar Sanctuary'],
+    roleSummary: 'Neolithic astronomical monolith aligning planting seasons & strengthening harvest yields.',
+    levelBonuses: [
+      '+15% seasonal crop yield · 600 HP Megalith',
+      '+25% seasonal crop yield · 870 HP Sanctuary',
+      '+35% seasonal crop yield · 1140 HP Heritage'
+    ]
+  },
+  monument_pyramid: {
+    name: 'Great Pyramidal Shrine',
+    icon: '🔺',
+    minEra: 3,
+    maxLevel: 3,
+    isMonument: true,
+    heritageSurvivable: true,
+    upgradeEras: { 2: 5, 3: 7 },
     upgradeCosts: { 2: { wood: 20, ore: 14 }, 3: { wood: 30, ore: 22 } },
     levelNames: ['Step Pyramid', 'Gilded Sun Pyramid', 'Ancient World Wonder'],
-    roleSummary: 'Bronze Age limestone monument built to endure for millennia into the modern era.',
+    roleSummary: 'Bronze Age limestone monument built to endure millennia into the space age.',
     levelBonuses: [
       '+30% trade prestige & +10% city prosperity · 650 HP',
       '+45% trade prestige · 940 HP',
@@ -535,14 +637,14 @@ export const BUILDING_METADATA = {
   monument_colosseum: {
     name: 'Colosseum of Champions',
     icon: '🏟️',
-    minEra: 3,
+    minEra: 4,
     maxLevel: 3,
     isMonument: true,
     heritageSurvivable: true,
-    upgradeEras: { 2: 5, 3: 6 },
+    upgradeEras: { 2: 6, 3: 8 },
     upgradeCosts: { 2: { wood: 22, ore: 18 }, 3: { wood: 32, ore: 28 } },
     levelNames: ['Marble Amphitheater', 'Grand Imperial Arena', 'Preserved Classical Colosseum'],
-    roleSummary: 'Classical Era grand amphitheater inspiring warband morale & civic pride across centuries.',
+    roleSummary: 'Classical Antiquity amphitheater inspiring warband morale & civic pride across centuries.',
     levelBonuses: [
       '+15 warband morale & swift recovery · 720 HP',
       '+22 warband morale · 1040 HP',
@@ -550,30 +652,47 @@ export const BUILDING_METADATA = {
     ]
   },
   monument_citadel: {
-    name: 'Grand Imperial Citadel',
-    icon: '🏯',
-    minEra: 4,
+    name: 'Grand Gothic Citadel',
+    icon: '🏰',
+    minEra: 5,
     maxLevel: 3,
     isMonument: true,
     heritageSurvivable: true,
-    upgradeEras: { 2: 5, 3: 7 },
+    upgradeEras: { 2: 6, 3: 8 },
     upgradeCosts: { 2: { wood: 26, ore: 22 }, 3: { wood: 38, ore: 34 } },
-    levelNames: ['Imperial Domed Palace', 'Sovereign Grand Citadel', 'Historic Crown Fortress'],
-    roleSummary: 'Imperial Age domed palace-fortress reinforcing city walls & sovereign permanence.',
+    levelNames: ['Feudal Stone Donjon', 'Gothic Crown Citadel', 'Historic Fortress Basilica'],
+    roleSummary: 'Medieval vaulted fortress reinforcing city walls & sovereign permanence.',
     levelBonuses: [
       '+35% siege wall fortification · 800 HP',
       '+50% siege wall fortification · 1160 HP',
       '+70% siege wall fortification · 1520 HP'
     ]
   },
-  monument_foundry: {
-    name: 'Grand Iron Foundry Bastion',
-    icon: '⚒️',
-    minEra: 5,
+  monument_observatory: {
+    name: 'Grand Observatory & Arsenal',
+    icon: '🔭',
+    minEra: 6,
     maxLevel: 3,
     isMonument: true,
     heritageSurvivable: true,
-    upgradeEras: { 2: 6, 3: 7 },
+    upgradeEras: { 2: 8, 3: 9 },
+    upgradeCosts: { 2: { wood: 26, ore: 24 }, 3: { wood: 38, ore: 36 } },
+    levelNames: ['Astronomical Dome', 'Royal Maritime Academy', 'Enlightenment Observatory'],
+    roleSummary: 'Renaissance brass-lens observatory & maritime hall boosting Scholar Knowledge.',
+    levelBonuses: [
+      '+30% Scholar Knowledge · 820 HP',
+      '+45% Scholar Knowledge · 1190 HP',
+      '+60% Scholar Knowledge · 1560 HP'
+    ]
+  },
+  monument_foundry: {
+    name: 'Grand Iron Foundry Bastion',
+    icon: '⚒️',
+    minEra: 7,
+    maxLevel: 3,
+    isMonument: true,
+    heritageSurvivable: true,
+    upgradeEras: { 2: 8, 3: 9 },
     upgradeCosts: { 2: { wood: 28, ore: 26 }, 3: { wood: 40, ore: 38 } },
     levelNames: ['Iron Clocktower Hall', 'Grand Steelworks Basilica', 'Industrial Heritage Works'],
     roleSummary: 'Industrial Era ironworks & clocktower super-hall driving armory & heavy engineering.',
@@ -586,14 +705,14 @@ export const BUILDING_METADATA = {
   monument_monolith: {
     name: 'Tactical Sky-Spire Monolith',
     icon: '🗼',
-    minEra: 6,
+    minEra: 8,
     maxLevel: 3,
     isMonument: true,
     heritageSurvivable: true,
-    upgradeEras: { 2: 7, 3: 7 },
+    upgradeEras: { 2: 9, 3: 10 },
     upgradeCosts: { 2: { wood: 28, ore: 30 }, 3: { wood: 40, ore: 44 } },
     levelNames: ['Tactical Command Spire', 'Sky-Piercing Arcology', 'Sovereign Metro Pinnacle'],
-    roleSummary: 'Modern Era monumental command spire anchoring communications, radar & atomic science.',
+    roleSummary: 'Modern command spire anchoring communications, radar & atomic science.',
     levelBonuses: [
       '+60% nuclear enrichment · 900 HP',
       '+85% nuclear enrichment · 1305 HP',
@@ -601,20 +720,54 @@ export const BUILDING_METADATA = {
     ]
   },
   monument_atomic_dome: {
-    name: 'Orbital & Atomic Complex',
+    name: 'Atomic Reactor & Deterrence Dome',
     icon: '⚛️',
-    minEra: 7,
+    minEra: 8,
     maxLevel: 3,
     isMonument: true,
     heritageSurvivable: true,
-    upgradeEras: { 2: 7, 3: 7 },
+    upgradeEras: { 2: 9, 3: 10 },
     upgradeCosts: { 2: { wood: 32, ore: 36 }, 3: { wood: 46, ore: 52 } },
-    levelNames: ['Fusion Containment Dome', 'Orbital Deterrence Array', 'Apex Geodesic Arcology'],
-    roleSummary: 'Nuclear Age megastructure housing orbital telemetry, warhead storage & fallout shielding.',
+    levelNames: ['Fission Containment Dome', 'Strategic Deterrence Array', 'Apex Atomic Complex'],
+    roleSummary: 'Modern & Atomic megastructure housing deterrence telemetry, warhead storage & shielding.',
     levelBonuses: [
       '+2 Max Warheads · +20% flak intercept · 1000 HP',
       '+3 Max Warheads · +30% flak intercept · 1450 HP',
       '+4 Max Warheads · +40% flak intercept · 1900 HP'
+    ]
+  },
+  monument_quantum_nexus: {
+    name: 'Global Quantum Nexus',
+    icon: '💠',
+    minEra: 9,
+    maxLevel: 3,
+    isMonument: true,
+    heritageSurvivable: true,
+    upgradeEras: { 2: 10, 3: 10 },
+    upgradeCosts: { 2: { wood: 34, ore: 40 }, 3: { wood: 48, ore: 56 } },
+    levelNames: ['Quantum Computing Spire', 'Continental Fiber Nexus', 'Global Singularity Core'],
+    roleSummary: 'Information Age crystal-glass arcology accelerating digital research and cyber-grid defense.',
+    levelBonuses: [
+      '+40% Scholar Knowledge · +45% Cyber Defense · 1100 HP',
+      '+60% Scholar Knowledge · +65% Cyber Defense · 1595 HP',
+      '+80% Scholar Knowledge · +85% Cyber Defense · 2090 HP'
+    ]
+  },
+  monument_orbital_ring: {
+    name: 'Orbital Ring & Starport',
+    icon: '🛰️',
+    minEra: 10,
+    maxLevel: 3,
+    isMonument: true,
+    heritageSurvivable: true,
+    upgradeEras: { 2: 10, 3: 10 },
+    upgradeCosts: { 2: { wood: 40, ore: 48 }, 3: { wood: 56, ore: 68 } },
+    levelNames: ['Spaceport Tether Base', 'Geodesic Orbital Anchor', 'Planetary Starport Citadel'],
+    roleSummary: 'Space Age orbital elevator anchor unifying planetary fusion output and solar storm defense.',
+    levelBonuses: [
+      '+25% production · +30% orbital/air shield · 1250 HP',
+      '+40% production · +45% orbital/air shield · 1810 HP',
+      '+60% production · +60% orbital/air shield · 2375 HP'
     ]
   }
 };

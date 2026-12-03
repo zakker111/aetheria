@@ -7,7 +7,7 @@ interface InspectorResourceViewProps {
 
 export const InspectorResourceView: React.FC<InspectorResourceViewProps> = ({ entity: e }) => {
   const isDepleted = Boolean(e.depleted || (e.amount || 0) <= 0);
-  const reqEra = e.requiredEraId || (e.resourceType === 'uranium' ? 6 : 1);
+  const reqEra = e.requiredEraId || (e.resourceType === 'uranium' ? 8 : 1);
   const isFiniteMineral = e.resourceType === 'ore' || e.resourceType === 'gem' || e.resourceType === 'uranium';
   return (
     <div>
@@ -47,7 +47,7 @@ export const InspectorResourceView: React.FC<InspectorResourceViewProps> = ({ en
         </div>
         {reqEra > 1 && (
           <div className={e.resourceType === 'uranium' ? 'text-lime-300 font-semibold' : 'text-amber-300 font-semibold'}>
-            🔒 Tech Requirement: Era {reqEra}+ ({reqEra >= 6 ? 'Modern / Nuclear Age' : 'Bronze Age'})
+            🔒 Tech Requirement: Epoch {reqEra}+ ({reqEra >= 8 ? 'Modern & Atomic Age' : 'Neolithic Dawn'})
           </div>
         )}
         {e.resourceType === 'wood' && e.growthStage && (

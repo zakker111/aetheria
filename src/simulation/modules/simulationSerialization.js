@@ -15,15 +15,18 @@ import { FormationSystem } from "../../systems/formationSystem.js";
 import { InfrastructureSystem } from "../../systems/infrastructureSystem.js";
 import { AnimalSystem } from "../../systems/animalSystem.js";
 import { ChronicleSystem } from "../../systems/chronicleSystem.js";
-import { CivilizationAgeSystem } from "../../systems/civilizationAgeSystem.js";
+import { CivilizationAgeSystem, SIMULATION_SCHEMA_VERSION } from "../../systems/civilizationAgeSystem.js";
 import { WeatherSystem } from "../../systems/weatherSystem.js";
 import { DynastySystem } from "../../systems/dynastySystem.js";
 import { NavalSystem } from "../../systems/navalSystem.js";
 import { EspionageSystem } from "../../systems/espionageSystem.js";
 import { FortificationSystem } from "../../systems/fortificationSystem.js";
+import { GovernanceSystem } from "../../systems/governanceSystem.js";
+import { CrisisSystem } from "../../systems/crisisSystem.js";
 
 export function serializeSimulation(sim) {
   return {
+    schemaVersion: SIMULATION_SCHEMA_VERSION,
     seed: sim.seed ?? sim.world.seed,
     scenario: sim._scenario || "warring",
     worldConfig: sim.worldConfig ? { ...sim.worldConfig } : null,
@@ -72,6 +75,8 @@ export function serializeSimulation(sim) {
     naval: sim.navalSystem ? sim.navalSystem.serialize() : null,
     espionage: sim.espionageSystem ? sim.espionageSystem.serialize() : null,
     fortifications: sim.fortificationSystem ? sim.fortificationSystem.serialize() : null,
+    governance: sim.governanceSystem ? sim.governanceSystem.serialize() : null,
+    crises: sim.crisisSystem ? sim.crisisSystem.serialize() : null,
     fallenHeroes: Array.isArray(sim.fallenHeroes) ? sim.fallenHeroes.map((h) => ({ ...h })) : [],
     fallenSettlements: Array.isArray(sim.fallenSettlements) ? sim.fallenSettlements.map((fs) => ({
       ...fs,
@@ -257,7 +262,7 @@ export function deserializeSimulation(SimulationClass, data) {
   }
 
   if (data.civilizationAges) {
-    sim.civilizationAgeSystem = CivilizationAgeSystem.deserialize(data.civilizationAges, sim);
+    sim.civilizationAgeSystem = CivilizationAgeSystem.deserialize(data.civilizationAges, sim, data.schemaVersion ?? null);
   }
   if (data.weather) {
     sim.weatherSystem = WeatherSystem.deserialize(data.weather, sim);
@@ -274,6 +279,18 @@ export function deserializeSimulation(SimulationClass, data) {
   }
   if (data.fortifications && sim.fortificationSystem) {
     sim.fortificationSystem = FortificationSystem.deserialize(data.fortifications, sim);
+  }
+  if (data.governance && sim.governanceSystem) {
+    sim.governanceSystem = GovernanceSystem.deserialize(data.governance, sim);
+  } else if (sim.governanceSystem && sim.settlementSystem) {
+    for (const s of sim.settlementSystem.settlements.values()) {
+      if (!s || s.ruined) continue;
+      const epochId = sim.civilizationAgeSystem?.getSettlementAge?.(s.id)?.ageId || 1;
+      sim.governanceSystem.adoptDefaultForEpoch(s.id, epochId, sim.clock?.tick ?? 0);
+    }
+  }
+  if (data.crises && sim.crisisSystem) {
+    sim.crisisSystem = CrisisSystem.deserialize(data.crises, sim);
   }
   if (Array.isArray(data.fallenHeroes)) {
     sim.fallenHeroes = data.fallenHeroes.map((h) => ({ ...h }));

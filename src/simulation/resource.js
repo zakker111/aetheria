@@ -10,7 +10,7 @@ export class Resource {
     this.maxAmount = Math.max(amount, 40);
     this.depositTier = options.depositTier || (resourceType === "uranium" ? "uranium_mountain" : "standard");
     this.requiredEraId = options.requiredEraId ?? (
-      this.depositTier === "uranium_mountain" || resourceType === "uranium" ? 6 :
+      this.depositTier === "uranium_mountain" || resourceType === "uranium" ? 8 :
       this.depositTier === "iron_mountain" ? 2 :
       1
     );
@@ -240,7 +240,7 @@ export class Resource {
     resource.maxAmount = data.maxAmount;
     resource.depositTier = data.depositTier || (resource.resourceType === "uranium" ? "uranium_mountain" : "standard");
     resource.requiredEraId = data.requiredEraId ?? (
-      resource.depositTier === "uranium_mountain" || resource.resourceType === "uranium" ? 6 :
+      resource.depositTier === "uranium_mountain" || resource.resourceType === "uranium" ? 8 :
       resource.depositTier === "iron_mountain" ? 2 :
       1
     );

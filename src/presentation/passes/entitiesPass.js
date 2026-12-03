@@ -285,7 +285,8 @@ export function render25DAgent(r, agent, screen, elev) {
 
   const facing = agent._facing || 1;
   const combatRole = agent.combatRole || agent.combat?.weaponType;
-  const isFlying = combatRole === "plane" || Boolean(agent.combat?.isFlying);
+  const weaponType = agent.combat?.weaponType;
+  const isFlying = combatRole === "plane" || weaponType === "plane" || weaponType === "drone" || weaponType === "orbital_striker" || Boolean(agent.combat?.isFlying);
 
   if (combatRole === "tank") {
     const ts = Math.max(5, s * 1.45);
@@ -359,45 +360,85 @@ export function render25DAgent(r, agent, screen, elev) {
       ctx.translate(-screen.x, -airY);
     }
 
-    const flame = 0.7 + 0.3 * Math.sin(now * 0.04 + (agent.id || 0));
-    ctx.fillStyle = `rgba(249, 115, 22, ${(0.8 * flame).toFixed(2)})`;
-    ctx.beginPath();
-    ctx.moveTo(screen.x - ps * 0.75, airY - ps * 0.08);
-    ctx.lineTo(screen.x - ps * (1.2 + flame * 0.35), airY);
-    ctx.lineTo(screen.x - ps * 0.75, airY + ps * 0.08);
-    ctx.closePath();
-    ctx.fill();
+    if (weaponType === "drone") {
+      // Autonomous Stealth Combat Drone
+      ctx.fillStyle = agent.visuals?.flashRed > 0 ? "#f87171" : "#1e293b";
+      if (agent.visuals?.flashRed > 0) agent.visuals.flashRed--;
+      ctx.beginPath();
+      ctx.moveTo(screen.x + ps * 0.85, airY);
+      ctx.lineTo(screen.x - ps * 0.55, airY - ps * 0.65);
+      ctx.lineTo(screen.x - ps * 0.35, airY);
+      ctx.lineTo(screen.x - ps * 0.55, airY + ps * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#22d3ee";
+      ctx.beginPath();
+      ctx.arc(screen.x + ps * 0.42, airY, ps * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (weaponType === "orbital_striker") {
+      // Orbital Aerospace Gunship
+      const plasma = 0.7 + 0.3 * Math.sin(now * 0.05 + (agent.id || 0));
+      ctx.fillStyle = `rgba(168, 85, 247, ${(0.85 * plasma).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ps * 0.75, airY - ps * 0.1);
+      ctx.lineTo(screen.x - ps * 1.35, airY);
+      ctx.lineTo(screen.x - ps * 0.75, airY + ps * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = agent.visuals?.flashRed > 0 ? "#f87171" : "#f8fafc";
+      if (agent.visuals?.flashRed > 0) agent.visuals.flashRed--;
+      ctx.beginPath();
+      ctx.moveTo(screen.x + ps * 1.05, airY);
+      ctx.lineTo(screen.x - ps * 0.65, airY - ps * 0.6);
+      ctx.lineTo(screen.x - ps * 0.8, airY);
+      ctx.lineTo(screen.x - ps * 0.65, airY + ps * 0.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#a855f7";
+      ctx.beginPath();
+      ctx.ellipse(screen.x + ps * 0.32, airY, ps * 0.28, ps * 0.12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const flame = 0.7 + 0.3 * Math.sin(now * 0.04 + (agent.id || 0));
+      ctx.fillStyle = `rgba(249, 115, 22, ${(0.8 * flame).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ps * 0.75, airY - ps * 0.08);
+      ctx.lineTo(screen.x - ps * (1.2 + flame * 0.35), airY);
+      ctx.lineTo(screen.x - ps * 0.75, airY + ps * 0.08);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = agent.visuals?.flashRed > 0 ? "#f87171" : "#64748b";
-    if (agent.visuals?.flashRed > 0) agent.visuals.flashRed--;
-    ctx.beginPath();
-    ctx.moveTo(screen.x + ps * 0.15, airY);
-    ctx.lineTo(screen.x - ps * 0.55, airY - ps * 0.72);
-    ctx.lineTo(screen.x - ps * 0.78, airY - ps * 0.62);
-    ctx.lineTo(screen.x - ps * 0.35, airY);
-    ctx.lineTo(screen.x - ps * 0.78, airY + ps * 0.62);
-    ctx.lineTo(screen.x - ps * 0.55, airY + ps * 0.72);
-    ctx.closePath();
-    ctx.fill();
+      ctx.fillStyle = agent.visuals?.flashRed > 0 ? "#f87171" : "#64748b";
+      if (agent.visuals?.flashRed > 0) agent.visuals.flashRed--;
+      ctx.beginPath();
+      ctx.moveTo(screen.x + ps * 0.15, airY);
+      ctx.lineTo(screen.x - ps * 0.55, airY - ps * 0.72);
+      ctx.lineTo(screen.x - ps * 0.78, airY - ps * 0.62);
+      ctx.lineTo(screen.x - ps * 0.35, airY);
+      ctx.lineTo(screen.x - ps * 0.78, airY + ps * 0.62);
+      ctx.lineTo(screen.x - ps * 0.55, airY + ps * 0.72);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = "#cbd5e1";
-    ctx.beginPath();
-    ctx.moveTo(screen.x + ps * 1.0, airY);
-    ctx.lineTo(screen.x - ps * 0.78, airY - ps * 0.18);
-    ctx.lineTo(screen.x - ps * 0.85, airY);
-    ctx.lineTo(screen.x - ps * 0.78, airY + ps * 0.18);
-    ctx.closePath();
-    ctx.fill();
+      ctx.fillStyle = "#cbd5e1";
+      ctx.beginPath();
+      ctx.moveTo(screen.x + ps * 1.0, airY);
+      ctx.lineTo(screen.x - ps * 0.78, airY - ps * 0.18);
+      ctx.lineTo(screen.x - ps * 0.85, airY);
+      ctx.lineTo(screen.x - ps * 0.78, airY + ps * 0.18);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = "#38bdf8";
-    ctx.beginPath();
-    ctx.ellipse(screen.x + ps * 0.38, airY, ps * 0.24, ps * 0.1, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = agent.factionColor || "#dc2626";
-    ctx.beginPath();
-    ctx.arc(screen.x - ps * 0.45, airY - ps * 0.42, ps * 0.1, 0, Math.PI * 2);
-    ctx.arc(screen.x - ps * 0.45, airY + ps * 0.42, ps * 0.1, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.ellipse(screen.x + ps * 0.38, airY, ps * 0.24, ps * 0.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = agent.factionColor || "#dc2626";
+      ctx.beginPath();
+      ctx.arc(screen.x - ps * 0.45, airY - ps * 0.42, ps * 0.1, 0, Math.PI * 2);
+      ctx.arc(screen.x - ps * 0.45, airY + ps * 0.42, ps * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.restore();
 
@@ -432,7 +473,9 @@ export function render25DAgent(r, agent, screen, elev) {
 
   let tunicColor = "#fbbf24";
   if (agent.isExternalRaider) tunicColor = "#7f1d1d";
+  else if (weaponType === "exo_trooper") tunicColor = "#e2e8f0";
   else if (agent.militaryDuty || agent.job === "soldier") tunicColor = "#dc2626";
+  else if (agent.role === "scholar" || agent.job === "scholar") tunicColor = "#6366f1";
   else if (agent.role === "priest" || agent.job === "priest") tunicColor = "#f59e0b";
   else if (agent.role === "builder" || agent.job === "builder") tunicColor = "#b45309";
   else if (agent.role === "lumberjack" || agent.job === "lumberjack") tunicColor = "#15803d";
@@ -481,12 +524,15 @@ export function render25DAgent(r, agent, screen, elev) {
     ctx.fill();
   } else if (agent.militaryDuty || agent.job === "soldier") {
     const wt = agent.combat?.weaponType;
-    const isModern = wt === "rifle" || wt === "artillery" || wt === "musket" || wt === "cannon";
-    ctx.fillStyle = agent.isExternalRaider ? "#1e293b" : (wt === "rifle" || wt === "artillery" ? "#334155" : "#94a3b8");
+    const isModern = wt === "rifle" || wt === "artillery" || wt === "musket" || wt === "cannon" || wt === "exo_trooper";
+    ctx.fillStyle = agent.isExternalRaider ? "#1e293b" : wt === "exo_trooper" ? "#f8fafc" : (wt === "rifle" || wt === "artillery" ? "#334155" : "#94a3b8");
     ctx.beginPath();
     ctx.arc(screen.x, screen.y - s * 1.62 + headBob, s * 0.36, Math.PI, 0);
     ctx.fill();
-    if (agent.isExternalRaider) {
+    if (wt === "exo_trooper") {
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(screen.x - s * 0.16, screen.y - s * 1.56 + headBob, s * 0.36, s * 0.12);
+    } else if (agent.isExternalRaider) {
       ctx.fillStyle = "#e2e8f0";
       ctx.beginPath();
       ctx.moveTo(screen.x - s * 0.32, screen.y - s * 1.68 + headBob);
@@ -500,6 +546,9 @@ export function render25DAgent(r, agent, screen, elev) {
       ctx.fillStyle = agent.isRebel ? "#f59e0b" : "#ef4444";
       ctx.fillRect(screen.x - 1, screen.y - s * 2.05 + headBob, 3, 5);
     }
+  } else if (agent.job === "scholar") {
+    ctx.fillStyle = "#312e81";
+    ctx.fillRect(screen.x - s * 0.42, screen.y - s * 1.8 + headBob, s * 0.84, s * 0.14);
   } else if (agent.job === "farmer") {
     ctx.fillStyle = "#fef08a";
     ctx.beginPath();
@@ -541,13 +590,47 @@ export function render25DAgent(r, agent, screen, elev) {
     ctx.stroke();
   } else if (agent.militaryDuty || agent.job === "soldier") {
     const wt = agent.combat?.weaponType;
-    if (wt === "cannon" || wt === "artillery") {
+    if (wt === "catapult" || wt === "trebuchet") {
+      // Wooden siege engine frame & beam
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(screen.x - s * 0.55, screen.y - s * 0.65, s * 1.1, s * 0.25);
+      ctx.strokeStyle = "#92400e";
+      ctx.lineWidth = Math.max(2, s * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(screen.x - s * 0.15, screen.y - s * 0.65);
+      ctx.lineTo(screen.x + s * 0.28, screen.y - s * (wt === "trebuchet" ? 1.9 : 1.55));
+      ctx.stroke();
+      ctx.fillStyle = "#451a03";
+      ctx.beginPath();
+      ctx.arc(screen.x - s * 0.35, screen.y - s * 0.35, s * 0.2, 0, Math.PI * 2);
+      ctx.arc(screen.x + s * 0.35, screen.y - s * 0.35, s * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (wt === "knight") {
+      // Armored charger silhouette + lance
+      ctx.fillStyle = "#78350f";
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y - s * 0.45 + headBob, s * 0.72, s * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(screen.x + s * 0.15, screen.y - s * 0.95 + headBob);
+      ctx.lineTo(screen.x + s * 1.15, screen.y - s * 1.32 + headBob);
+      ctx.stroke();
+    } else if (wt === "cannon" || wt === "artillery") {
       ctx.fillStyle = "#1e293b";
       ctx.fillRect(screen.x + s * 0.25, screen.y - s * 1.0 + headBob, s * 0.75, 4);
       ctx.fillStyle = "#78350f";
       ctx.beginPath();
       ctx.arc(screen.x + s * 0.35, screen.y - s * 0.7 + headBob, s * 0.24, 0, Math.PI * 2);
       ctx.fill();
+    } else if (wt === "exo_trooper") {
+      ctx.strokeStyle = "#a855f7";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(screen.x + s * 0.2, screen.y - s * 0.85 + headBob);
+      ctx.lineTo(screen.x + s * 1.05, screen.y - s * 1.08 + headBob);
+      ctx.stroke();
     } else if (wt === "rifle" || wt === "musket") {
       ctx.strokeStyle = wt === "rifle" ? "#334155" : "#78350f";
       ctx.lineWidth = 2.2;
@@ -560,6 +643,12 @@ export function render25DAgent(r, agent, screen, elev) {
       ctx.beginPath();
       ctx.moveTo(screen.x + s * 0.5, screen.y - s * 0.95 + headBob);
       ctx.lineTo(screen.x + s * 1.05, screen.y - s * 1.08 + headBob);
+      ctx.stroke();
+    } else if (wt === "sling") {
+      ctx.strokeStyle = "#a16207";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(screen.x + s * 0.42, screen.y - s * 1.15 + headBob, s * 0.28, 0, Math.PI * 1.5);
       ctx.stroke();
     } else {
       ctx.strokeStyle = "#cbd5e1";

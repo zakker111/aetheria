@@ -453,55 +453,123 @@ export function render25DBuilding(r, b, screen, elev) {
   }
 
   if (type === "house") {
-    const wallH = bs * 0.75;
-    const roofH = bs * 0.65;
+    const houseAge = b.settlementId != null
+      ? (r.simulation?.civilizationAgeSystem?.getSettlementAge?.(b.settlementId)?.ageId || 1)
+      : (b.builtInEra || 1);
 
-    ctx.fillStyle = "#e2e8f0";
-    ctx.beginPath();
-    ctx.moveTo(screen.x - bs * 0.5, screen.y);
-    ctx.lineTo(screen.x, screen.y + bs * 0.25);
-    ctx.lineTo(screen.x, screen.y + bs * 0.25 - wallH);
-    ctx.lineTo(screen.x - bs * 0.5, screen.y - wallH);
-    ctx.closePath();
-    ctx.fill();
+    if (houseAge <= 2) {
+      // Epochs 1-2: Timber & Thatch Hut
+      const wallH = bs * 0.62;
+      const roofH = bs * 0.58;
+      ctx.fillStyle = "#92400e";
+      ctx.fillRect(screen.x - bs * 0.44, screen.y - wallH, bs * 0.88, wallH);
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(screen.x - bs * 0.44, screen.y - wallH, bs * 0.14, wallH);
+      ctx.fillStyle = "#d97706";
+      ctx.beginPath();
+      ctx.moveTo(screen.x, screen.y - wallH - roofH);
+      ctx.lineTo(screen.x - bs * 0.52, screen.y - wallH + 2);
+      ctx.lineTo(screen.x + bs * 0.52, screen.y - wallH + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#451a03";
+      ctx.fillRect(screen.x - bs * 0.1, screen.y - wallH * 0.55, bs * 0.2, wallH * 0.55);
+    } else if (houseAge <= 4) {
+      // Epochs 3-4: Classical Brick & Terracotta Courtyard Villa
+      const wallH = bs * 0.72;
+      const roofH = bs * 0.46;
+      ctx.fillStyle = "#f1f5f9";
+      ctx.fillRect(screen.x - bs * 0.5, screen.y - wallH, bs * 1.0, wallH);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(screen.x - bs * 0.5, screen.y - wallH, bs * 0.2, wallH);
+      ctx.fillStyle = "#c2410c";
+      ctx.beginPath();
+      ctx.moveTo(screen.x, screen.y - wallH - roofH);
+      ctx.lineTo(screen.x - bs * 0.56, screen.y - wallH);
+      ctx.lineTo(screen.x + bs * 0.56, screen.y - wallH);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(screen.x + bs * 0.08, screen.y - wallH * 0.5, bs * 0.18, wallH * 0.5);
+      ctx.fillStyle = "#fbbf24";
+      ctx.fillRect(screen.x - bs * 0.28, screen.y - wallH * 0.62, bs * 0.16, bs * 0.18);
+    } else if (houseAge <= 6) {
+      // Epochs 5-6: Half-Timbered Slate Townhouse
+      const wallH = bs * 0.78;
+      const roofH = bs * 0.64;
+      ctx.fillStyle = "#e2e8f0";
+      ctx.beginPath();
+      ctx.moveTo(screen.x - bs * 0.5, screen.y);
+      ctx.lineTo(screen.x, screen.y + bs * 0.25);
+      ctx.lineTo(screen.x, screen.y + bs * 0.25 - wallH);
+      ctx.lineTo(screen.x - bs * 0.5, screen.y - wallH);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = "#f8fafc";
-    ctx.beginPath();
-    ctx.moveTo(screen.x, screen.y + bs * 0.25);
-    ctx.lineTo(screen.x + bs * 0.5, screen.y);
-    ctx.lineTo(screen.x + bs * 0.5, screen.y - wallH);
-    ctx.lineTo(screen.x, screen.y + bs * 0.25 - wallH);
-    ctx.closePath();
-    ctx.fill();
+      ctx.fillStyle = "#f8fafc";
+      ctx.beginPath();
+      ctx.moveTo(screen.x, screen.y + bs * 0.25);
+      ctx.lineTo(screen.x + bs * 0.5, screen.y);
+      ctx.lineTo(screen.x + bs * 0.5, screen.y - wallH);
+      ctx.lineTo(screen.x, screen.y + bs * 0.25 - wallH);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = "#c2410c";
-    ctx.beginPath();
-    ctx.moveTo(screen.x, screen.y + bs * 0.25 - wallH);
-    ctx.lineTo(screen.x - bs * 0.55, screen.y - wallH);
-    ctx.lineTo(screen.x, screen.y - wallH - roofH);
-    ctx.closePath();
-    ctx.fill();
+      ctx.fillStyle = "#475569";
+      ctx.beginPath();
+      ctx.moveTo(screen.x, screen.y + bs * 0.25 - wallH);
+      ctx.lineTo(screen.x - bs * 0.55, screen.y - wallH);
+      ctx.lineTo(screen.x, screen.y - wallH - roofH);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = "#ea580c";
-    ctx.beginPath();
-    ctx.moveTo(screen.x, screen.y + bs * 0.25 - wallH);
-    ctx.lineTo(screen.x + bs * 0.55, screen.y - wallH);
-    ctx.lineTo(screen.x, screen.y - wallH - roofH);
-    ctx.closePath();
-    ctx.fill();
+      ctx.fillStyle = "#334155";
+      ctx.beginPath();
+      ctx.moveTo(screen.x, screen.y + bs * 0.25 - wallH);
+      ctx.lineTo(screen.x + bs * 0.55, screen.y - wallH);
+      ctx.lineTo(screen.x, screen.y - wallH - roofH);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = "#78350f";
-    ctx.fillRect(screen.x + bs * 0.15, screen.y - wallH - roofH * 0.7, bs * 0.18, bs * 0.4);
-    const smokeOffset = (now * 0.003) % 1;
-    ctx.fillStyle = `rgba(200, 200, 200, ${0.45 * (1 - smokeOffset)})`;
-    ctx.beginPath();
-    ctx.arc(screen.x + bs * 0.24, screen.y - wallH - roofH - smokeOffset * 10, 3 + smokeOffset * 3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#78350f";
-    ctx.fillRect(screen.x + bs * 0.12, screen.y - wallH * 0.4, bs * 0.16, wallH * 0.45);
-    ctx.fillStyle = "#fbbf24";
-    ctx.fillRect(screen.x - bs * 0.35, screen.y - wallH * 0.6, bs * 0.16, bs * 0.16);
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(screen.x + bs * 0.15, screen.y - wallH - roofH * 0.7, bs * 0.16, bs * 0.36);
+      const smokeOffset = (now * 0.003) % 1;
+      ctx.fillStyle = `rgba(200, 200, 200, ${0.4 * (1 - smokeOffset)})`;
+      ctx.beginPath();
+      ctx.arc(screen.x + bs * 0.23, screen.y - wallH - roofH - smokeOffset * 10, 2.5 + smokeOffset * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fbbf24";
+      ctx.fillRect(screen.x - bs * 0.35, screen.y - wallH * 0.6, bs * 0.15, bs * 0.16);
+    } else if (houseAge <= 8) {
+      // Epochs 7-8: Industrial Brick & Concrete Apartment Block
+      const wallH = bs * 1.05;
+      ctx.fillStyle = "#9a3412";
+      ctx.fillRect(screen.x - bs * 0.48, screen.y - wallH, bs * 0.96, wallH);
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(screen.x - bs * 0.52, screen.y - wallH - bs * 0.1, bs * 1.04, bs * 0.12);
+      ctx.fillStyle = "#fde047";
+      for (let row = 0; row < 2; row++) {
+        for (let col = -1; col <= 1; col += 2) {
+          ctx.fillRect(screen.x + col * bs * 0.22 - bs * 0.08, screen.y - wallH * (0.38 + row * 0.34), bs * 0.16, bs * 0.16);
+        }
+      }
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(screen.x - bs * 0.1, screen.y - bs * 0.3, bs * 0.2, bs * 0.3);
+    } else {
+      // Epochs 9-10: Glass-Spire Arcology / Geodesic Habitat Pod
+      const podH = bs * 0.92;
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(screen.x - bs * 0.48, screen.y - podH * 0.45, bs * 0.96, podH * 0.45);
+      ctx.fillStyle = "#0ea5e9";
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y - podH * 0.45, bs * 0.44, Math.PI, 0);
+      ctx.fill();
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(screen.x - bs * 0.36, screen.y - podH * 0.28, bs * 0.72, bs * 0.1);
+    }
   } else if (type === "workshop") {
     const wallH = bs * 0.8;
     ctx.fillStyle = "#78716c";
@@ -1340,6 +1408,134 @@ export function render25DBuilding(r, b, screen, elev) {
     ctx.fillStyle = `rgba(132, 204, 22, ${pulse})`;
     ctx.beginPath();
     ctx.arc(screen.x, screen.y - dH - bs * 0.98, bs * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (type === "academy") {
+    const wallH = bs * 0.95;
+    ctx.fillStyle = "#f1f5f9";
+    ctx.fillRect(screen.x - bs * 0.62, screen.y - wallH, bs * 1.24, wallH);
+    ctx.fillStyle = "#1e3a8a";
+    ctx.fillRect(screen.x - bs * 0.66, screen.y - wallH - bs * 0.12, bs * 1.32, bs * 0.14);
+    ctx.fillStyle = "#f59e0b";
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y - wallH - bs * 0.12, bs * 0.34, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = "#fde047";
+    ctx.fillRect(screen.x - 1.5, screen.y - wallH - bs * 0.6, 3, bs * 0.18);
+    ctx.fillStyle = "#334155";
+    ctx.fillRect(screen.x - bs * 0.16, screen.y - wallH * 0.45, bs * 0.32, wallH * 0.45);
+  } else if (type === "rail_depot") {
+    const wallH = bs * 0.8;
+    ctx.fillStyle = "#9a3412";
+    ctx.fillRect(screen.x - bs * 0.68, screen.y - wallH, bs * 1.36, wallH);
+    ctx.fillStyle = "#475569";
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y - wallH, bs * 0.62, Math.PI, 0);
+    ctx.fill();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(screen.x - bs * 0.78, screen.y + bs * 0.1);
+    ctx.lineTo(screen.x + bs * 0.78, screen.y + bs * 0.1);
+    ctx.stroke();
+    const sm = (now * 0.003 + (b.id || 0)) % 1;
+    ctx.fillStyle = `rgba(226, 232, 240, ${(0.5 * (1 - sm)).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(screen.x - bs * 0.35, screen.y - wallH - bs * 0.45 - sm * 10, 3 + sm * 4, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (type === "data_hub") {
+    const h = bs * 1.15;
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(screen.x - bs * 0.48, screen.y - h, bs * 0.96, h);
+    ctx.strokeStyle = "#06b6d4";
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(screen.x - bs * 0.48, screen.y - h, bs * 0.96, h);
+    const scan = 0.5 + 0.5 * Math.sin(now * 0.009 + (b.id || 0));
+    ctx.fillStyle = `rgba(34, 211, 238, ${0.45 + 0.45 * scan})`;
+    for (let rIdx = 0; rIdx < 3; rIdx++) {
+      ctx.fillRect(screen.x - bs * 0.34, screen.y - h * (0.28 + rIdx * 0.26), bs * 0.68, bs * 0.08);
+    }
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillRect(screen.x - 1.5, screen.y - h - bs * 0.36, 3, bs * 0.36);
+  } else if (type === "fusion_lab") {
+    const baseH = bs * 0.48;
+    ctx.fillStyle = "#334155";
+    ctx.beginPath();
+    ctx.ellipse(screen.x, screen.y - baseH * 0.3, bs * 0.68, bs * 0.36, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#a855f7";
+    ctx.lineWidth = Math.max(2.5, bs * 0.16);
+    ctx.beginPath();
+    ctx.ellipse(screen.x, screen.y - baseH, bs * 0.48, bs * 0.24, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    const coreGlow = 0.65 + 0.35 * Math.sin(now * 0.012 + (b.id || 0));
+    ctx.fillStyle = `rgba(56, 189, 248, ${coreGlow.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y - baseH, bs * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (type === "monument_sun_monolith") {
+    ctx.fillStyle = "#57534e";
+    ctx.beginPath();
+    ctx.ellipse(screen.x, screen.y, bs * 0.72, bs * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#78716c";
+    ctx.fillRect(screen.x - bs * 0.24, screen.y - bs * 1.15, bs * 0.18, bs * 1.15);
+    ctx.fillRect(screen.x + bs * 0.06, screen.y - bs * 1.15, bs * 0.18, bs * 1.15);
+    ctx.fillStyle = "#a8a29e";
+    ctx.fillRect(screen.x - bs * 0.34, screen.y - bs * 1.28, bs * 0.68, bs * 0.16);
+    ctx.fillStyle = "#f59e0b";
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y - bs * 1.48, bs * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (type === "monument_observatory") {
+    const wH = bs * 0.78;
+    ctx.fillStyle = "#cbd5e1";
+    ctx.fillRect(screen.x - bs * 0.62, screen.y - wH, bs * 1.24, wH);
+    ctx.fillStyle = "#0369a1";
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y - wH, bs * 0.54, Math.PI, 0);
+    ctx.fill();
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = Math.max(2, bs * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(screen.x + bs * 0.1, screen.y - wH - bs * 0.28);
+    ctx.lineTo(screen.x + bs * 0.56, screen.y - wH - bs * 0.68);
+    ctx.stroke();
+  } else if (type === "monument_quantum_nexus") {
+    const spireH = bs * 1.68;
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.moveTo(screen.x, screen.y - spireH);
+    ctx.lineTo(screen.x - bs * 0.44, screen.y);
+    ctx.lineTo(screen.x + bs * 0.44, screen.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#22d3ee";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    const orbit = Math.sin(now * 0.008) * bs * 0.12;
+    ctx.strokeStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.ellipse(screen.x, screen.y - spireH * 0.65 + orbit, bs * 0.58, bs * 0.2, 0.2, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (type === "monument_orbital_ring") {
+    ctx.fillStyle = "#1e293b";
+    ctx.beginPath();
+    ctx.ellipse(screen.x, screen.y, bs * 0.78, bs * 0.38, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#a855f7";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(screen.x - bs * 0.12, screen.y - bs * 1.75, bs * 0.24, bs * 1.75);
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(screen.x, screen.y - bs * 1.45, bs * 0.66, bs * 0.22, -0.15, 0, Math.PI * 2);
+    ctx.stroke();
+    const beam = 0.6 + 0.4 * Math.sin(now * 0.014);
+    ctx.fillStyle = `rgba(168, 85, 247, ${beam.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y - bs * 1.78, bs * 0.16, 0, Math.PI * 2);
     ctx.fill();
   } else {
     const wallH = bs * 0.8;

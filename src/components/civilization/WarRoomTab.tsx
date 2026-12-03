@@ -321,7 +321,7 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
                 >
                   <div className="flex justify-between text-[11px] text-slate-400 font-mono-tabular">
                     <span>Concluded War</span>
-                    <span>Day {Math.floor((h.endTick || 0) / 100)}</span>
+                    <span>Day {Math.floor((h.endTick || 0) / 24) + 1}</span>
                   </div>
                   <div className="font-semibold text-[13px] text-slate-50 mt-1">
                     {h.attackerName} vs {h.defenderName}

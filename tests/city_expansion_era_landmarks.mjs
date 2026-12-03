@@ -10,12 +10,12 @@ function assertTrue(cond, msg) {
   console.log(`PASS: ${msg}`);
 }
 
-console.log('--- Testing Era 1-7 Grand Structures, Heritage Survival & Continuous City Expansion ---');
+console.log('--- Testing Era 1-10 Grand Structures, Heritage Survival & Continuous City Expansion ---');
 
-// 1. Every Era 1-7 has a distinct grand structure & metadata
+// 1. Every Era 1-10 has a distinct grand structure & metadata
 {
   const ageConfigs = Object.values(CIVILIZATION_AGES).sort((a, b) => a.id - b.id);
-  assertTrue(ageConfigs.length === 7, 'CIVILIZATION_AGES defines all 7 eras');
+  assertTrue(ageConfigs.length === 10, 'CIVILIZATION_AGES defines all 10 epochs');
   const seenTypes = new Set();
   for (const age of ageConfigs) {
     assertTrue(Boolean(age.monumentType && isMonumentBuildingType(age.monumentType)), `Era ${age.id} has monument type ${age.monumentType}`);
@@ -27,13 +27,13 @@ console.log('--- Testing Era 1-7 Grand Structures, Heritage Survival & Continuou
   }
 }
 
-// 2. Heritage monuments persist across Eras 1 -> 7, resist fire/raid/outer-nuke & survive save/load
+// 2. Heritage monuments persist across Epochs 1 -> 10, resist fire/raid/outer-nuke & survive save/load
 {
   const sim = new Simulation(5151, 128, 128, { scenario: 'default' });
   const s = Array.from(sim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id)[0];
   assertTrue(Boolean(s), 'initial settlement exists for heritage persistence test');
 
-  // Seed enough population and advance sequentially through all 7 eras
+  // Seed enough population and advance sequentially through all 10 epochs
   for (let i = 0; i < 24; i++) {
     const a = sim.spawnAgent(s.center.x + (i % 5) - 2, s.center.y + Math.floor(i / 5) - 2);
     a.age = 24;
@@ -47,57 +47,57 @@ console.log('--- Testing Era 1-7 Grand Structures, Heritage Survival & Continuou
 
   const agesSorted = Object.values(CIVILIZATION_AGES).sort((a, b) => a.id - b.id);
   for (const ageCfg of agesSorted) {
-    sim.civilizationAgeSystem.setSettlementAge(s.id, ageCfg.id, ageCfg.id >= 6);
+    sim.civilizationAgeSystem.setSettlementAge(s.id, ageCfg.id, ageCfg.id >= 8);
     const mon = sim.civilizationAgeSystem.placeMonumentBlueprint(s, ageCfg);
     assertTrue(Boolean(mon && mon.buildingType === ageCfg.monumentType && mon.builtInEra === ageCfg.id),
-      `Placed distinct Era ${ageCfg.id} landmark (${ageCfg.monumentType})`);
+      `Placed distinct Epoch ${ageCfg.id} landmark (${ageCfg.monumentType})`);
     mon.complete = true;
     mon.constructionProgress = 100;
   }
 
   const heritageList = sim.civilizationAgeSystem.getHeritageMonuments(s.id);
-  assertTrue(heritageList.length === 7, `All 7 Era monuments preserved in heritageMonuments (found ${heritageList.length})`);
-  assertTrue(heritageList.filter(m => m.survivedToModern && m.intact).length >= 4,
-    'Ancient Era 1-4 landmarks carry survivedToModern flag inside Era 7 Metropolis');
+  assertTrue(heritageList.length === 10, `All 10 Epoch monuments preserved in heritageMonuments (found ${heritageList.length})`);
+  assertTrue(heritageList.filter(m => m.survivedToModern && m.intact).length >= 5,
+    'Ancient Epoch 1-5 landmarks carry survivedToModern flag inside Epoch 10 Space Metropolis');
 
-  // Stress-test fire, pillage & outer nuclear shockwave resilience on Era 1 & Era 2 monuments
+  // Stress-test fire, pillage & outer nuclear shockwave resilience on Epoch 1 & Epoch 3 monuments
   const era1Mon = sim.buildings.find(b => b.settlementId === s.id && b.buildingType === 'monument_cairn');
-  const era2Mon = sim.buildings.find(b => b.settlementId === s.id && b.buildingType === 'monument_pyramid');
+  const era3Mon = sim.buildings.find(b => b.settlementId === s.id && b.buildingType === 'monument_pyramid');
   for (let t = 0; t < 20; t++) {
     era1Mon.applyDamage(20, { cause: 'fire', tick: 100 + t });
   }
-  era2Mon.applyDamage(450, { cause: 'pillage', tick: 120 });
-  assertTrue(!era1Mon.isRuined && era1Mon.health > 0, 'Era 1 Stonehenge survives sustained city fire');
-  assertTrue(!era2Mon.isRuined && era2Mon.health > 0, 'Era 2 Pyramid survives heavy siege pillage');
+  era3Mon.applyDamage(450, { cause: 'pillage', tick: 120 });
+  assertTrue(!era1Mon.isRuined && era1Mon.health > 0, 'Epoch 1 Stonehenge survives sustained city fire');
+  assertTrue(!era3Mon.isRuined && era3Mon.health > 0, 'Epoch 3 Pyramid survives heavy siege pillage');
 
   // Outer nuclear strike shockwave (outside innermost ground zero) leaves ancient landmark scarred yet standing
   sim.detonateNuclearStrike({
-    x: era2Mon.x + 6,
-    y: era2Mon.y,
+    x: era3Mon.x + 6,
+    y: era3Mon.y,
     targetSettlementId: s.id,
     reason: 'Heritage Survivability Test',
   });
-  assertTrue(!era2Mon.isRuined && era2Mon.health >= 40, 'Era 2 Pyramid survives outer nuclear blast wave into the Modern Era');
+  assertTrue(!era3Mon.isRuined && era3Mon.health >= 40, 'Epoch 3 Pyramid survives outer nuclear blast wave into the Modern Era');
 
   // Save/load preserves heritageMonuments & building builtInEra
   const snap = sim.serialize();
   const restored = Simulation.deserialize(snap);
   const restoredHeritage = restored.civilizationAgeSystem.getHeritageMonuments(s.id);
-  assertTrue(restoredHeritage.length === 7, 'Save/load preserves all 7 heritage monuments');
-  const restoredEra2 = restored.buildings.find(b => b.id === era2Mon.id);
-  assertTrue(Boolean(restoredEra2 && restoredEra2.builtInEra === 2 && restoredEra2.isHeritage),
+  assertTrue(restoredHeritage.length === 10, 'Save/load preserves all 10 heritage monuments');
+  const restoredEra3 = restored.buildings.find(b => b.id === era3Mon.id);
+  assertTrue(Boolean(restoredEra3 && restoredEra3.builtInEra === 3 && restoredEra3.isHeritage),
     'Save/load preserves monument builtInEra and heritage flags');
 }
 
-// 3. Modern & Nuclear preset showcases ancient heritage structures surviving into Era 6-7
+// 3. Modern & Atomic preset showcases ancient heritage structures surviving into Epoch 8
 {
   const modernSim = new Simulation(6262, 128, 128, { scenario: 'modern_nuclear' });
   const settlements = Array.from(modernSim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id);
   const summary0 = modernSim.civilizationAgeSystem.getSettlementAgeSummary(settlements[0].id);
   const summary1 = modernSim.civilizationAgeSystem.getSettlementAgeSummary(settlements[1].id);
-  assertTrue(summary0.heritageMonuments.some(m => m.eraId <= 3 && m.intact && m.survivedToModern),
+  assertTrue(summary0.heritageMonuments.some(m => m.eraId <= 4 && m.intact && m.survivedToModern),
     'Modern superpower 1 preserves surviving ancient monument alongside Atomic Complex');
-  assertTrue(summary1.heritageMonuments.some(m => m.eraId <= 3 && m.intact && m.survivedToModern),
+  assertTrue(summary1.heritageMonuments.some(m => m.eraId <= 4 && m.intact && m.survivedToModern),
     'Modern superpower 2 preserves surviving Classical Colosseum alongside Atomic Complex');
 }
 

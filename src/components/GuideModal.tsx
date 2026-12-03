@@ -39,14 +39,19 @@ export const GuideModal: React.FC<GuideModalProps> = ({ isOpen, onClose }) => {
           → Ancient), finite depleting ore mines, and wild herds stalked by settlement Hunters.
         </div>
         <div className="my-1">
-          • <b>Era Buildings &amp; Upgrades (Lv 1–3):</b> Unlock Windmills, Inns, Libraries,
-          Apothecaries, Citadels, Banks, Factories, Research Labs, Air Defense Radars, Nuclear
-          Plants &amp; Silos—each boosting farms, XP, healing, trade, stability, or defense!
+          • <b>10 Epochs of Human History:</b> Advance from Stone Age tribes to Orbital civilizations
+          via Civic Growth &amp; Scholar Knowledge Points, enacting historical Governments, Social
+          Laws, and Era Crisis countermeasures inside <b>Chancellery (C)</b>.
         </div>
         <div className="my-1">
-          • <b>Atomic Deterrence &amp; Infrastructure:</b> Warhead enrichment requires a{' '}
-          <b>Factory + Nuclear Plant + Ore</b> (boosted by Labs &amp; Silos); autonomous nukes
-          fire only as a last resort.
+          • <b>Epoch Structures &amp; Upgrades (Lv 1–3):</b> Unlock Windmills, Inns, Libraries,
+          Apothecaries, Citadels, Banks, Academies, Factories, Rail Depots, Research Labs, Radars,
+          Nuclear Plants, Silos, Data Hubs &amp; Fusion Launchpads!
+        </div>
+        <div className="my-1">
+          • <b>Atomic Deterrence &amp; Infrastructure:</b> Warhead enrichment unlocks at Epoch 8
+          with a <b>Factory + Nuclear Plant + Uranium/Ore</b> (boosted by Labs &amp; Silos);
+          autonomous nukes fire only as a last resort.
         </div>
         <div className="my-1">
           • <b>Deep Diplomacy (W):</b> Scarcity Trade &amp; Non-Aggression Pacts, nuclear

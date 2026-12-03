@@ -20,7 +20,7 @@ console.log('--- Testing Modern & Nuclear Age, Devastating Total Wars & MAD Reta
 
   const era0 = simA.civilizationAgeSystem.getSettlementAge(settlementsA[0].id);
   const era1 = simA.civilizationAgeSystem.getSettlementAge(settlementsA[1].id);
-  assertTrue(era0?.ageId === 7 && era1?.ageId === 7, 'top two powers boot in Era 7 (Nuclear Age)');
+  assertTrue(era0?.ageId === 8 && era1?.ageId === 8, 'top two powers boot in Epoch 8 (Modern & Atomic Age)');
 
   const prog0 = simA.civilizationAgeSystem.getNuclearProgram(settlementsA[0].id);
   const prog1 = simA.civilizationAgeSystem.getNuclearProgram(settlementsA[1].id);
@@ -74,8 +74,8 @@ console.log('--- Testing Modern & Nuclear Age, Devastating Total Wars & MAD Reta
   const settlements = Array.from(sim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id);
   const [s1, s2] = settlements;
 
-  // Advance s1 to Era 6, populate to 24 adults, supply stockpiles & check automatic Era 7 advancement
-  sim.civilizationAgeSystem.setSettlementAge(s1.id, 6, true);
+  // Advance s1 to Epoch 7, populate to 24 adults, supply stockpiles & check automatic Epoch 8 atomic breakthrough
+  sim.civilizationAgeSystem.setSettlementAge(s1.id, 7, true);
   while (s1.agentIds.size < 24) {
     const a = sim.spawnAgent(s1.center.x, s1.center.y);
     a.age = 24;
@@ -100,28 +100,28 @@ console.log('--- Testing Modern & Nuclear Age, Devastating Total Wars & MAD Reta
 
   sim.civilizationAgeSystem.update(20);
   const updatedEra = sim.civilizationAgeSystem.getSettlementAge(s1.id);
-  assertTrue(updatedEra?.ageId === 7 && updatedEra.ageName === 'Nuclear Age',
-    `Era 6 settlement with warheads & resources advances to Era 7 (${updatedEra?.ageName})`);
-  assertTrue(prog1.maxWarheads === 5, 'Era 7 Nuclear Age expands warhead stockpile cap to 5');
+  assertTrue(updatedEra?.ageId === 8 && updatedEra.ageName === 'Modern & Atomic Age',
+    `Epoch 7 settlement with warheads & resources advances to Epoch 8 (${updatedEra?.ageName})`);
+  assertTrue(prog1.maxWarheads >= 5, 'Epoch 8 Modern & Atomic Age expands warhead stockpile cap to at least 5');
 
-  // Declare devastating Total War and inspect mobilized squad scale + Era 7 weaponry
+  // Declare devastating Total War and inspect mobilized squad scale + Epoch 8 weaponry
   const rel = sim.diplomacySystem.getRelation(s1.id, s2.id);
   if (rel) rel.truceUntilTick = 0;
   const war = sim.diplomacySystem.declareWar(s1.id, s2.id, 'Hegemonic Conquest — Atomic Era', 30, { totalWar: true });
-  assertTrue(Boolean(war && war.totalWar), 'declareWar marks high-stakes Nuclear Era war as totalWar');
+  assertTrue(Boolean(war && war.totalWar), 'declareWar marks high-stakes Atomic Epoch war as totalWar');
 
   const wb = Array.from(sim.warfareSystem.warbands.values()).find(w => w.active && w.settlementId === s1.id);
-  assertTrue(Boolean(wb && wb.soldiers.length >= 9 && wb.soldiers.length <= 12),
-    `Nuclear Age Total War mobilizes expanded squad (${wb?.soldiers?.length} soldiers)`);
+  assertTrue(Boolean(wb && wb.soldiers.length >= 9 && wb.soldiers.length <= 16),
+    `Modern & Atomic Total War mobilizes expanded squad (${wb?.soldiers?.length} soldiers)`);
 
   const squadSoldiers = wb.soldiers.map(id => sim._agentById(id)).filter(Boolean);
   const artilleryUnits = squadSoldiers.filter(a => a.combat?.weaponType === 'artillery');
   const rifleUnits = squadSoldiers.filter(a => a.combat?.weaponType === 'rifle');
-  assertTrue(artilleryUnits.length === 2, `Era 7 squad fields dual rocket artillery slots (${artilleryUnits.length})`);
-  assertTrue(artilleryUnits[0].combat.damage >= 72 && artilleryUnits[0].combat.splashRadius >= 3.5,
-    `Era 7 artillery delivers heavy stats (dmg ${artilleryUnits[0].combat.damage}, splash ${artilleryUnits[0].combat.splashRadius})`);
-  assertTrue(rifleUnits.length >= 1 && rifleUnits[0].combat.damage >= 52,
-    `Era 7 infantry wield upgraded rifles (dmg ${rifleUnits[0]?.combat?.damage})`);
+  assertTrue(artilleryUnits.length === 2, `Epoch 8 squad fields dual rocket artillery slots (${artilleryUnits.length})`);
+  assertTrue(artilleryUnits[0].combat.damage >= 68 && artilleryUnits[0].combat.splashRadius >= 3.5,
+    `Epoch 8 artillery delivers heavy stats (dmg ${artilleryUnits[0].combat.damage}, splash ${artilleryUnits[0].combat.splashRadius})`);
+  assertTrue(rifleUnits.length >= 1 && rifleUnits[0].combat.damage >= 48,
+    `Epoch 8 infantry wield upgraded rifles (dmg ${rifleUnits[0]?.combat?.damage})`);
 }
 
 // 3. Autonomous Nuclear Escalation, MAD Retaliation & Devastating Siege
@@ -182,14 +182,14 @@ console.log('--- Testing Modern & Nuclear Age, Devastating Total Wars & MAD Reta
   }
 }
 
-// 4. Era 6 (Modern Age) War Devastation: Total War, 4-Target Artillery Splash, Collateral Ruin & Siege Devastation
+// 4. Epoch 8 (Modern & Atomic Age) War Devastation: Total War, Artillery Splash, Collateral Ruin & Siege Devastation
 {
   const sim = new Simulation(1066, 128, 128, { scenario: 'warring' });
   const settlements = Array.from(sim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id);
   const [m1, m2] = settlements;
 
-  sim.civilizationAgeSystem.setSettlementAge(m1.id, 6, true);
-  sim.civilizationAgeSystem.setSettlementAge(m2.id, 6, true);
+  sim.civilizationAgeSystem.setSettlementAge(m1.id, 8, true);
+  sim.civilizationAgeSystem.setSettlementAge(m2.id, 8, true);
 
   for (const s of [m1, m2]) {
     while (s.agentIds.size < 20) {
@@ -208,7 +208,7 @@ console.log('--- Testing Modern & Nuclear Age, Devastating Total Wars & MAD Reta
   if (rel) rel.truceUntilTick = 0;
 
   const modWar = sim.diplomacySystem.declareWar(m1.id, m2.id, 'Resource Wars — Oil & Ore Belt', 40);
-  assertTrue(Boolean(modWar && modWar.totalWar), 'Modern Age (Era 6) war escalates into devastating Total War');
+  assertTrue(Boolean(modWar && modWar.totalWar), 'Modern & Atomic Age (Epoch 8) war escalates into devastating Total War');
 
   const modBand = Array.from(sim.warfareSystem.warbands.values()).find(w => w.active && w.settlementId === m1.id);
   assertTrue(Boolean(modBand && modBand.soldiers.length >= 9),

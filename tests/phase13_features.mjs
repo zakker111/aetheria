@@ -82,8 +82,8 @@ console.log('--- Testing Phase 13 Features: Analytics, Faith Tools, Era Mountain
 
   assertTrue(ironMount.depositTier === 'iron_mountain' && ironMount.requiredEraId === 2 && ironMount.amount === 420,
     `createMountainDeposit spawns finite Era 2 Iron Lode (${ironMount.amount} ore)`);
-  assertTrue(uranMount.depositTier === 'uranium_mountain' && uranMount.requiredEraId === 6 && uranMount.resourceType === 'uranium',
-    `createMountainDeposit spawns finite Era 6 Uranium Vein (${uranMount.amount} uranium)`);
+  assertTrue(uranMount.depositTier === 'uranium_mountain' && uranMount.requiredEraId === 8 && uranMount.resourceType === 'uranium',
+    `createMountainDeposit spawns finite Epoch 8 Uranium Vein (${uranMount.amount} uranium)`);
 
   const minerId = Array.from(s1.agentIds)[0];
   const miner = sim._agentById(minerId);
@@ -110,14 +110,14 @@ console.log('--- Testing Phase 13 Features: Analytics, Faith Tools, Era Mountain
   miner.executeAction({ type: 'mine_ore', target: uranMount }, sim.world, sim.eventBus, sim.craftingSystem, sim);
   miner.executeAction({ type: 'mine_ore', target: uranMount }, sim.world, sim.eventBus, sim.craftingSystem, sim);
   assertTrue((miner.inventory.uranium || 0) === 0 && uranMount.amount === 280,
-    'Era 2 miner is blocked from mining Era 6 Uranium Mountain deposit');
+    'Epoch 2 miner is blocked from mining Epoch 8 Uranium Mountain deposit');
 
-  // Era 6 unlocks Uranium extraction & accelerates nuclear enrichment
-  sim.civilizationAgeSystem.setSettlementAge(s1.id, 6, true);
+  // Epoch 8 unlocks Uranium extraction & accelerates nuclear enrichment
+  sim.civilizationAgeSystem.setSettlementAge(s1.id, 8, true);
   miner.executeAction({ type: 'mine_ore', target: uranMount }, sim.world, sim.eventBus, sim.craftingSystem, sim);
   miner.executeAction({ type: 'mine_ore', target: uranMount }, sim.world, sim.eventBus, sim.craftingSystem, sim);
   assertTrue((miner.inventory.uranium || 0) >= 1 && uranMount.amount < 280,
-    `Era 6 miner successfully extracts Uranium Mountain deposit (inv uranium=${miner.inventory.uranium})`);
+    `Epoch 8 miner successfully extracts Uranium Mountain deposit (inv uranium=${miner.inventory.uranium})`);
 
   // Deposit uranium to stockpile and confirm nuclear enrichment consumes uranium
   miner.x = s1.center.x;
@@ -144,7 +144,7 @@ console.log('--- Testing Phase 13 Features: Analytics, Faith Tools, Era Mountain
     `Nuclear warhead enrichment consumes mined uranium (${prog.progress}% progress, uranium=${s1.stockpile.uranium})`);
 
   const resCopy = Resource.deserialize(uranMount.serialize(), sim.idGen);
-  assertTrue(resCopy.depositTier === 'uranium_mountain' && resCopy.requiredEraId === 6 && resCopy.resourceType === 'uranium',
+  assertTrue(resCopy.depositTier === 'uranium_mountain' && resCopy.requiredEraId === 8 && resCopy.resourceType === 'uranium',
     'Resource serialize/deserialize round-trips uranium mountain deposit metadata');
 }
 

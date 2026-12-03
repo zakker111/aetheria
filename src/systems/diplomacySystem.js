@@ -602,7 +602,7 @@ export class DiplomacySystem {
         const infra = this.sim.civilizationAgeSystem.getNuclearInfrastructureStatus?.(s.id);
         if (infra && !infra.canLaunch) continue;
         const myAge = this.sim.civilizationAgeSystem.getSettlementAge?.(s.id)?.ageId || 1;
-        const strikeCooldown = myAge >= 7 ? 260 : 320;
+        const strikeCooldown = myAge >= 9 ? 260 : 320;
         if (tick - (prog.lastStrikeTick ?? -999) < strikeCooldown) continue;
         if (tick - (this.lastGlobalNukeTick ?? -999) < 320) continue;
 
@@ -858,7 +858,7 @@ export class DiplomacySystem {
             this.imposeSanctions(sanctioner.id, target.id, `Border hostility & accumulated grievance (${Math.round(grudge)})`, tick);
           } else if (rel.score <= 28 && (rel.ultimatumCooldownUntil || 0) <= tick &&
                      ((s1.id * 11 + s2.id * 7 + Math.floor(tick / 25)) % 3) === 0) {
-            // Escalate via Ultimatum (nuclear coercion if Era 6 vs non-nuclear, else tribute extortion)
+            // Escalate via Ultimatum (nuclear coercion if Epoch 8+ vs non-nuclear, else tribute extortion)
             const attFirst = belligerence1 >= belligerence2;
             const sender = attFirst ? s1 : s2;
             const receiver = attFirst ? s2 : s1;
@@ -1597,8 +1597,8 @@ export class DiplomacySystem {
     const warId = this.nextWarId++;
     const isTotalWar = Boolean(
       meta.totalWar ||
-      (maxEra >= 6 && (
-        maxEra >= 7 ||
+      (maxEra >= 7 && (
+        maxEra >= 8 ||
         maxBell >= 0.55 ||
         casusBelli.includes("Conquest") ||
         casusBelli.includes("Nuclear") ||
@@ -2082,7 +2082,7 @@ export class DiplomacySystem {
     const pop2 = s2.population || s2.agentIds?.size || 4;
     const era1 = this.sim.civilizationAgeSystem?.getSettlementAge?.(s1.id)?.ageId || 1;
     const era2 = this.sim.civilizationAgeSystem?.getSettlementAge?.(s2.id)?.ageId || 1;
-    const isDevastating = Boolean(war.totalWar) || Math.max(era1, era2) >= 6;
+    const isDevastating = Boolean(war.totalWar) || Math.max(era1, era2) >= 8;
     const casualtyThreshold = isDevastating
       ? Math.max(18, Math.floor((pop1 + pop2) * 0.78))
       : Math.max(10, Math.floor((pop1 + pop2) * 0.45));

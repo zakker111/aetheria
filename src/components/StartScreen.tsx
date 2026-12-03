@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import gameBanner from '../assets/images/aetheria_game_banner_1790511715234.jpg';
 import pantheonEmblem from '../assets/images/god_avatar_pantheon_1790511705368.jpg';
 import { WorldConfig } from '../types';
+import { EPOCH_BOOKMARKS } from '../systems/civilizationAgeSystem.js';
 
 export interface SavedWorldMeta {
   exists: boolean;
@@ -9,12 +10,11 @@ export interface SavedWorldMeta {
   settlementsCount: number;
   agentsCount: number;
   scenario: 'warring' | 'modern_nuclear';
+  startingEpoch?: number;
 }
 
 interface StartScreenProps {
   version: string;
-  selectedScenario: 'warring' | 'modern_nuclear';
-  onSelectScenario: (scenario: 'warring' | 'modern_nuclear') => void;
   worldConfig: WorldConfig;
   onChangeWorldConfig: (next: WorldConfig) => void;
   savedMeta: SavedWorldMeta | null;
@@ -27,8 +27,6 @@ const RANDOM_WORDS = ['VALE', 'CROWN', 'FROST', 'EMBER', 'TIDE', 'RIDGE', 'AETHE
 
 export const StartScreen: React.FC<StartScreenProps> = ({
   version,
-  selectedScenario,
-  onSelectScenario,
   worldConfig,
   onChangeWorldConfig,
   savedMeta,
@@ -84,16 +82,16 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <p className="text-[15px] leading-relaxed text-slate-300 max-w-[58ch]">
                 Observe and guide autonomous civilizations across a living 2.5D isometric
                 world. Watch citizens harvest growing forests and finite ore veins, build
-                fortified cities, conduct diplomacy, and advance from Tribal Kingdoms into
-                the Modern &amp; Nuclear Age—or intervene directly with divine powers.
+                fortified cities, enact historical laws, weather era crises, and advance across
+                all 10 human epochs from Stone Age tribes to Orbital civilizations.
               </p>
             </div>
 
-            {/* Starting Era Preset */}
+            {/* 10-Epoch Bookmark Selector */}
             <div>
               <div className="flex items-center justify-between mb-2 gap-2">
                 <span className="text-xs font-semibold text-slate-400">
-                  Starting World Preset
+                  Starting Era Bookmark · 10-Epoch History
                 </span>
                 <button
                   type="button"
@@ -103,49 +101,48 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   {customizeOpen ? '▾ Hide World Setup' : '▸ Customize World'}
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onSelectScenario('warring')}
-                  className={`text-left px-3.5 py-2.5 rounded-[10px] border text-slate-50 cursor-pointer transition-colors ${
-                    selectedScenario === 'warring'
-                      ? 'border-sky-400 bg-sky-400/14'
-                      : 'border-slate-400/18 bg-slate-800/55 hover:border-slate-400/35'
-                  }`}
-                >
-                  <div
-                    className={`text-[13px] font-bold ${
-                      selectedScenario === 'warring' ? 'text-sky-300' : 'text-slate-100'
-                    }`}
-                  >
-                    ⚔️ Tribal Kingdoms
-                  </div>
-                  <div className="text-[11.5px] text-slate-400 mt-0.5 leading-snug">
-                    Default Era 1 start · Evolve naturally through all 7 ages
-                  </div>
-                </button>
 
-                <button
-                  type="button"
-                  onClick={() => onSelectScenario('modern_nuclear')}
-                  className={`text-left px-3.5 py-2.5 rounded-[10px] border text-slate-50 cursor-pointer transition-colors ${
-                    selectedScenario === 'modern_nuclear'
-                      ? 'border-lime-400 bg-lime-500/12'
-                      : 'border-slate-400/18 bg-slate-800/55 hover:border-slate-400/35'
-                  }`}
-                >
-                  <div
-                    className={`text-[13px] font-bold ${
-                      selectedScenario === 'modern_nuclear' ? 'text-lime-300' : 'text-slate-100'
-                    }`}
-                  >
-                    ☢️ Modern &amp; Nuclear
+              {(() => {
+                const activeEpoch = worldConfig.startingEpoch ?? 1;
+                const activeBookmark =
+                  EPOCH_BOOKMARKS.find((b: any) => b.id === activeEpoch) || EPOCH_BOOKMARKS[0];
+                return (
+                  <div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                      {EPOCH_BOOKMARKS.map((bm: any) => {
+                        const isSel = bm.id === activeEpoch;
+                        return (
+                          <button
+                            key={bm.id}
+                            type="button"
+                            onClick={() => onChangeWorldConfig({ ...worldConfig, startingEpoch: bm.id })}
+                            className={`min-h-[40px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors flex items-center gap-1.5 whitespace-nowrap overflow-hidden ${
+                              isSel
+                                ? 'border-amber-400 bg-amber-500/16 text-amber-200'
+                                : 'border-slate-400/15 bg-slate-800/50 text-slate-300 hover:border-slate-400/35'
+                            }`}
+                            title={`${bm.id}. ${bm.name} — ${bm.summary}`}
+                          >
+                            <span className="shrink-0">{bm.icon}</span>
+                            <span className="truncate font-mono-tabular">
+                              {bm.id}. {bm.shortLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {activeBookmark && (
+                      <div className="text-[11.5px] text-slate-400 mt-1.5 font-mono-tabular">
+                        <span className="text-amber-300 font-semibold">
+                          Epoch {activeBookmark.id}: {activeBookmark.name}
+                        </span>
+                        {' · '}
+                        <span>{activeBookmark.summary}</span>
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[11.5px] text-slate-400 mt-0.5 leading-snug">
-                    Era 7 sandbox · Tanks, aircraft, atomic deterrence &amp; total war
-                  </div>
-                </button>
-              </div>
+                );
+              })()}
 
               {customizeOpen && (
                 <div className="mt-3 pt-3 border-t border-slate-400/15 flex flex-col gap-3 text-xs">
@@ -316,7 +313,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <div className="flex gap-3 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => onPlayNewGame(selectedScenario, worldConfig)}
+                  onClick={() => onPlayNewGame('warring', worldConfig)}
                   className="flex-1 min-w-[200px] min-h-[44px] px-5 py-2.5 rounded-[10px] border border-rose-400/65 bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold cursor-pointer whitespace-nowrap shadow-[0_8px_20px_rgba(225,29,72,0.3)] transition-colors"
                 >
                   Play New Game
@@ -349,8 +346,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       Saved World: Day {savedMeta.days + 1} · {savedMeta.settlementsCount}{' '}
                       societies · {savedMeta.agentsCount} citizens ·{' '}
                       {savedMeta.scenario === 'modern_nuclear'
-                        ? 'Modern & Nuclear'
-                        : 'Tribal Kingdoms'}
+                        ? 'Atomic Total War'
+                        : (() => {
+                            const epId = Math.max(1, Math.min(10, savedMeta.startingEpoch || 1));
+                            const bm = EPOCH_BOOKMARKS.find((b: any) => b.id === epId);
+                            return bm ? `Ep ${bm.id} · ${bm.shortLabel}` : '10-Epoch History';
+                          })()}
                     </>
                   ) : (
                     'No local save found yet — start a new world or import a JSON snapshot.'

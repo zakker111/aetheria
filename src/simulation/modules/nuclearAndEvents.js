@@ -297,6 +297,52 @@ export function updateBuildings(sim) {
       settlement.stockpile = settlement.stockpile || { food: 0, wood: 0, ore: 0 };
       settlement.stockpile[resKey] = (settlement.stockpile[resKey] || 0) + div;
     }
+
+    if (building.buildingType === "academy" && tick % 60 === 0 && building.settlementId != null) {
+      for (const a of sim.agents) {
+        if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
+        if (Math.hypot(a.x - building.x, a.y - building.y) <= 14) {
+          if (a.needs) {
+            a.needs.social = Math.min(100, (a.needs.social ?? 60) + 5 + lvl * 2);
+          }
+          if (a.skills && a.job === "scholar") {
+            a.skills.crafting = Math.min(10, (a.skills.crafting ?? 1) + 0.05 * lvl);
+          }
+        }
+      }
+    }
+
+    if (building.buildingType === "rail_depot" && tick % 80 === 0 && settlement && !settlement.ruined) {
+      const haul = 2 + lvl;
+      settlement.stockpile = settlement.stockpile || { food: 0, wood: 0, ore: 0 };
+      settlement.stockpile.ore = (settlement.stockpile.ore || 0) + haul;
+      settlement.stockpile.wood = (settlement.stockpile.wood || 0) + Math.max(1, haul - 1);
+    }
+
+    if (building.buildingType === "data_hub" && tick % 70 === 0 && settlement && !settlement.ruined) {
+      settlement.stockpile = settlement.stockpile || { food: 0, wood: 0, ore: 0 };
+      settlement.stockpile.food = (settlement.stockpile.food || 0) + (1 + lvl);
+      for (const a of sim.agents) {
+        if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
+        if (a.needs && Math.hypot(a.x - building.x, a.y - building.y) <= 18) {
+          a.needs.morale = Math.min(100, (a.needs.morale ?? 65) + 3 + lvl);
+        }
+      }
+    }
+
+    if (building.buildingType === "fusion_lab" && tick % 60 === 0 && settlement && !settlement.ruined) {
+      const yieldAmt = 2 + lvl * 2;
+      settlement.stockpile = settlement.stockpile || { food: 0, wood: 0, ore: 0 };
+      settlement.stockpile.food = (settlement.stockpile.food || 0) + yieldAmt;
+      settlement.stockpile.ore = (settlement.stockpile.ore || 0) + yieldAmt;
+      for (const a of sim.agents) {
+        if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
+        if ((a.health ?? 100) < 100 && Math.hypot(a.x - building.x, a.y - building.y) <= 22) {
+          a.health = Math.min(100, (a.health ?? 100) + 6 + lvl * 2);
+          if (a.needs) a.needs.health = a.health;
+        }
+      }
+    }
   }
 }
 
@@ -313,9 +359,9 @@ export function detonateNuclearStrike(
   const attacker = attackerSettlementId != null ? sim.settlementSystem?.settlements?.get(attackerSettlementId) : null;
   const target = targetSettlementId != null ? sim.settlementSystem?.settlements?.get(targetSettlementId) : null;
   const attackerEraId = attackerSettlementId != null
-    ? (sim.civilizationAgeSystem?.getSettlementAge?.(attackerSettlementId)?.ageId || 6)
-    : 7;
-  const isNuclearAgeYield = attackerEraId >= 7 || isGodPower;
+    ? (sim.civilizationAgeSystem?.getSettlementAge?.(attackerSettlementId)?.ageId || 8)
+    : 8;
+  const isNuclearAgeYield = attackerEraId >= 8 || isGodPower;
 
   const craterRadius = isNuclearAgeYield ? 6 : 5;
   const falloutRadius = isNuclearAgeYield ? 11 : 9;

@@ -255,7 +255,7 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
               ? simulation?.civilizationAgeSystem?.getSettlementAge?.(targetSid)
               : simulation?.civilizationAgeSystem?.getDominantAge?.();
             const builtEraId = ageSummary?.ageId ?? ageSummary?.id ?? action.target.builtInEra ?? 1;
-            const builtEraName = ageSummary?.name || "Tribal Era";
+            const builtEraName = ageSummary?.name || "Stone Age";
 
             if (!action.target.builtByAgentId) {
               action.target.builtByAgentId = agent.id;
@@ -699,7 +699,7 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
         break;
       }
       if (agent.distanceTo(action.target) < 1.8) {
-        const reqEra = action.target.requiredEraId || (action.target.resourceType === "uranium" ? 6 : 1);
+        const reqEra = action.target.requiredEraId || (action.target.resourceType === "uranium" ? 8 : 1);
         if (reqEra > 1) {
           const sid = agent.settlementId || simulation?.settlementSystem?.agentSettlementMap?.get(agent.id) || null;
           const eraId = sid != null ? (simulation?.civilizationAgeSystem?.getSettlementAge?.(sid)?.ageId || 1) : 1;

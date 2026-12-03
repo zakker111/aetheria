@@ -1,6 +1,6 @@
 import React from 'react';
 import pantheonEmblem from '../assets/images/god_avatar_pantheon_1790511705368.jpg';
-import { TimeState, ResourceSummary, SeasonSummary } from '../types';
+import { TimeState, ResourceSummary, SeasonSummary, CrisisSummary } from '../types';
 
 interface TopBarProps {
   time: TimeState;
@@ -15,7 +15,9 @@ interface TopBarProps {
   speed: number;
   is25D: boolean;
   weather?: { name: string; icon: string; description: string };
-  dominantAge?: { name: string; icon: string; color: string };
+  dominantAge?: { id?: number; name: string; icon: string; color: string };
+  activeCrises?: CrisisSummary[];
+  onOpenCrises?: () => void;
   lodStats?: { tier0: number; tier1: number; tier2: number; avgTickMs: number };
 }
 
@@ -33,6 +35,8 @@ const TopBarComponent: React.FC<TopBarProps> = ({
   is25D,
   weather,
   dominantAge,
+  activeCrises,
+  onOpenCrises,
   lodStats,
 }) => {
   return (
@@ -101,12 +105,14 @@ const TopBarComponent: React.FC<TopBarProps> = ({
           </span>
         </div>
         <div className="flex justify-between text-xs gap-1">
-          <span className="text-slate-400">Era:</span>
+          <span className="text-slate-400">Epoch:</span>
           <span
             className="font-semibold inline-flex items-center gap-1 truncate"
             style={{ color: dominantAge?.color || '#fbbf24' }}
           >
-            {dominantAge ? `${dominantAge.icon} ${dominantAge.name}` : 'Tribal'}
+            {dominantAge
+              ? `${dominantAge.icon} ${dominantAge.id ? `${dominantAge.id}/10 · ` : ''}${dominantAge.name}`
+              : '🪨 1/10 · Stone Age'}
           </span>
         </div>
         <div className="flex justify-between text-xs gap-1">
@@ -141,6 +147,22 @@ const TopBarComponent: React.FC<TopBarProps> = ({
               <span className="text-amber-400">T1:{lodStats.tier1}</span> |{' '}
               <span className="text-violet-400">T2:{lodStats.tier2}</span>
             </span>
+          </div>
+        )}
+        {Array.isArray(activeCrises) && activeCrises.length > 0 && (
+          <div className="col-span-2 flex items-center justify-between gap-2 border-t border-rose-400/35 pt-1.5 mt-0.5 text-[11px] text-rose-200">
+            <span className="truncate font-semibold">
+              {activeCrises[0].icon} {activeCrises[0].name} · {activeCrises[0].targetSettlementName}
+            </span>
+            {onOpenCrises && (
+              <button
+                type="button"
+                onClick={onOpenCrises}
+                className="px-2 py-0.5 rounded bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/45 text-rose-100 text-[10.5px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Respond
+              </button>
+            )}
           </div>
         )}
       </div>

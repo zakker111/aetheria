@@ -74,10 +74,11 @@ export class WarfareSystem {
     const poolSize = veterans.length + eligible.length;
     if (activeBands.length > 0 && poolSize < 2) return activeBands[0];
 
-    // Era military doctrine (Eras 1-7: Stone -> Modern Tactical -> Nuclear Age)
+    // Era military doctrine (Epochs 1-10: Stone Age -> Orbital & Space Age)
     const eraInfo = this.sim.civilizationAgeSystem?.getEraCombatDoctrine?.(settlementId) || { ageId: 1, doctrine: 'skirmish' };
     const eraId = eraInfo.ageId || 1;
     const doctrine = eraInfo.doctrine || 'skirmish';
+    const govMods = this.sim.governanceSystem?.getSettlementModifiers?.(settlementId) || {};
 
     const activeTotalWar = targetSettlementId != null && Boolean(
       this.sim.diplomacySystem?.activeWars?.some(w =>
@@ -87,9 +88,10 @@ export class WarfareSystem {
       )
     );
 
-    // Determine squad size: massive mobilization in Modern / Nuclear Age or Total Wars (up to 12)
-    const maxSquad = (eraId >= 6 || activeTotalWar) ? 12 : 8;
-    const recruitShare = (eraId >= 6 || activeTotalWar) ? 0.62 : (activeBands.length > 0 ? 0.5 : 0.45);
+    // Determine squad size: massive mobilization in Modern+ or Total Wars, plus governance bonus
+    const baseMaxSquad = (eraId >= 8 || activeTotalWar) ? 12 : (eraId >= 5 ? 10 : 8);
+    const maxSquad = Math.max(2, baseMaxSquad + (govMods.squadBonus || 0));
+    const recruitShare = (eraId >= 8 || activeTotalWar) ? 0.62 : (activeBands.length > 0 ? 0.5 : 0.45);
     const squadSize = Math.max(1, Math.min(maxSquad, Math.floor(poolSize * recruitShare)));
     const recruited = veterans.concat(eligible).slice(0, squadSize);
 
@@ -110,8 +112,6 @@ export class WarfareSystem {
     // Equip soldiers with weapons and gear from settlement stockpile
     const hasOre = (settlement.stockpile?.ore ?? 0) >= 2;
     const hasWood = (settlement.stockpile?.wood ?? 0) >= 2;
-    // Forged weapons & shields in the stockpile are drawn deterministically
-    // in recruitment order, scaled cleanly by civilization age.
     let swordStock = Math.floor(settlement.stockpile?.weapon_sword ?? 0);
     let spearStock = Math.floor(settlement.stockpile?.weapon_spear ?? 0);
     let bowStock = Math.floor(settlement.stockpile?.weapon_bow ?? 0);
@@ -131,24 +131,26 @@ export class WarfareSystem {
       soldier.job = "soldier";
       soldier.veteranCampaigns = (soldier.veteranCampaigns ?? 0) + 1;
 
-      const isCatapultSlot = (eraId >= 2 && eraId < 5 && recruited.length >= 5 && idx === recruited.length - 1);
-      const isArtillerySlot = (eraId === 5 && recruited.length >= 4 && idx === recruited.length - 1) ||
-                              (eraId >= 6 && recruited.length >= 6 && idx >= recruited.length - 2) ||
-                              (eraId >= 6 && recruited.length >= 3 && idx === recruited.length - 1);
-      const isTankSlot = !isArtillerySlot && eraId >= 6 && (
+      const isCatapultSlot = (eraId >= 3 && eraId <= 4 && recruited.length >= 5 && idx === recruited.length - 1);
+      const isTrebuchetSlot = (eraId === 5 && recruited.length >= 4 && idx === recruited.length - 1);
+      const isArtillerySlot = (eraId >= 6 && eraId <= 7 && recruited.length >= 4 && idx === recruited.length - 1) ||
+                              (eraId >= 8 && recruited.length >= 6 && idx >= recruited.length - 2) ||
+                              (eraId >= 8 && recruited.length >= 3 && idx === recruited.length - 1);
+      const isKnightSlot = (eraId === 5 && !isTrebuchetSlot && recruited.length >= 5 && idx === 1);
+      const isTankSlot = !isArtillerySlot && eraId >= 8 && (
         (recruited.length >= 4 && idx === 1) ||
         (recruited.length >= 9 && idx === 3)
       );
-      const isPlaneSlot = !isArtillerySlot && !isTankSlot && eraId >= 6 && (
+      const isPlaneSlot = !isArtillerySlot && !isTankSlot && eraId >= 8 && (
         (recruited.length >= 5 && idx === 2) ||
-        (eraId >= 7 && recruited.length >= 11 && idx === 4)
+        (eraId >= 9 && recruited.length >= 6 && idx === 4)
       );
 
-      // Draw weaponry (stockpiles first, then era-modernized standard kit)
+      // Draw weaponry (stockpiles first, then era-modernized standard kit across Epochs 1..10)
       let weaponType = "unarmed";
       let weaponDamage = 13 + (eraId - 1) * 3;
       let weaponRange = 1.9;
-      let attackSpeed = Math.max(22, 38 - (eraId - 1) * 2);
+      let attackSpeed = Math.max(18, 38 - (eraId - 1) * 2);
       let splashRadius = 0;
       let unitMaxHealth = 100;
       let speedMultiplier = 1.0;
@@ -157,122 +159,198 @@ export class WarfareSystem {
 
       if (isCatapultSlot) {
         weaponType = "catapult";
-        weaponDamage = 38;
+        weaponDamage = 38 + (eraId >= 4 ? 6 : 0);
         weaponRange = 10.5;
         attackSpeed = 52;
         splashRadius = 2.0;
+      } else if (isTrebuchetSlot) {
+        weaponType = "trebuchet";
+        weaponDamage = 48;
+        weaponRange = 12.0;
+        attackSpeed = 54;
+        splashRadius = 2.6;
       } else if (isArtillerySlot) {
-        if (eraId >= 7) {
+        if (eraId >= 9) {
           weaponType = "artillery";
-          weaponDamage = 72;
-          weaponRange = 15.0;
+          weaponDamage = 78;
+          weaponRange = 15.5;
+          attackSpeed = 34;
+          splashRadius = 4.0;
+        } else if (eraId >= 8) {
+          weaponType = "artillery";
+          weaponDamage = 68;
+          weaponRange = 14.5;
           attackSpeed = 36;
-          splashRadius = 3.8;
-        } else if (eraId >= 6) {
+          splashRadius = 3.5;
+        } else if (eraId === 7) {
           weaponType = "artillery";
-          weaponDamage = 64;
-          weaponRange = 14.0;
-          attackSpeed = 38;
-          splashRadius = 3.4;
+          weaponDamage = 58;
+          weaponRange = 13.0;
+          attackSpeed = 42;
+          splashRadius = 3.0;
         } else {
           weaponType = "cannon";
           weaponDamage = 46;
           weaponRange = 11.5;
-          attackSpeed = 50;
+          attackSpeed = 48;
           splashRadius = 2.2;
         }
+      } else if (isKnightSlot) {
+        weaponType = "knight";
+        isArmored = true;
+        weaponDamage = 38;
+        weaponRange = 2.2;
+        attackSpeed = 26;
+        unitMaxHealth = 145;
+        speedMultiplier = 1.25;
       } else if (isTankSlot) {
         weaponType = "tank";
         isArmored = true;
-        if (eraId >= 7) {
+        if (eraId >= 9) {
+          weaponDamage = 86;
+          weaponRange = 13.0;
+          attackSpeed = 28;
+          splashRadius = 3.0;
+          unitMaxHealth = 290;
+          speedMultiplier = 1.45;
+        } else {
           weaponDamage = 78;
           weaponRange = 12.2;
           attackSpeed = 30;
           splashRadius = 2.8;
           unitMaxHealth = 260;
           speedMultiplier = 1.4;
-        } else {
-          weaponDamage = 68;
-          weaponRange = 11.2;
-          attackSpeed = 32;
-          splashRadius = 2.5;
-          unitMaxHealth = 220;
-          speedMultiplier = 1.35;
         }
       } else if (isPlaneSlot) {
-        weaponType = "plane";
         isFlying = true;
-        if (eraId >= 7) {
+        if (eraId >= 10 && idx === 4) {
+          weaponType = "orbital_striker";
+          weaponDamage = 76;
+          weaponRange = 16.5;
+          attackSpeed = 17;
+          splashRadius = 3.6;
+          unitMaxHealth = 190;
+          speedMultiplier = 2.6;
+        } else if (eraId >= 9 && idx === 4) {
+          weaponType = "drone";
           weaponDamage = 66;
-          weaponRange = 16.0;
-          attackSpeed = 20;
-          splashRadius = 3.2;
-          unitMaxHealth = 165;
-          speedMultiplier = 2.4;
+          weaponRange = 15.5;
+          attackSpeed = 16;
+          splashRadius = 2.8;
+          unitMaxHealth = 155;
+          speedMultiplier = 2.5;
         } else {
-          weaponDamage = 58;
-          weaponRange = 14.5;
-          attackSpeed = 22;
-          splashRadius = 2.6;
-          unitMaxHealth = 145;
-          speedMultiplier = 2.2;
+          weaponType = "plane";
+          weaponDamage = eraId >= 9 ? 70 : 62;
+          weaponRange = eraId >= 9 ? 15.8 : 15.0;
+          attackSpeed = eraId >= 9 ? 19 : 21;
+          splashRadius = eraId >= 9 ? 3.2 : 2.8;
+          unitMaxHealth = eraId >= 9 ? 175 : 160;
+          speedMultiplier = eraId >= 9 ? 2.4 : 2.25;
         }
       } else if (swordStock > 0) {
         swordStock--;
         settlement.stockpile.weapon_sword = (settlement.stockpile.weapon_sword || 0) - 1;
         soldier.inventory.weapon_sword = (soldier.inventory.weapon_sword || 0) + 1;
-        weaponType = "sword";
-        weaponDamage = 34 + (eraId >= 5 ? 4 : eraId >= 3 ? 2 : 0);
-        weaponRange = 1.9;
-        attackSpeed = eraId >= 5 ? 26 : 30;
+        if (eraId >= 10) {
+          weaponType = "exo_trooper";
+          weaponDamage = 66;
+          weaponRange = 13.0;
+          attackSpeed = 16;
+          unitMaxHealth = 140;
+          speedMultiplier = 1.2;
+        } else if (eraId >= 7) {
+          weaponType = "rifle";
+          weaponDamage = eraId >= 8 ? 54 : 46;
+          weaponRange = eraId >= 8 ? 11.5 : 10.2;
+          attackSpeed = eraId >= 8 ? 19 : 23;
+        } else if (eraId === 6) {
+          weaponType = "musket";
+          weaponDamage = 39;
+          weaponRange = 8.5;
+          attackSpeed = 30;
+        } else {
+          weaponType = "sword";
+          weaponDamage = 34 + (eraId >= 5 ? 6 : eraId >= 3 ? 2 : 0);
+          weaponRange = 1.9;
+          attackSpeed = eraId >= 5 ? 26 : 30;
+        }
       } else if (spearStock > 0) {
         spearStock--;
         settlement.stockpile.weapon_spear = (settlement.stockpile.weapon_spear || 0) - 1;
         soldier.inventory.weapon_spear = (soldier.inventory.weapon_spear || 0) + 1;
-        weaponType = "spear";
-        weaponDamage = 28 + (eraId >= 5 ? 4 : eraId >= 3 ? 2 : 0);
-        weaponRange = 2.3;
-        attackSpeed = 34;
+        if (eraId >= 10) {
+          weaponType = "exo_trooper";
+          weaponDamage = 64;
+          weaponRange = 12.8;
+          attackSpeed = 16;
+          unitMaxHealth = 135;
+          speedMultiplier = 1.18;
+        } else if (eraId >= 7) {
+          weaponType = "rifle";
+          weaponDamage = eraId >= 8 ? 52 : 44;
+          weaponRange = eraId >= 8 ? 11.2 : 10.0;
+          attackSpeed = eraId >= 8 ? 20 : 24;
+        } else {
+          weaponType = "spear";
+          weaponDamage = 28 + (eraId >= 5 ? 5 : eraId >= 3 ? 3 : 0);
+          weaponRange = 2.3;
+          attackSpeed = 33;
+        }
       } else if (bowStock > 0) {
         bowStock--;
         settlement.stockpile.weapon_bow = (settlement.stockpile.weapon_bow || 0) - 1;
         soldier.inventory.weapon_bow = (soldier.inventory.weapon_bow || 0) + 1;
-        if (eraId >= 7) {
+        if (eraId >= 10) {
+          weaponType = "exo_trooper";
+          weaponDamage = 66;
+          weaponRange = 13.5;
+          attackSpeed = 15;
+          unitMaxHealth = 140;
+          speedMultiplier = 1.2;
+        } else if (eraId >= 7) {
           weaponType = "rifle";
-          weaponDamage = 52;
-          weaponRange = 11.5;
-          attackSpeed = 19;
-        } else if (eraId >= 6) {
-          weaponType = "rifle";
-          weaponDamage = 48;
-          weaponRange = 10.8;
-          attackSpeed = 20;
-        } else if (eraId === 5) {
+          weaponDamage = eraId >= 8 ? 54 : 46;
+          weaponRange = eraId >= 8 ? 11.5 : 10.5;
+          attackSpeed = eraId >= 8 ? 19 : 22;
+        } else if (eraId === 6) {
           weaponType = "musket";
           weaponDamage = 38;
           weaponRange = 8.5;
           attackSpeed = 32;
+        } else if (eraId === 2) {
+          weaponType = "sling";
+          weaponDamage = 22;
+          weaponRange = 5.0;
+          attackSpeed = 36;
         } else {
           weaponType = "bow";
-          weaponDamage = 24 + (eraId >= 3 ? 3 : 0);
-          weaponRange = 5.8;
-          attackSpeed = 40;
+          weaponDamage = 24 + (eraId >= 4 ? 4 : eraId >= 3 ? 2 : 0);
+          weaponRange = 5.8 + (eraId >= 5 ? 0.8 : 0);
+          attackSpeed = eraId >= 5 ? 34 : 40;
         }
+      } else if (eraId >= 10) {
+        weaponType = "exo_trooper";
+        weaponDamage = 64;
+        weaponRange = 13.2;
+        attackSpeed = 16;
+        unitMaxHealth = 135;
+        speedMultiplier = 1.2;
       } else if (eraId >= 7) {
         weaponType = "rifle";
-        weaponDamage = 52;
-        weaponRange = 11.5;
-        attackSpeed = 19;
-      } else if (eraId >= 6) {
-        weaponType = "rifle";
-        weaponDamage = 48;
-        weaponRange = 10.8;
-        attackSpeed = 20;
-      } else if (eraId === 5) {
+        weaponDamage = eraId >= 9 ? 56 : eraId >= 8 ? 52 : 44;
+        weaponRange = eraId >= 9 ? 12.2 : eraId >= 8 ? 11.5 : 10.4;
+        attackSpeed = eraId >= 9 ? 17 : eraId >= 8 ? 19 : 23;
+      } else if (eraId === 6) {
         weaponType = "musket";
         weaponDamage = 38;
         weaponRange = 8.5;
         attackSpeed = 32;
+      } else if (eraId === 2 && idx % 2 === 1) {
+        weaponType = "sling";
+        weaponDamage = 21;
+        weaponRange = 4.8;
+        attackSpeed = 36;
       } else {
         const hasTool = !!(soldier.inventory.tool_pickaxe || soldier.inventory.tool_axe);
         if (hasOre || hasTool || eraId >= 2) {
@@ -285,7 +363,7 @@ export class WarfareSystem {
 
       // Draw shield / tactical vest armor
       let hasShield = false;
-      let shieldDef = eraId >= 6 ? 0.16 : 0.0;
+      let shieldDef = eraId >= 8 ? 0.16 : eraId >= 6 ? 0.08 : 0.0;
       let blockChance = 0.0;
       if (isTankSlot || isPlaneSlot) {
         hasShield = false;
@@ -297,7 +375,7 @@ export class WarfareSystem {
         hasShield = true;
         shieldDef = Math.max(shieldDef, 0.25);
         blockChance = 0.35;
-      } else if (eraId < 5 && (role === "defense" || hasWood)) {
+      } else if (eraId <= 5 && (role === "defense" || hasWood)) {
         hasShield = true;
         shieldDef = 0.15;
         blockChance = 0.20;
@@ -311,15 +389,19 @@ export class WarfareSystem {
         soldier.combatRole = "commander";
       } else if (weaponType === "tank") {
         soldier.combatRole = "tank";
-      } else if (weaponType === "plane") {
+      } else if (weaponType === "plane" || weaponType === "drone" || weaponType === "orbital_striker") {
         soldier.combatRole = "plane";
-      } else if (weaponType === "cannon" || weaponType === "artillery" || weaponType === "catapult") {
+      } else if (weaponType === "cannon" || weaponType === "artillery" || weaponType === "catapult" || weaponType === "trebuchet") {
         soldier.combatRole = "artillery";
+      } else if (weaponType === "knight") {
+        soldier.combatRole = "knight";
+      } else if (weaponType === "exo_trooper") {
+        soldier.combatRole = "exo_trooper";
       } else if (weaponType === "rifle") {
         soldier.combatRole = "rifleman";
       } else if (weaponType === "musket") {
         soldier.combatRole = "musketeer";
-      } else if (weaponType === "bow") {
+      } else if (weaponType === "bow" || weaponType === "sling") {
         soldier.combatRole = "archer";
       } else if (hasShield && (role === "defense" || idx % 3 === 1)) {
         soldier.combatRole = "shieldbearer";
@@ -347,7 +429,7 @@ export class WarfareSystem {
             ? `Mustered as ${soldier.combatRole} to defend ${settlement.name} vs ${oppName}`
             : `Marched as ${soldier.combatRole} against ${oppName}`,
           this.sim.clock?.tick ?? 0,
-          weaponType === "plane" ? "✈️" : weaponType === "tank" ? "🛡️" : "⚔️",
+          isFlying ? "✈️" : (weaponType === "tank" || weaponType === "knight") ? "🛡️" : "⚔️",
           soldier.veteranCampaigns === 1
         );
       }
@@ -359,16 +441,18 @@ export class WarfareSystem {
       );
       const isHolyWar = !!(activeWar?.isHolyWar || activeWar?.casusBelli?.includes("Holy War"));
 
-      // Training + equipment determine combat stats.
+      // Training + equipment + historical Governance Laws determine final combat stats.
       const training = soldier.skills?.combat ?? 1.0;
       const hardening = 1 + Math.min(0.18, (soldier.veteranCampaigns ?? 1) > 1 ? ((soldier.veteranCampaigns ?? 1) - 1) * 0.06 : 0);
-      let dmg = Math.round(weaponDamage * (0.85 + 0.2 * training) * hardening);
+      let dmg = Math.round(weaponDamage * (0.85 + 0.2 * training) * hardening * (govMods.combatDamageMult || 1.0));
       if (isHolyWar) dmg = Math.round(dmg * 1.25); // Sacred zealot fervor!
       let def = Math.min(0.70, (hasShield ? (0.18 + shieldDef) : (0.08 + shieldDef)) + Math.min(0.15, (training - 1) * 0.05) + ((soldier.veteranCampaigns ?? 1) - 1) * 0.02);
       if (isTankSlot) {
-        def = Math.min(0.72, (eraId >= 7 ? 0.62 : 0.56) + Math.min(0.08, (training - 1) * 0.03));
+        def = Math.min(0.74, (eraId >= 9 ? 0.65 : 0.60) + Math.min(0.08, (training - 1) * 0.03));
+      } else if (isKnightSlot) {
+        def = Math.min(0.60, 0.42 + Math.min(0.08, (training - 1) * 0.03));
       } else if (isPlaneSlot) {
-        def = Math.min(0.55, (eraId >= 7 ? 0.42 : 0.38) + Math.min(0.08, (training - 1) * 0.03));
+        def = Math.min(0.58, (eraId >= 9 ? 0.46 : 0.40) + Math.min(0.08, (training - 1) * 0.03));
       }
 
       soldier.maxHealth = unitMaxHealth;
@@ -492,24 +576,24 @@ export class WarfareSystem {
       }
       soldier.job = "soldier";
       soldier.hasWeapon = true;
-      soldier.hasShield = eraId < 5;
-      const weaponType = eraId >= 6 ? "rifle" : eraId === 5 ? "musket" : "sword";
-      const finalRole = roleTag === "commander" ? "commander" : eraId >= 6 ? "rifleman" : eraId === 5 ? "musketeer" : roleTag;
+      soldier.hasShield = eraId <= 5;
+      const weaponType = eraId >= 7 ? "rifle" : eraId === 6 ? "musket" : "sword";
+      const finalRole = roleTag === "commander" ? "commander" : eraId >= 7 ? "rifleman" : eraId === 6 ? "musketeer" : roleTag;
       soldier.combatRole = finalRole;
       const training = soldier.skills?.combat ?? 1.0;
-      const baseDmg = eraId >= 6 ? 42 : eraId === 5 ? 36 : (26 + (eraId - 1) * 2);
+      const baseDmg = eraId >= 7 ? 42 : eraId === 6 ? 36 : (26 + (eraId - 1) * 2);
       soldier.combat = {
         health: soldier.health ?? 100,
         maxHealth: 100,
         damage: Math.round(baseDmg * (0.85 + 0.15 * training)),
-        defense: Math.min(0.65, (eraId >= 6 ? 0.24 : 0.22) + (training - 1) * 0.05),
-        range: eraId >= 6 ? 10.5 : eraId === 5 ? 8.5 : 1.9,
+        defense: Math.min(0.65, (eraId >= 7 ? 0.24 : 0.22) + (training - 1) * 0.05),
+        range: eraId >= 7 ? 10.5 : eraId === 6 ? 8.5 : 1.9,
         attackCooldown: 0,
-        attackSpeed: eraId >= 6 ? 22 : eraId === 5 ? 32 : 30,
+        attackSpeed: eraId >= 7 ? 22 : eraId === 6 ? 32 : 30,
         weaponType,
         splashRadius: 0,
-        hasShield: eraId < 5,
-        blockChance: eraId < 5 ? 0.25 : 0.0,
+        hasShield: eraId <= 5,
+        blockChance: eraId <= 5 ? 0.25 : 0.0,
         zealotFervor: false
       };
     };
@@ -795,21 +879,21 @@ export class WarfareSystem {
       }
       soldier.job = "soldier";
       soldier.hasWeapon = true;
-      soldier.hasShield = eraId < 5;
-      const wType = eraId >= 6 ? "rifle" : eraId === 5 ? "musket" : "sword";
-      soldier.combatRole = eraId >= 6 ? "rifleman" : eraId === 5 ? "musketeer" : "vanguard";
+      soldier.hasShield = eraId <= 5;
+      const wType = eraId >= 7 ? "rifle" : eraId === 6 ? "musket" : "sword";
+      soldier.combatRole = eraId >= 7 ? "rifleman" : eraId === 6 ? "musketeer" : "vanguard";
       soldier.combat = {
         health: soldier.health ?? 100,
         maxHealth: 100,
-        damage: eraId >= 6 ? 38 : eraId === 5 ? 32 : 24,
+        damage: eraId >= 7 ? 38 : eraId === 6 ? 32 : 24,
         defense: 0.16,
-        range: eraId >= 6 ? 10 : eraId === 5 ? 8 : 1.9,
+        range: eraId >= 7 ? 10 : eraId === 6 ? 8 : 1.9,
         attackCooldown: 0,
-        attackSpeed: eraId >= 6 ? 24 : 32,
+        attackSpeed: eraId >= 7 ? 24 : 32,
         weaponType: wType,
         splashRadius: 0,
-        hasShield: eraId < 5,
-        blockChance: eraId < 5 ? 0.2 : 0,
+        hasShield: eraId <= 5,
+        blockChance: eraId <= 5 ? 0.2 : 0,
         zealotFervor: false
       };
       if (typeof soldier.addLifeEvent === "function") {
@@ -981,7 +1065,7 @@ export class WarfareSystem {
     const clanName = clans[clanIndex];
 
     const rawEra = this.sim.civilizationAgeSystem?.getSettlementAge?.(target.id)?.ageId || 1;
-    const eraId = Math.min(6, Math.max(1, rawEra));
+    const eraId = Math.min(8, Math.max(1, rawEra));
     const raidSize = 3 + ((Math.floor(now / 280) + target.id) % 3);
 
     const warbandId = this.nextWarbandId++;
@@ -1014,15 +1098,15 @@ export class WarfareSystem {
       raider.needs.health = 110;
       raider.skills.combat = Math.max(raider.skills.combat || 1, 1.4 + eraId * 0.15);
 
-      const weaponType = eraId >= 6 ? "rifle" : eraId === 5 ? "musket" : "sword";
-      const dmg = eraId >= 6 ? 38 : eraId === 5 ? 30 : 20 + eraId * 2;
-      const range = eraId >= 6 ? 10.0 : eraId === 5 ? 8.0 : 2.0;
-      const attackSpeed = eraId >= 6 ? 22 : 30;
-      const hasShield = eraId < 5;
+      const weaponType = eraId >= 7 ? "rifle" : eraId === 6 ? "musket" : "sword";
+      const dmg = eraId >= 7 ? 38 : eraId === 6 ? 30 : 20 + eraId * 2;
+      const range = eraId >= 7 ? 10.0 : eraId === 6 ? 8.0 : 2.0;
+      const attackSpeed = eraId >= 7 ? 22 : 30;
+      const hasShield = eraId <= 5;
 
       raider.hasWeapon = true;
       raider.hasShield = hasShield;
-      raider.combatRole = i === 0 ? "commander" : (eraId >= 6 ? "rifleman" : eraId === 5 ? "musketeer" : "vanguard");
+      raider.combatRole = i === 0 ? "commander" : (eraId >= 7 ? "rifleman" : eraId === 6 ? "musketeer" : "vanguard");
       raider.combat = {
         health: 110,
         maxHealth: 110,
@@ -1627,7 +1711,7 @@ export class WarfareSystem {
   }
 
   handleEngaging(warband, commander) {
-    const searchRadius = (warband.eraId || 1) >= 5 ? 18.0 : 14.0;
+    const searchRadius = (warband.eraId || 1) >= 6 ? 18.0 : 14.0;
     const enemies = this.getAllNearbyEnemies(commander, warband.settlementId, searchRadius);
     if (enemies.length === 0) {
       // Revert to marching or defending
@@ -2010,7 +2094,7 @@ export class WarfareSystem {
           war.plunderedBy[warband.settlementId] = (war.plunderedBy[warband.settlementId] || 0) + fieldSpoils;
         }
         war.weariness = war.weariness || {};
-        const killWeariness = (war.totalWar || (warband.eraId || 1) >= 6) ? 8 : 12;
+        const killWeariness = (war.totalWar || (warband.eraId || 1) >= 8) ? 8 : 12;
         war.weariness[defenderSettlementId] = (war.weariness[defenderSettlementId] || 0) + killWeariness;
         war.frontLine = { x: defender.x, y: defender.y, tick: tickNow };
         const defSet = this.sim.settlementSystem.settlements.get(defenderSettlementId);
@@ -2139,10 +2223,10 @@ export class WarfareSystem {
       if (!s || !s.alive) continue;
       if (s.combatRole === "artillery") {
         hasArtillery = true;
-        if (s.combat?.weaponType === "catapult") isCatapult = true;
+        if (s.combat?.weaponType === "catapult" || s.combat?.weaponType === "trebuchet") isCatapult = true;
       } else if (s.combatRole === "tank") {
         hasTank = true;
-      } else if (s.combatRole === "plane") {
+      } else if (s.combatRole === "plane" || s.combat?.isFlying) {
         hasPlane = true;
       }
     }
@@ -2152,7 +2236,7 @@ export class WarfareSystem {
       (w.defenderId === warband.settlementId && w.attackerId === enemySettlement.id)
     );
     const warbandEraId = warband.eraId || this.sim.civilizationAgeSystem?.getSettlementAge?.(warband.settlementId)?.ageId || 1;
-    const isDevastatingSiege = Boolean(activeWarForSiege?.totalWar) || warbandEraId >= 6;
+    const isDevastatingSiege = Boolean(activeWarForSiege?.totalWar) || warbandEraId >= 8;
     const hasHeavySupport = hasArtillery || hasTank || hasPlane;
 
     // Multi-stage siege progression (accelerated with artillery, tanks, and air bombing runs)

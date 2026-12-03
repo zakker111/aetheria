@@ -78,6 +78,13 @@ export class EconomySystem {
         requiredSkills: { gather: 1.0 },
         productivity: 1.35,
         wage: 3
+      },
+      scholar: {
+        name: 'Scholar',
+        description: 'Researches historical Knowledge Points inside libraries, academies, and labs',
+        requiredSkills: { social: 1.0 },
+        productivity: 1.25,
+        wage: 4
       }
     };
     
@@ -222,8 +229,10 @@ export class EconomySystem {
     const sid = this.sim?.settlementSystem?.agentSettlementMap?.get(agentId);
     if (sid != null && typeof this.sim?.getSettlementBuildingBonus === 'function') {
       const libPower = this.sim.getSettlementBuildingBonus(sid, 'library')?.power || 0;
-      if (libPower > 0) {
-        effAmount = amount * (1 + Math.min(1.5, libPower * 0.35));
+      const academyPower = this.sim.getSettlementBuildingBonus(sid, 'academy')?.power || 0;
+      const totalAcademic = libPower + academyPower * 1.25;
+      if (totalAcademic > 0) {
+        effAmount = amount * (1 + Math.min(2.0, totalAcademic * 0.35));
       }
     }
 

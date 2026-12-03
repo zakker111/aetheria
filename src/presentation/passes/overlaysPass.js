@@ -174,7 +174,7 @@ export function renderWarbandMarkers(r) {
     ctx.font = `bold ${Math.max(9, zoom * 0.45)}px sans-serif`;
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(248, 250, 252, 0.9)";
-    const eraTag = (wb.eraId || 1) >= 6 ? " 🚀" : (wb.eraId || 1) === 5 ? " ⚙️" : "";
+    const eraTag = (wb.eraId || 1) >= 10 ? " 🛰️" : (wb.eraId || 1) >= 8 ? " 🚀" : (wb.eraId || 1) === 7 ? " ⚙️" : "";
     const cargo = wb.plunderCargo ? ((wb.plunderCargo.food || 0) + (wb.plunderCargo.wood || 0) + (wb.plunderCargo.ore || 0)) : 0;
     const lootTag = cargo > 0 ? ` 💰${cargo}` : "";
     const raidPrefix = wb.isExternalRaid ? "🏴 " : "";

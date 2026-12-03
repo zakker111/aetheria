@@ -156,6 +156,119 @@ class CraftingSystem {
             skill: 'crafting',
             tool: 'lapidary'
         });
+
+        // Tier 3-6: Era-Gated Supply Chains (Neolithic -> Space Age)
+        this.addRecipe('clay_pottery', {
+            id: 'clay_pottery',
+            name: 'Fire Pottery & Linen',
+            minEra: 2,
+            input: [
+                { type: 'wood_log', amount: 1 },
+                { type: 'wheat', amount: 1 }
+            ],
+            output: { type: 'pottery', amount: 2 },
+            time: 55,
+            skill: 'crafting',
+            tool: 'kiln'
+        });
+
+        this.addRecipe('smelt_bronze', {
+            id: 'smelt_bronze',
+            name: 'Alloy Bronze Ingot',
+            minEra: 3,
+            input: [
+                { type: 'ore_iron', amount: 1 },
+                { type: 'wood_log', amount: 1 }
+            ],
+            output: { type: 'bronze_ingot', amount: 2 },
+            time: 70,
+            skill: 'smithing',
+            tool: 'furnace'
+        });
+
+        this.addRecipe('forge_steel', {
+            id: 'forge_steel',
+            name: 'Refine High Steel',
+            minEra: 5,
+            input: [
+                { type: 'iron_ingot', amount: 1 },
+                { type: 'wood_log', amount: 1 }
+            ],
+            output: { type: 'steel_ingot', amount: 2 },
+            time: 75,
+            skill: 'smithing',
+            tool: 'bellows'
+        });
+
+        this.addRecipe('mill_gunpowder', {
+            id: 'mill_gunpowder',
+            name: 'Mill Black Powder',
+            minEra: 6,
+            input: [
+                { type: 'ore_iron', amount: 1 },
+                { type: 'wood_log', amount: 1 }
+            ],
+            output: { type: 'gunpowder', amount: 2 },
+            time: 65,
+            skill: 'crafting',
+            tool: 'powder_mill'
+        });
+
+        this.addRecipe('industrial_parts', {
+            id: 'industrial_parts',
+            name: 'Machine Rail & Engine Parts',
+            minEra: 7,
+            input: [
+                { type: 'steel_ingot', amount: 1 },
+                { type: 'plank', amount: 2 }
+            ],
+            output: { type: 'rail_parts', amount: 2 },
+            time: 80,
+            skill: 'smithing',
+            tool: 'lathe'
+        });
+
+        this.addRecipe('refine_fuel', {
+            id: 'refine_fuel',
+            name: 'Refine Synthetic Fuel',
+            minEra: 8,
+            input: [
+                { type: 'ore_iron', amount: 1 },
+                { type: 'wood_log', amount: 1 }
+            ],
+            output: { type: 'refined_fuel', amount: 2 },
+            time: 75,
+            skill: 'crafting',
+            tool: 'refinery'
+        });
+
+        this.addRecipe('fab_microchips', {
+            id: 'fab_microchips',
+            name: 'Fabricate Microchips',
+            minEra: 9,
+            input: [
+                { type: 'iron_ingot', amount: 1 },
+                { type: 'gem_raw', amount: 1 }
+            ],
+            output: { type: 'microchips', amount: 2 },
+            time: 85,
+            skill: 'crafting',
+            tool: 'cleanroom'
+        });
+
+        this.addRecipe('forge_fusion_core', {
+            id: 'forge_fusion_core',
+            name: 'Assemble Fusion Core',
+            minEra: 10,
+            input: [
+                { type: 'refined_fuel', amount: 1 },
+                { type: 'microchips', amount: 1 }
+            ],
+            output: { type: 'fusion_core', amount: 1 },
+            time: 95,
+            skill: 'crafting',
+            tool: 'tokamak'
+        });
     }
 
     addRecipe(id, recipe) {
@@ -466,7 +579,12 @@ class CraftingSystem {
                 return true;
             }
         }
-        const gearOrder = ['ingot_plus_handle_to_sword', 'ingot_plus_handle_to_spear', 'ingot_plus_handle_to_pickaxe', 'plank_plus_ingot_to_shield', 'plank_to_bow'];
+        const gearOrder = [
+            'forge_fusion_core', 'fab_microchips', 'refine_fuel', 'industrial_parts',
+            'mill_gunpowder', 'forge_steel', 'smelt_bronze', 'clay_pottery',
+            'ingot_plus_handle_to_sword', 'ingot_plus_handle_to_spear',
+            'ingot_plus_handle_to_pickaxe', 'plank_plus_ingot_to_shield', 'plank_to_bow'
+        ];
         for (const rid of gearOrder) {
             if ((rid === 'plank_plus_ingot_to_shield' || rid === 'plank_to_bow') && planks < 14) continue;
             const r = this.recipes.get(rid);
@@ -538,7 +656,13 @@ class CraftingSystem {
                 const winterHearthMult = (curSeason === 'winter' && (ownerSettlement?.winterHeatedUntil || 0) >= tickNow) ? 1.2 : 1.0;
                 const craftGuildMult = ownerSettlement?.culture?.traditions?.includes?.('craft_guilds') ? 1.15 : 1.0;
                 const goldenAgeMult = (ownerSettlement?.culture?.goldenAgeUntil || 0) >= tickNow ? 1.15 : 1.0;
-                const progressRate = (baseSpeed + skillBonus) * wsLevelMult * factoryMult * winterHearthMult * craftGuildMult * goldenAgeMult;
+                const govCraftMult = (workshop.settlementId != null && this.simulation?.governanceSystem?.getSettlementModifiers)
+                    ? (this.simulation.governanceSystem.getSettlementModifiers(workshop.settlementId)?.craftMult || 1.0)
+                    : 1.0;
+                const wonderForgeMult = (workshop.settlementId != null && this.simulation?.civilizationAgeSystem?.getWonderBuffs)
+                    ? (this.simulation.civilizationAgeSystem.getWonderBuffs(workshop.settlementId)?.forgeMultiplier || 1.0)
+                    : 1.0;
+                const progressRate = (baseSpeed + skillBonus) * wsLevelMult * factoryMult * winterHearthMult * craftGuildMult * goldenAgeMult * govCraftMult * wonderForgeMult;
 
                 workshop.progress += progressRate;
 
@@ -626,6 +750,13 @@ class CraftingSystem {
     }
 
     canCraft(workshop, recipe) {
+        if (recipe.minEra && workshop.settlementId != null) {
+            const settlementEra = this.simulation?.civilizationAgeSystem?.getSettlementAge?.(workshop.settlementId)?.ageId || 1;
+            if (settlementEra < recipe.minEra) {
+                return false;
+            }
+        }
+
         // Check inputs available in storage
         const inputs = Array.isArray(recipe.input) ? recipe.input : [recipe.input];
         

@@ -210,7 +210,7 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
         <select
           value={scenario}
           onChange={(e) => onChangeScenario(e.target.value as 'modern_nuclear' | 'warring')}
-          title="Start a fresh world in Modern & Nuclear Age or Tribal Warring Kingdoms"
+          title="Start a fresh world in 10-Epoch History or Atomic Total War (Epoch 8)"
           className={`${baseBtn} ${
             scenario === 'modern_nuclear'
               ? 'bg-lime-500/16 border-lime-500/50 text-lime-300'
@@ -218,10 +218,10 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
           }`}
         >
           <option value="warring" className="bg-slate-900 text-slate-50">
-            ⚔️ Tribal Kingdoms
+            📜 10-Epoch History
           </option>
           <option value="modern_nuclear" className="bg-slate-900 text-slate-50">
-            ☢️ Modern &amp; Nuclear
+            ☢️ Atomic Total War
           </option>
         </select>
       )}

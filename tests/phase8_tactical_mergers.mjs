@@ -106,7 +106,7 @@ console.log('--- Testing Phase 8: Carrying Capacity, Tactical Modern Warfare & C
   const sInd = sim.settlementSystem.foundSettlement(17, 31, indAgents, 'Steamford');
   const sMod = sim.settlementSystem.foundSettlement(31, 31, modAgents, 'Vanguardia');
 
-  sim.civilizationAgeSystem.getSettlementAge(sInd.id).ageId = CIVILIZATION_AGES.INDUSTRIAL.id;
+  sim.civilizationAgeSystem.getSettlementAge(sInd.id).ageId = CIVILIZATION_AGES.RENAISSANCE.id;
   sim.civilizationAgeSystem.getSettlementAge(sMod.id).ageId = CIVILIZATION_AGES.MODERN.id;
 
   sim.diplomacySystem.declareWar(sInd.id, sMod.id, 'Modern Hegemony', 10);
@@ -116,13 +116,13 @@ console.log('--- Testing Phase 8: Carrying Capacity, Tactical Modern Warfare & C
   const indSoldiers = wbInd.soldiers.map(id => sim._agentById(id)).filter(Boolean);
   const modSoldiers = wbMod.soldiers.map(id => sim._agentById(id)).filter(Boolean);
 
-  check('Industrial Era (Age 5) warband deploys musketeers and field cannon artillery',
-    wbInd.eraId === 5 &&
+  check('Renaissance Era (Epoch 6) warband deploys musketeers and field cannon artillery',
+    wbInd.eraId === 6 &&
     indSoldiers.some(s => s.combat?.weaponType === 'musket') &&
     indSoldiers.some(s => s.combat?.weaponType === 'cannon' && s.combatRole === 'artillery'));
 
-  check('Modern Tactical Era (Age 6) warband deploys riflemen and AOE heavy artillery',
-    wbMod.eraId === 6 &&
+  check('Modern Tactical Era (Epoch 8) warband deploys riflemen and AOE heavy artillery',
+    wbMod.eraId === 8 &&
     modSoldiers.some(s => s.combat?.weaponType === 'rifle') &&
     modSoldiers.some(s => s.combat?.weaponType === 'artillery' && (s.combat?.splashRadius || 0) >= 3.0));
 

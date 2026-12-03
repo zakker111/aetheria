@@ -1,5 +1,6 @@
 import {
   ChronicleEntrySummary,
+  CrisisSummary,
   DiplomaticLogEntry,
   InspectedEntityData,
   RelationSummary,
@@ -39,6 +40,7 @@ export interface WorldHudSnapshot {
   relations: RelationSummary[];
   diplomaticHistory: DiplomaticLogEntry[];
   chronicleEntries: ChronicleEntrySummary[];
+  activeCrises: CrisisSummary[];
 }
 
 export function buildSettlementSummary(sim: any, s: any): SettlementSummary {
@@ -59,6 +61,7 @@ export function buildSettlementSummary(sim: any, s: any): SettlementSummary {
     leadershipTitle: s.leadershipTitle,
     buildingsCount: s.buildings ? s.buildings.length : 0,
     age: sim.civilizationAgeSystem?.getSettlementAgeSummary(s.id),
+    governance: sim.governanceSystem?.getSettlementGovernance?.(s.id),
     nuclearProgram: sim.civilizationAgeSystem?.getNuclearProgram?.(s.id),
     guilds: sim.espionageSystem?.getSettlementGuilds?.(s.id),
     fortifications: sim.fortificationSystem?.getSettlementFortificationSummary?.(s.id),
@@ -143,6 +146,7 @@ export function buildSettlementInspectPayload(
       recentDisaster,
       activeCoalitions,
       age: ageSummary,
+      governance: sim.governanceSystem?.getSettlementGovernance?.(sId),
       nuclearProgram,
       guilds,
       fortifications,
@@ -416,5 +420,6 @@ export function buildWorldHudSnapshot(
     relations,
     diplomaticHistory,
     chronicleEntries: Array.isArray(rawChronicle) ? rawChronicle : [],
+    activeCrises: sim.crisisSystem ? sim.crisisSystem.getActiveCrises() : [],
   };
 }

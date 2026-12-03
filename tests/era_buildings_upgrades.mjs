@@ -15,7 +15,7 @@ console.log('--- Testing Era 1-6 Buildings, Upgradable Tiers (Lv 1-3) & Society 
 // 1. Metadata, Upgrade Scaling (HP, Storage Capacity, Multiplier) & Serialization Parity
 {
   const sim = new Simulation(4041, 128, 128, { scenario: 'warring' });
-  const requiredKeys = ['windmill', 'inn', 'library', 'apothecary', 'castle', 'bank', 'factory', 'research_lab', 'radar_station', 'nuclear_plant', 'missile_silo'];
+  const requiredKeys = ['windmill', 'inn', 'library', 'apothecary', 'castle', 'bank', 'academy', 'factory', 'rail_depot', 'research_lab', 'radar_station', 'nuclear_plant', 'missile_silo', 'data_hub', 'fusion_lab'];
   for (const k of requiredKeys) {
     assertTrue(Boolean(BUILDING_METADATA[k] && BUILDING_METADATA[k].minEra >= 1 && BUILDING_METADATA[k].maxLevel === 3),
       `BUILDING_METADATA defines Era gate & Lv 3 tiering for ${k}`);
@@ -53,8 +53,8 @@ console.log('--- Testing Era 1-6 Buildings, Upgradable Tiers (Lv 1-3) & Society 
   const sim = new Simulation(4042, 128, 128, { scenario: 'peaceful' });
   const settlements = Array.from(sim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id);
   const [s1, s2] = settlements;
-  sim.civilizationAgeSystem.setSettlementAge(s1.id, 6, true);
-  sim.civilizationAgeSystem.setSettlementAge(s2.id, 6, true);
+  sim.civilizationAgeSystem.setSettlementAge(s1.id, 8, true);
+  sim.civilizationAgeSystem.setSettlementAge(s2.id, 8, true);
 
   const addDoneBuilding = (settlement, type, dx, dy, level = 1) => {
     const b = new Building(Math.floor(settlement.center.x + dx), Math.floor(settlement.center.y + dy), type, sim.idGen, settlement.id, settlement.factionId ?? null);
@@ -160,7 +160,7 @@ console.log('--- Testing Era 1-6 Buildings, Upgradable Tiers (Lv 1-3) & Society 
 
   // In Era 1, Radar Station commission should be blocked
   const lockedCom = sim.commissionSettlementBuilding(s.id, 'radar_station');
-  assertTrue(lockedCom.ok === false, 'Era 6 Radar Station cannot be commissioned in Era 1');
+  assertTrue(lockedCom.ok === false, 'Epoch 8 Radar Station cannot be commissioned in Epoch 1');
 
   // Create a farm at Lv 1 -> Lv 2 requires Era 2
   const farm = new Building(Math.floor(s.center.x + 2), Math.floor(s.center.y), 'farm', sim.idGen, s.id, s.factionId ?? null);

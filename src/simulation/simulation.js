@@ -32,6 +32,8 @@ import { DynastySystem } from "../systems/dynastySystem.js";
 import { NavalSystem } from "../systems/navalSystem.js";
 import { EspionageSystem } from "../systems/espionageSystem.js";
 import { FortificationSystem } from "../systems/fortificationSystem.js";
+import { GovernanceSystem } from "../systems/governanceSystem.js";
+import { CrisisSystem } from "../systems/crisisSystem.js";
 import {
   recordDeadDossier,
   buildAgentBiography,
@@ -43,6 +45,7 @@ import {
 import {
   applyWarringScenario,
   applyModernNuclearScenario,
+  applyEpochBookmarkScenario,
 } from "./modules/scenarios.js";
 import {
   updateEnvironment as runUpdateEnvironment,
@@ -158,6 +161,7 @@ export class Simulation {
       terrainProfile: rawCfg.terrainProfile || 'continents',
       resourceRichness: rawCfg.resourceRichness || 'balanced',
       startingSettlements: Math.max(2, Math.min(6, Number(rawCfg.startingSettlements ?? 3) || 3)),
+      startingEpoch: Math.max(1, Math.min(10, Number(rawCfg.startingEpoch ?? 1) || 1)),
       disastersEnabled: rawCfg.disastersEnabled !== false,
     };
     // Step H: Warring scenario is active by default and always on.
@@ -304,6 +308,8 @@ export class Simulation {
     this.navalSystem = new NavalSystem(this);
     this.espionageSystem = new EspionageSystem(this);
     this.fortificationSystem = new FortificationSystem(this);
+    this.governanceSystem = new GovernanceSystem(this);
+    this.crisisSystem = new CrisisSystem(this);
     
     // Session statistics
     this.birthsThisSession = 0;
@@ -608,6 +614,14 @@ export class Simulation {
 
     if (this._scenario === 'modern_nuclear') {
       this.applyModernNuclearScenario();
+    } else if ((this.worldConfig?.startingEpoch ?? 1) > 1) {
+      this.applyEpochBookmarkScenario(this.worldConfig.startingEpoch);
+    } else if (this.governanceSystem && this.settlementSystem) {
+      for (const s of this.settlementSystem.settlements.values()) {
+        if (s && !s.ruined) {
+          this.governanceSystem.adoptDefaultForEpoch(s.id, 1, 0);
+        }
+      }
     }
     
     // Create resources: cluster abundant wood, water, ore, and food near communities
@@ -721,7 +735,7 @@ export class Simulation {
       }
     }
 
-    // 5. Era-locked Massive Mountain Deposits (Iron Mountain unlocked at Era 2+, Uranium Mountain at Era 6+)
+    // 5. Era-locked Massive Mountain Deposits (Iron Mountain unlocked at Era 2+, Uranium Mountain at Era 8+)
     const spawnMountainTier = (kind, targetCount) => {
       let placed = 0;
       let tries = 0;
@@ -849,6 +863,8 @@ export class Simulation {
     this.updateDynasties();
     this.updatePioneers(); // god-spawned wanderers found new villages
     this.updateCulture(); // Societies & Culture
+    this.updateGovernance(); // State governments & social laws
+    this.updateCrises(); // Historical era crises & mitigation
     this.updateEconomy();
     this.updateCrafting();
     this.updateTrade(); // NEW: Trade caravans
@@ -910,6 +926,18 @@ export class Simulation {
     // Update historical epochs & monuments
     if (this.civilizationAgeSystem) {
       this.civilizationAgeSystem.update(this.clock.tick);
+    }
+  }
+
+  updateGovernance() {
+    if (this.governanceSystem) {
+      this.governanceSystem.update(this.clock.tick);
+    }
+  }
+
+  updateCrises() {
+    if (this.crisisSystem) {
+      this.crisisSystem.update(this.clock.tick);
     }
   }
   
@@ -1495,7 +1523,7 @@ export class Simulation {
       this.idGen,
       {
         depositTier: isUranium ? "uranium_mountain" : "iron_mountain",
-        requiredEraId: isUranium ? 6 : 2,
+        requiredEraId: isUranium ? 8 : 2,
         exhaustionsRemaining: 0
       }
     );
@@ -1839,6 +1867,34 @@ export class Simulation {
     return applyModernNuclearScenario(this);
   }
 
+  applyEpochBookmarkScenario(targetEpoch = 1) {
+    return applyEpochBookmarkScenario(this, targetEpoch);
+  }
+
+  setSettlementGovernment(settlementId, governmentId) {
+    return this.governanceSystem
+      ? this.governanceSystem.setSettlementGovernment(Number(settlementId), governmentId, { byPlayer: true, tick: this.clock?.tick ?? 0 })
+      : { ok: false, reason: "Governance system unavailable" };
+  }
+
+  setSettlementLaw(settlementId, slotKey, lawId) {
+    return this.governanceSystem
+      ? this.governanceSystem.setSettlementLaw(Number(settlementId), slotKey, lawId, { byPlayer: true, tick: this.clock?.tick ?? 0 })
+      : { ok: false, reason: "Governance system unavailable" };
+  }
+
+  setScholarFocus(settlementId, enabled) {
+    if (!this.civilizationAgeSystem) return { ok: false, reason: "Epoch system unavailable" };
+    const state = this.civilizationAgeSystem.setScholarFocus(Number(settlementId), Boolean(enabled));
+    return { ok: true, scholarFocus: Boolean(state?.scholarFocus) };
+  }
+
+  enactCrisisCountermeasure(crisisOrInstanceId, settlementId = null) {
+    return this.crisisSystem
+      ? this.crisisSystem.enactCountermeasure(crisisOrInstanceId, settlementId != null ? Number(settlementId) : null)
+      : { ok: false, reason: "Crisis system unavailable" };
+  }
+
   recordMetricsSnapshot() {
     const tick = this.clock?.tick ?? 0;
     if (!Array.isArray(this.metricsHistory)) this.metricsHistory = [];
@@ -1960,6 +2016,7 @@ export class Simulation {
       gatherer: { label: "Gatherers", color: "#14b8a6" },
       soldier: { label: "Soldiers", color: "#ef4444" },
       priest: { label: "Priests", color: "#eab308" },
+      scholar: { label: "Scholars", color: "#6366f1" },
       child: { label: "Youth & Apprentices", color: "#60a5fa" },
       unemployed: { label: "Idle / Settling", color: "#64748b" },
     };

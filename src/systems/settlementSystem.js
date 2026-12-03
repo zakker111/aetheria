@@ -765,7 +765,7 @@ export class SettlementSystem {
 
     const ageInfo = this.sim.civilizationAgeSystem?.getSettlementAge?.(settlement.id);
     const eraId = ageInfo?.ageId || 1;
-    const eraName = ageInfo?.ageName || ageInfo?.name || 'Tribal Era';
+    const eraName = ageInfo?.ageName || ageInfo?.name || 'Stone Age';
     const eraIcon = ageInfo?.icon || '🪨';
 
     const beliefId = settlement.culture?.beliefId || this.sim.religionSystem?.getDominantFaith?.(settlement) || null;

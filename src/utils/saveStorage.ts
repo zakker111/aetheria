@@ -37,12 +37,14 @@ export function extractSavedWorldMeta(parsed: any): SavedWorldMeta | null {
   const settlementsArr = parsed.settlements?.settlements;
   const settlementsCount = Array.isArray(settlementsArr) ? settlementsArr.length : 0;
   const agentsCount = Array.isArray(parsed.agents) ? parsed.agents.length : 0;
+  const startingEpoch = Number(parsed.worldConfig?.startingEpoch || parsed.startingEpoch || 1);
   return {
     exists: true,
     days: Math.floor(tick / 24),
     settlementsCount,
     agentsCount,
     scenario: parsed.scenario === 'modern_nuclear' ? 'modern_nuclear' : 'warring',
+    startingEpoch: Math.max(1, Math.min(10, startingEpoch || 1)),
   };
 }
 
@@ -59,6 +61,7 @@ export function readLegacySavedWorldMetaSync(): SavedWorldMeta | null {
           settlementsCount: Number(parsedMeta.settlementsCount || 0),
           agentsCount: Number(parsedMeta.agentsCount || 0),
           scenario: parsedMeta.scenario === 'modern_nuclear' ? 'modern_nuclear' : 'warring',
+          startingEpoch: Number(parsedMeta.startingEpoch || 1),
         };
       }
     }

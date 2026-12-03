@@ -5,11 +5,24 @@ import { WarRoomTab } from './civilization/WarRoomTab';
 import { WondersTab } from './civilization/WondersTab';
 import { HeroesAndArchivesTab } from './civilization/HeroesAndArchivesTab';
 import { StatisticsTab } from './civilization/StatisticsTab';
+import { EpochsAndKnowledgeTab } from './civilization/EpochsAndKnowledgeTab';
+import { GovernmentAndLawsTab } from './civilization/GovernmentAndLawsTab';
+
+export type CivilizationModalTab =
+  | 'dynasties'
+  | 'epochs'
+  | 'governance'
+  | 'diplomacy'
+  | 'warroom'
+  | 'wonders'
+  | 'heroes'
+  | 'statistics';
 
 export interface CivilizationModalProps {
   isOpen: boolean;
   onClose: () => void;
   simulation: any;
+  requestedTab?: CivilizationModalTab | null;
   onSelectAgent?: (id: number) => void;
   onSelectBuilding?: (buildingId: number) => void;
   onImposeSanctions?: (fromId: number, targetId: number) => void;
@@ -18,6 +31,10 @@ export interface CivilizationModalProps {
   onLaunchSpyOp?: (fromId: number, targetId: number, opType?: string) => void;
   onAdvanceWonder?: (settlementId: number) => void;
   onCommissionWonder?: (settlementId: number, wonderKey: string) => void;
+  onToggleScholarFocus?: (settlementId: number, enabled: boolean) => void;
+  onSetGovernment?: (settlementId: number, governmentId: string) => void;
+  onSetLaw?: (settlementId: number, slotKey: string, lawId: string) => void;
+  onEnactCountermeasure?: (instanceId: number, settlementId?: number) => void;
   onExportWorld?: () => void;
   onExportChronicle?: () => void;
   onImportWorld?: (file: File) => void;
@@ -27,7 +44,7 @@ export interface CivilizationModalProps {
   onFollowAgent?: (id: number) => void;
 }
 
-type ModalTab = 'dynasties' | 'diplomacy' | 'warroom' | 'wonders' | 'heroes' | 'statistics';
+type ModalTab = CivilizationModalTab;
 
 const simInstanceIds = new WeakMap<object, number>();
 let nextSimInstanceId = 1;
@@ -45,6 +62,7 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
   isOpen,
   onClose,
   simulation,
+  requestedTab = null,
   onSelectAgent,
   onSelectBuilding,
   onImposeSanctions,
@@ -53,6 +71,10 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
   onLaunchSpyOp,
   onAdvanceWonder,
   onCommissionWonder,
+  onToggleScholarFocus,
+  onSetGovernment,
+  onSetLaw,
+  onEnactCountermeasure,
   onExportWorld,
   onExportChronicle,
   onImportWorld,
@@ -61,8 +83,19 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
   onPanTo,
   onFollowAgent,
 }) => {
-  const [activeTab, setActiveTab] = useState<ModalTab>('dynasties');
+  const [activeTab, setActiveTab] = useState<ModalTab>(requestedTab || 'dynasties');
+  const [lastSync, setLastSync] = useState<{ isOpen: boolean; requestedTab: ModalTab | null }>({
+    isOpen,
+    requestedTab,
+  });
   const [, setUiRevision] = useState(0);
+
+  if (lastSync.isOpen !== isOpen || lastSync.requestedTab !== requestedTab) {
+    setLastSync({ isOpen, requestedTab });
+    if (isOpen && requestedTab) {
+      setActiveTab(requestedTab);
+    }
+  }
 
   if (!isOpen || !simulation) return null;
 
@@ -76,6 +109,7 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
   const warHistory: any[] = sim.diplomacySystem ? sim.diplomacySystem.warHistory || [] : [];
   const treaties: any[] = sim.diplomacySystem ? sim.diplomacySystem.treaties || [] : [];
   const activeCivilWars = dynasties.filter((d) => d.civilWar?.active);
+  const activeCrisesCount = sim.crisisSystem ? (sim.crisisSystem.getActiveCrises() || []).length : 0;
   const bumpUi = () => setUiRevision((n) => n + 1);
 
   return (
@@ -125,6 +159,34 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             >
               <span>👑</span>
               <span>Dynasties &amp; Lineages</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('epochs')}
+              className={`py-2 px-3 rounded-lg border-0 font-semibold text-xs md:text-[13px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'epochs'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-transparent text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>📜</span>
+              <span>Epochs &amp; Knowledge</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('governance')}
+              className={`py-2 px-3 rounded-lg border-0 font-semibold text-xs md:text-[13px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'governance'
+                  ? 'bg-sky-400 text-slate-900'
+                  : activeCrisesCount > 0
+                    ? 'bg-rose-500/20 text-rose-200 hover:text-white'
+                    : 'bg-transparent text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>⚖️</span>
+              <span>
+                State &amp; Crises{activeCrisesCount > 0 ? ` (${activeCrisesCount})` : ''}
+              </span>
             </button>
 
             <button
@@ -209,6 +271,30 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             onRenameSettlement={onRenameSettlement}
             onRenameAgent={onRenameAgent}
             onPanTo={onPanTo}
+            onRefresh={bumpUi}
+          />
+        )}
+
+        {activeTab === 'epochs' && (
+          <EpochsAndKnowledgeTab
+            simulation={sim}
+            settlements={settlements}
+            onToggleScholarFocus={onToggleScholarFocus}
+            onPanTo={onPanTo}
+            onClose={onClose}
+            onRefresh={bumpUi}
+          />
+        )}
+
+        {activeTab === 'governance' && (
+          <GovernmentAndLawsTab
+            simulation={sim}
+            settlements={settlements}
+            onSetGovernment={onSetGovernment}
+            onSetLaw={onSetLaw}
+            onEnactCountermeasure={onEnactCountermeasure}
+            onPanTo={onPanTo}
+            onClose={onClose}
             onRefresh={bumpUi}
           />
         )}

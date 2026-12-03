@@ -374,6 +374,7 @@ export function updateSettlements(sim) {
       let houses = 0, workshops = 0, farms = 0, temples = 0, shrines = 0, churches = 0, cemeteries = 0, towers = 0;
       let granaries = 0, markets = 0, barracksCount = 0, warehouses = 0;
       let windmills = 0, inns = 0, libraries = 0, apothecaries = 0, banks = 0;
+      let academies = 0, railDepots = 0, dataHubs = 0, fusionLabs = 0;
       let factories = 0, researchLabs = 0, radarStations = 0, nuclearPlants = 0, missileSilos = 0;
       let pending = 0, nonRuined = 0;
       const owned = bBySettlement.get(settlement.id);
@@ -400,6 +401,10 @@ export function updateSettlements(sim) {
             case "library": libraries++; break;
             case "apothecary": apothecaries++; break;
             case "bank": banks++; break;
+            case "academy": academies++; break;
+            case "rail_depot": railDepots++; break;
+            case "data_hub": dataHubs++; break;
+            case "fusion_lab": fusionLabs++; break;
             case "factory": factories++; break;
             case "research_lab": researchLabs++; break;
             case "radar_station": radarStations++; break;
@@ -428,9 +433,9 @@ export function updateSettlements(sim) {
         }
       }
 
-      // Continuous urban civic planning & outward city expansion over time
+      // Continuous urban civic planning & outward city expansion over time (Epochs 1..10)
       const ageId = sim.civilizationAgeSystem?.getSettlementAge?.(settlement.id)?.ageId || 1;
-      const maxBuildings = Math.min(72, Math.max(12, Math.ceil(pop * 1.45) + ageId * 3 + 6));
+      const maxBuildings = Math.min(84, Math.max(12, Math.ceil(pop * 1.45) + ageId * 3 + 6));
       const maxPending = pop >= 16 ? 4 : 2;
       const stock = settlement.stockpile || {};
       const timberAvail = (stock.wood || 0) + (stock.plank || 0);
@@ -447,12 +452,16 @@ export function updateSettlements(sim) {
         const targetInns = (ageId >= 2 && pop >= 8) ? (pop >= 21 ? 2 : 1) : 0;
         const targetLibraries = (ageId >= 3 && pop >= 9) ? (pop >= 24 ? 2 : 1) : 0;
         const targetApothecaries = (ageId >= 3 && pop >= 10) ? (pop >= 24 ? 2 : 1) : 0;
-        const targetBanks = (ageId >= 4 && pop >= 11) ? (pop >= 26 ? 2 : 1) : 0;
-        const targetFactories = (ageId >= 5 && pop >= 10) ? (pop >= 22 ? 2 : 1) : 0;
-        const targetLabs = (ageId >= 5 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
-        const targetPlants = (ageId >= 6 && pop >= 12) ? (pop >= 28 ? 2 : 1) : 0;
-        const targetRadars = (ageId >= 6 && pop >= 12) ? (pop >= 24 ? 2 : 1) : 0;
-        const targetSilos = (ageId >= 6 && pop >= 13) ? (pop >= 28 ? 2 : 1) : 0;
+        const targetBanks = (ageId >= 5 && pop >= 11) ? (pop >= 26 ? 2 : 1) : 0;
+        const targetAcademies = (ageId >= 6 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
+        const targetFactories = (ageId >= 7 && pop >= 10) ? (pop >= 22 ? 2 : 1) : 0;
+        const targetRailDepots = (ageId >= 7 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
+        const targetLabs = (ageId >= 7 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
+        const targetPlants = (ageId >= 8 && pop >= 12) ? (pop >= 28 ? 2 : 1) : 0;
+        const targetRadars = (ageId >= 8 && pop >= 12) ? (pop >= 24 ? 2 : 1) : 0;
+        const targetSilos = (ageId >= 8 && pop >= 13) ? (pop >= 28 ? 2 : 1) : 0;
+        const targetDataHubs = (ageId >= 9 && pop >= 14) ? (pop >= 30 ? 2 : 1) : 0;
+        const targetFusionLabs = (ageId >= 10 && pop >= 15) ? 1 : 0;
 
         let neededType = null;
         if (houses < Math.max(1, Math.min(4, Math.ceil(pop / 4)))) {
@@ -470,7 +479,7 @@ export function updateSettlements(sim) {
           neededType = "temple";
         } else if (cemeteries === 0 && (pop >= 7 || ((sim._deadDossiers?.length || 0) >= 1 && pop >= 5))) {
           neededType = "cemetery";
-        } else if (churches === 0 && ageId >= 2 && pop >= 9) {
+        } else if (churches === 0 && ageId >= 3 && pop >= 9) {
           neededType = "church";
         } else if (granaries < targetGranaries) {
           neededType = "granary";
@@ -495,11 +504,15 @@ export function updateSettlements(sim) {
         } else if (houses < targetHouses) {
           neededType = "house";
         } else if (towers < targetTowers) {
-          neededType = (ageId >= 4 && pop >= 15 && (towers === 0 || towers === 2)) ? "castle" : "tower";
+          neededType = (ageId >= 5 && pop >= 15 && (towers === 0 || towers === 2)) ? "castle" : "tower";
         } else if (banks < targetBanks) {
           neededType = "bank";
+        } else if (academies < targetAcademies) {
+          neededType = "academy";
         } else if (factories < targetFactories) {
           neededType = "factory";
+        } else if (railDepots < targetRailDepots) {
+          neededType = "rail_depot";
         } else if (researchLabs < targetLabs) {
           neededType = "research_lab";
         } else if (factories >= 1 && nuclearPlants < targetPlants) {
@@ -508,10 +521,14 @@ export function updateSettlements(sim) {
           neededType = "radar_station";
         } else if (nuclearPlants >= 1 && missileSilos < targetSilos) {
           neededType = "missile_silo";
+        } else if (dataHubs < targetDataHubs) {
+          neededType = "data_hub";
+        } else if (fusionLabs < targetFusionLabs) {
+          neededType = "fusion_lab";
         } else if (sim.clock.tick % 50 === 0) {
           const hasTimber = timberAvail >= 12;
           if (hasTimber) {
-            const cycle = ["house", "farm", "house", "workshop", "house", ageId >= 5 ? "factory" : "tower"];
+            const cycle = ["house", "farm", "house", "workshop", "house", ageId >= 7 ? "factory" : "tower"];
             neededType = cycle[(nonRuined + settlement.id) % cycle.length];
           }
         }
@@ -569,11 +586,13 @@ export function updateSettlements(sim) {
       if (sim.clock.tick % 40 === 0 && !settlement.ruined && owned && owned.length > 0) {
         const priority = [
           "farm", "granary", "windmill", "workshop", "house", "inn",
-          "library", "apothecary", "market", "bank", "tower", "castle",
-          "barracks", "factory", "research_lab", "nuclear_plant",
-          "radar_station", "missile_silo", "shrine", "temple", "church", "cemetery", "warehouse", "dock",
-          "monument_cairn", "monument_pyramid", "monument_colosseum",
-          "monument_citadel", "monument_foundry", "monument_monolith", "monument_atomic_dome"
+          "library", "academy", "apothecary", "market", "bank", "tower", "castle",
+          "barracks", "factory", "rail_depot", "research_lab", "nuclear_plant",
+          "radar_station", "missile_silo", "data_hub", "fusion_lab",
+          "shrine", "temple", "church", "cemetery", "warehouse", "dock",
+          "monument_cairn", "monument_sun_monolith", "monument_pyramid", "monument_colosseum",
+          "monument_citadel", "monument_observatory", "monument_foundry", "monument_monolith",
+          "monument_atomic_dome", "monument_quantum_nexus", "monument_orbital_ring"
         ];
         const sortedOwned = [...owned].filter((b) => b && b.complete && !b.isRuined).sort((a, b) => {
           const pa = priority.indexOf(a.buildingType);
@@ -612,17 +631,21 @@ export function updateEconomy(sim) {
 
     const adultCountBySettlement = new Map();
     const soldierCountBySettlement = new Map();
+    const scholarCountBySettlement = new Map();
+    const intellectualCountBySettlement = new Map();
     for (const [sid, st] of sim.settlementSystem.settlements) {
-      let adults = 0, soldiers = 0;
+      let adults = 0, soldiers = 0, scholars = 0;
       for (const aId of st.agentIds) {
         const a = sim._agentById(aId);
         if (a && a.alive && a.lifeStage === "adult") {
           adults++;
           if (a.job === "soldier" || a.militaryDuty) soldiers++;
+          if (a.job === "scholar") scholars++;
         }
       }
       adultCountBySettlement.set(sid, adults);
       soldierCountBySettlement.set(sid, soldiers);
+      scholarCountBySettlement.set(sid, scholars);
     }
 
     const pendingCountBySettlement = new Map();
@@ -633,6 +656,11 @@ export function updateEconomy(sim) {
       }
       if (b.settlementId != null && b.buildingType === "workshop" && b.complete && !b.isRuined) {
         wsCountBySettlement.set(b.settlementId, (wsCountBySettlement.get(b.settlementId) || 0) + 1);
+      }
+      if (b.settlementId != null && b.complete && !b.isRuined &&
+          (b.buildingType === "library" || b.buildingType === "academy" ||
+           b.buildingType === "research_lab" || b.buildingType === "data_hub" || b.buildingType === "fusion_lab")) {
+        intellectualCountBySettlement.set(b.settlementId, (intellectualCountBySettlement.get(b.settlementId) || 0) + 1);
       }
     }
 
@@ -698,11 +726,21 @@ export function updateEconomy(sim) {
             let jobPool = availableJobs;
             const curBuilders = builderCountBySettlement.get(homeSid) || 0;
             const curCraftsmen = craftsmanCountBySettlement.get(homeSid) || 0;
+            const curScholars = scholarCountBySettlement.get(homeSid) || 0;
+            const intCount = intellectualCountBySettlement.get(homeSid) || 0;
+            const ageState = sim.civilizationAgeSystem?.getSettlementAge?.(homeSid);
+            const scholarFocusOn = Boolean(ageState?.scholarFocus);
+            const scholarQuota = (intCount > 0 || scholarFocusOn) && sPop >= 5
+              ? Math.min(3, Math.max(1, intCount + (scholarFocusOn ? 1 : 0)))
+              : 0;
             if (enlistOffered) {
               soldierCountBySettlement.set(homeSid, curSoldiers + 1);
               jobPool = ["soldier"];
             } else if (localPending > 0 && curBuilders < builderQuota) {
               jobPool = ["builder"];
+            } else if (curScholars < scholarQuota && (agent.personality?.curious ?? 0.5) >= 0.45) {
+              scholarCountBySettlement.set(homeSid, curScholars + 1);
+              jobPool = ["scholar"];
             } else {
               jobPool = availableJobs.filter((j) =>
                 j !== "soldier" &&
@@ -1375,7 +1413,7 @@ export function getUpgradeRequirements(sim, building) {
   const settlement = building.settlementId != null ? sim.settlementSystem?.settlements?.get(building.settlementId) : null;
   const ageId = building.settlementId != null
     ? (sim.civilizationAgeSystem?.getSettlementAge?.(building.settlementId)?.ageId || 1)
-    : 7;
+    : 10;
   const costs = meta?.upgradeCosts?.[nextLevel] || { wood: 18 * currentLevel, ore: 8 * currentLevel };
   const stock = settlement?.stockpile || {};
   const woodAvail = (stock.wood || 0) + (stock.plank || 0);
@@ -1451,7 +1489,7 @@ export function upgradeBuilding(sim, buildingId, { byPlayer = false, tick = sim.
     ? sim.civilizationAgeSystem?.getSettlementAge?.(building.settlementId)
     : sim.civilizationAgeSystem?.getDominantAge?.();
   const eraId = ageSummary?.ageId ?? ageSummary?.id ?? 1;
-  const eraName = ageSummary?.name || "Tribal Era";
+  const eraName = ageSummary?.name || "Stone Age";
   const year = Math.floor(tick / 400) + 1;
   if (!Array.isArray(building.upgradeHistory)) building.upgradeHistory = [];
   building.upgradeHistory.push({

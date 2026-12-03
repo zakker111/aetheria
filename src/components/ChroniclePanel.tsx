@@ -20,6 +20,9 @@ const ERA_FILTERS: Array<{ id: number | null; label: string }> = [
   { id: 5, label: 'E5' },
   { id: 6, label: 'E6' },
   { id: 7, label: 'E7' },
+  { id: 8, label: 'E8' },
+  { id: 9, label: 'E9' },
+  { id: 10, label: 'E10' },
 ];
 
 const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
@@ -69,14 +72,14 @@ const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
       </div>
 
       {structuredEntries.length > 0 && (
-        <div className="flex gap-1 mb-1.5 shrink-0">
+        <div className="flex flex-wrap gap-1 mb-1.5 shrink-0">
           {ERA_FILTERS.map((ef) => (
             <button
               type="button"
               key={String(ef.id ?? 'all')}
               onClick={() => setEraFilter(ef.id)}
-              title={ef.id == null ? 'All Eras' : `Filter Era ${ef.id}`}
-              className={`flex-1 py-0.5 px-1 rounded border-0 text-[9px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              title={ef.id == null ? 'All Epochs' : `Filter Epoch ${ef.id}`}
+              className={`min-w-[26px] py-0.5 px-1.5 rounded border-0 text-[9px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                 eraFilter === ef.id
                   ? 'bg-sky-400 text-slate-900'
                   : 'bg-slate-800/70 text-slate-400 hover:text-slate-200'
@@ -92,7 +95,7 @@ const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
         {structuredEntries.length > 0 ? (
           filteredEntries.length === 0 ? (
             <div className="text-slate-400 italic text-[11px]">
-              No chronicle highlights recorded in Era {eraFilter} yet.
+              No chronicle highlights recorded in Epoch {eraFilter} yet.
             </div>
           ) : (
             filteredEntries.slice(0, 35).map((entry) => {

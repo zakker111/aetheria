@@ -44,6 +44,7 @@ export interface WorldConfig {
   terrainProfile: TerrainProfile;
   resourceRichness: ResourceRichness;
   startingSettlements: number;
+  startingEpoch?: number;
   disastersEnabled: boolean;
 }
 
@@ -173,16 +174,46 @@ export interface SettlementSummary {
   buildingsCount: number;
   age?: {
     id: number;
+    key?: string;
     name: string;
+    eraBand?: string;
     icon: string;
     color: string;
+    doctrine?: string;
     description: string;
     monumentName?: string;
     monumentProgress?: number;
     hasMonument?: boolean;
     wonder?: WonderSummary | null;
     wonderBuffs?: { completedKeys: string[] };
+    knowledgePoints?: number;
+    knowledgePerDay?: number;
+    scholarCount?: number;
+    scholarFocus?: boolean;
+    knowledgeSources?: { base: number; scholars: number; buildings: number; multiplier: number };
+    nextRequirements?: {
+      nextAge?: { id: number; name: string; icon: string; color: string } | null;
+      isMaxEpoch?: boolean;
+      popCurrent?: number;
+      popTarget?: number;
+      foodCurrent?: number;
+      foodTarget?: number;
+      woodCurrent?: number;
+      woodTarget?: number;
+      oreCurrent?: number;
+      oreTarget?: number;
+      buildingsCurrent?: number;
+      buildingsTarget?: number;
+      workshopsCurrent?: number;
+      workshopsTarget?: number;
+      knowledgeCurrent?: number;
+      knowledgeTarget?: number;
+      knowledgePerDay?: number;
+      civicReady?: boolean;
+      knowledgeReady?: boolean;
+    };
   };
+  governance?: GovernanceSummary;
   nuclearProgram?: NuclearProgramSummary;
   guilds?: GuildSummary;
   fortifications?: FortificationSummary;
@@ -204,6 +235,54 @@ export interface SettlementSummary {
     traditions?: string[];
   };
   growthTrend?: string;
+}
+
+export interface GovernanceSummary {
+  governmentId: string;
+  governmentName: string;
+  governmentIcon: string;
+  governmentDescription: string;
+  epochId: number;
+  unrest: number;
+  playerLocked: boolean;
+  laws: Record<string, { id: string; slot: string; slotLabel: string; name: string; icon: string; minEra: number; description: string }>;
+  modifiers: {
+    knowledgeMult: number;
+    foodMult: number;
+    craftMult: number;
+    tradeMult: number;
+    combatDamageMult: number;
+    wonderMult: number;
+    unrestDelta: number;
+    squadBonus: number;
+    airDefenseBonus: number;
+  };
+  availableGovernments?: Array<{ id: string; name: string; icon: string; minEra: number; unlocked: boolean; description: string }>;
+  availableLawSlots?: Array<{
+    key: string;
+    label: string;
+    icon: string;
+    selectedId: string;
+    options: Array<{ id: string; name: string; minEra: number; unlocked: boolean; description: string }>;
+  }>;
+}
+
+export interface CrisisSummary {
+  instanceId: number;
+  crisisId: string;
+  name: string;
+  icon: string;
+  minEra: number;
+  description: string;
+  targetSettlementId: number | null;
+  targetSettlementName: string;
+  startedAtTick: number;
+  endsAtTick: number;
+  mitigation: number;
+  counterplayCost: Record<string, number>;
+  counterplayLabel: string;
+  countermeasured: boolean;
+  resolved: boolean;
 }
 
 export type ScenarioMode = 'modern_nuclear' | 'warring';

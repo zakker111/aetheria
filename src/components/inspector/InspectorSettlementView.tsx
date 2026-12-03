@@ -82,10 +82,21 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
               {e.age.icon} {e.age.name}
             </span>
             <span className="text-[10px] text-slate-400 font-mono-tabular">
-              Era {e.age.id}
+              Epoch {e.age.id}/10
             </span>
           </div>
           <div className="text-[10px] text-slate-300 mb-1.5">{e.age.description}</div>
+          {e.age.nextRequirements && !e.age.nextRequirements.isMaxEpoch && (
+            <div className="text-[10px] text-sky-300 font-mono-tabular mb-1">
+              Knowledge: {e.age.knowledgePoints || 0} / {e.age.nextRequirements.knowledgeTarget || 0} (+
+              {e.age.knowledgePerDay || 0}/day · {e.age.scholarCount || 0} scholars)
+            </div>
+          )}
+          {e.governance && (
+            <div className="text-[10px] text-amber-200 font-mono-tabular mb-1">
+              {e.governance.governmentIcon} {e.governance.governmentName} · Unrest {e.governance.unrest}%
+            </div>
+          )}
           {e.age.wonder ? (
             <div className="mt-1 pt-1.5 border-t border-white/8">
               <div className="text-[10px] text-sky-400 flex justify-between font-mono-tabular">
@@ -129,7 +140,7 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
                 {e.age.heritageMonuments.map((m: any) => (
                   <div key={m.buildingId} className="flex justify-between items-center">
                     <span>
-                      {m.icon} {m.name} <span className="text-slate-400">(Era {m.eraId})</span>
+                      {m.icon} {m.name} <span className="text-slate-400">(Epoch {m.eraId})</span>
                     </span>
                     <span
                       className={`font-semibold ${
@@ -251,7 +262,7 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
                   ? infra && !infra.canEnrich
                     ? `Enrichment Stalled (Requires Factory + Nuclear Plant) · Strikes: ${e.nuclearProgram.totalStrikes || 0}`
                     : `Enrichment: ${Math.round(e.nuclearProgram.progress || 0)}% · Strikes Launched: ${e.nuclearProgram.totalStrikes || 0}`
-                  : 'Unlocks in Era 6 (Modern Era)'}
+                  : 'Unlocks in Epoch 8 (Modern & Atomic Age)'}
               </div>
               {infra && (
                 <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] mt-1.5 pt-1 border-t border-lime-500/20">
@@ -375,14 +386,15 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
         const curEra = e.age?.id || 1;
         const catalogKeys = [
           'granary', 'windmill', 'inn', 'library',
-          'apothecary', 'castle', 'bank', 'factory',
-          'research_lab', 'radar_station', 'nuclear_plant', 'missile_silo',
+          'apothecary', 'castle', 'bank', 'academy',
+          'factory', 'rail_depot', 'research_lab', 'radar_station',
+          'nuclear_plant', 'missile_silo', 'data_hub', 'fusion_lab',
         ];
         return (
           <div className="mb-2 bg-slate-800/50 border border-sky-400/20 rounded-md px-2 py-1.5">
             <div className="flex justify-between text-[11px] font-bold text-sky-400 mb-1">
-              <span>🏗️ Commission Era Structures</span>
-              <span className="text-[10px] text-slate-400 font-mono-tabular">Era {curEra}</span>
+              <span>🏗️ Commission Epoch Structures</span>
+              <span className="text-[10px] text-slate-400 font-mono-tabular">Epoch {curEra}</span>
             </div>
             <div className="grid grid-cols-2 gap-1">
               {catalogKeys.map((bKey) => {
@@ -394,7 +406,7 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
                     type="button"
                     key={bKey}
                     disabled={!unlocked}
-                    title={unlocked ? `${m.name}: ${m.roleSummary}` : `Unlocks in Era ${m.minEra}`}
+                    title={unlocked ? `${m.name}: ${m.roleSummary}` : `Unlocks in Epoch ${m.minEra}`}
                     onClick={() => unlocked && onCommissionBuilding(e.id, bKey)}
                     className={`flex justify-between items-center gap-1 px-1.5 py-1 rounded border text-[10px] font-semibold text-left ${
                       unlocked

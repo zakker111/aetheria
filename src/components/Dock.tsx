@@ -87,14 +87,14 @@ export const Dock: React.FC<DockProps> = ({ currentTool, onSelectTool }) => {
           <button
             className={getToolBtnClass('create_iron_mountain')}
             onClick={() => onSelectTool('create_iron_mountain')}
-            title="Spawn massive Iron Mountain deposit (unlocked at Era 2+)"
+            title="Spawn massive Iron Mountain deposit (unlocked at Epoch 2+)"
           >
             ⛰️ Iron Lode
           </button>
           <button
             className={getToolBtnClass('create_uranium_mountain')}
             onClick={() => onSelectTool('create_uranium_mountain')}
-            title="Spawn massive Uranium Mountain vein (unlocked at Era 6+)"
+            title="Spawn massive Uranium Mountain vein (unlocked at Epoch 8+)"
           >
             ☢️ Uranium Vein
           </button>

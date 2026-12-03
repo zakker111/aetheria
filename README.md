@@ -1,6 +1,6 @@
 # 🌍 Aetheria — 2.5D Emergent Civilization & History Simulator
 
-[![Build & Tests](https://img.shields.io/badge/tests-33%2F33%20passing-brightgreen)](#-automated-test-suites)
+[![Build & Tests](https://img.shields.io/badge/tests-34%2F34%20passing-brightgreen)](#-automated-test-suites)
 [![React 19](https://img.shields.io/badge/React-19.3-blue)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.x-blue)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.x-purple)](https://vitejs.dev/)
@@ -38,11 +38,11 @@
 - **Succession Crises & Civil Wars**: Disputed royal claims, weak legitimacy, and sudden monarch deaths escalate tension into civil wars with loyalist and rebel warbands vying to defend or usurp the throne.
 - **Hall of Heroes & Legendary Relics**: Veteran champions forge named relic weapons and are memorialized in the Hall of Heroes upon falling in battle.
 - **Royal Marriages & Casus Belli**: Dynastic weddings forge treaties while territorial friction and grudges ignite justified wars.
-- **Combined-Arms Warfare, Nuclear Infrastructure & Last-Resort Escalation (Eras 1–7)**: Armies advance across 7 eras from spears & shields to muskets, cannons, rifles, **Battle Tanks**, **Strike Aircraft** with air overflight, and dual rocket artillery—while warhead enrichment requires operational **Factory + Nuclear Plant + Ore** (boosted by **Research Labs** & **Missile Silos**), and autonomous nuclear strikes fire only as an extreme last resort after conventional war and diplomatic ultimatums fail. The frozen **Title & Start Screen** lets you launch **Tribal Kingdoms** (default Era 1 start), **Modern & Nuclear** (Era 7 sandbox), continue local saves, or import JSON snapshots.
+- **Combined-Arms Warfare, Nuclear Infrastructure & Last-Resort Escalation (Epochs 1–10)**: Armies advance across all 10 epochs from slings, spears & shields to medieval knights, trebuchets, muskets, cannons, rifles, **Battle Tanks**, **Strike Aircraft** with air overflight, **Autonomous Drones**, **Exo-Troopers**, and **Orbital Strikers**—while Epoch 8 warhead enrichment requires operational **Factory + Nuclear Plant + Uranium/Ore** (boosted by **Research Labs** & **Missile Silos**), and autonomous nuclear strikes fire only as an extreme last resort after conventional war and diplomatic ultimatums fail. The **Title & Start Screen** lets you launch from any **Epoch 1–10 Historical Bookmark** (`Stone` → `Space`), dive straight into **Atomic Total War** (Epoch 8 sandbox), continue local saves, or import JSON snapshots.
 - **Deep Diplomacy & Grand Strategy**: Bilateral Relation Scores, Casus Belli grievances, Resource Trade & Non-Aggression Pacts, nuclear proliferation sanctions, coerced ultimatums, Tributary Vassalage (15% seasonal tribute), Defensive Alliances, and neutral third-party Peace Mediation.
 - **Lethal Sieges, City Mergers & Union Civil Wars**: Clashes and storming assaults generate real mortal casualties and named historic battles; close large peaceful cities can unite into a **Metropolis** (`🌆`) and keep expanding outward across larger urban footprints (`Grand Metropolis`), occasionally sparking dynastic union power struggles and civil wars.
-- **Era 1–6 Upgradable Civic Buildings & Era 1–7 Heritage Landmarks**: Upgrade Farms, Windmills, Granaries, Inns, Libraries, Apothecaries, Castles, Banks, Factories, Research Labs, Air Defense Radars, Nuclear Plants, and Missile Silos through **Lv 1–3**, alongside distinct **Era 1–7 Grand Structures** (`Stonehenge Hearth Circle` through `Orbital & Atomic Complex`) built to endure wars, fires, and outer nuclear shockwaves into the Modern Era.
-- **Cultural Wonders, Espionage Guilds & JSON Archives**: Multi-stage Wonders, Merchant/Masons/Shadow guilds, covert sabotage (`granary`, `bridge`, `warhead`, `revolt`), Era 1–7 chronicle filtering, and downloadable JSON World & Chronicle export/import.
+- **Epoch 1–10 Upgradable Civic Buildings & Heritage Landmarks**: Upgrade Farms, Windmills, Granaries, Inns, Libraries, Apothecaries, Castles, Banks, Academies, Factories, Rail Depots, Research Labs, Air Defense Radars, Nuclear Plants, Missile Silos, Data Hubs & Solar Grids, and Fusion & Orbital Launchpads through **Lv 1–3**, alongside 10 distinct **Grand Monuments** (`Stonehenge Hearth Circle` through `Orbital Ring & Starport`) built to endure wars, fires, and outer nuclear shockwaves across epochs.
+- **Cultural Wonders, Espionage Guilds & Epoch Archives**: Multi-stage Wonders, Merchant/Masons/Shadow guilds, covert sabotage (`granary`, `bridge`, `warhead`, `revolt`), Epoch 1–10 chronicle filtering, and downloadable JSON World & Chronicle export/import.
 - **City Walls, Active Watchtowers & Physical Siege Breaches**: Towns fortify with 4-connected octagonal walls (`Timber Palisade` → `Stone Curtain Wall` → `Reinforced Bastion Wall`), friendly/hostile gatehouses, arrow/musket/tracer-firing corner watchtowers, physical wall breaching, and automatic peacetime salvage of obsolete inner walls and cratered roads.
 - **Procedural Faiths, Cemeteries & Conjured Spirits**: Deterministic procedural creeds with doctrinal tenets (`compat` driving diplomacy & Holy Wars), **Shrines**, **Churches**, and **Cemeteries** interring fallen citizens with inspectable Memorials, plus Priest rituals that conjure glowing **Spectral Ancestor Spirits**.
 - **Paved Stone Roads, Elder/Disgruntled Splinters & World Statistics**: Heavy-traffic Era 2+ avenues upgrade into `1.85x` speed stone roads, citizens visit peaceful neighboring towns, Elder pioneers or disgruntled citizens split off into new colonies, deaths span seasonal disease, accidents, and rare procedural misadventures, and the **World Statistics** dashboard plots interactive SVG pie charts & fallen realm histories alongside inline renaming.
@@ -52,6 +52,7 @@
 - **Coalition Resolution, Timber Aid & Resettlement Supply Packs (Phase 18 · v1.19.0)**: Mutual Defense Coalitions transition cleanly into enduring alliances when shared threats fall or peace holds, allies ship emergency winter timber alongside food relief, allied refugee donors send starter `+3 food / +2 wood` resettlement packs with immediate shelter claims, and Settlement Inspector surfaces active alliance & coalition partners.
 - **World Statistics Cultural Ledger & Wartime Sanctuary (Phase 19 · v1.20.0)**: World Statistics tracks cultural renown tiers, active Golden Ages, hosted festivals, and realm-by-realm refugee inflow/outflow (`+in / -out`), while new alliances and peace treaties clear refugee cooldowns on devastated realms and peaceful third parties extend wartime sanctuary settlement.
 - **Disaster Relief Convoys & War Room Frontline Jump (Phase 20 · v1.21.0)**: Floods, earthquakes, and blizzards trigger humanitarian food/wood relief convoys and recovery settlers from friendly neighbors, Settlement Inspector shows active disaster-recovery status, and War Room adds direct frontline camera navigation.
+- **10-Epoch Human History, Governance Laws & Era Crises (Phase 21 · v1.22.0)**: Full 10-epoch progression (`Stone Age` → `Orbital & Space Age`) driven by Civic Growth + **Scholar Knowledge Points** with a toggleable `Scholar Focus` policy, 10 historical **Governments & 3-Slot Social Laws**, world-shaping **Era Crises** (`Great Plague`, `Famine`, `Succession Crisis`, `Blackout`, `Solar Flare`, etc.) with interactive countermeasures and TopBar alerts, Start Screen **Epoch 1–10 Bookmarks**, Chancellery **Epochs & Knowledge** and **State & Crises** tabs, Epoch 1–10 crafting chains (`clay_pottery` → `forge_fusion_core`), and automatic schema v1 → v2 legacy save migration.
 
 ### ⚓ Coastal, River & Bridge Engineering
 - **Great Lakes & Connected River Watersheds**: Procedural worlds carve expansive organic lakes (up to 28 tiles across) linked naturally high-to-low by meandering 2–4 tile wide rivers, flared lake inlets/outlets, highland feeder tributaries, and gentle riparian valley banks.
@@ -126,13 +127,13 @@ Open your browser and navigate to `http://localhost:3000`.
 
 ## 🧪 Automated Test Suites
 
-Aetheria maintains 33 comprehensive automated test suites enforcing 100% save/load determinism, economic loops, living ecology, deeper structures, Era 1–6 upgradable buildings, Era 1–7 heritage landmarks, continuous city expansion, historical agent lives, heirlooms, warfare rules, Nuclear Age deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and high-population performance:
+Aetheria maintains 34 comprehensive automated test suites enforcing 100% save/load determinism, the full 10-Epoch Human History progression, Scholar Knowledge, Governments & Laws, Era Crises, economic loops, living ecology, deeper structures, Lv 1–3 upgradable buildings, enduring heritage landmarks, continuous city expansion, historical agent lives, heirlooms, warfare rules, Atomic Deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and high-population performance:
 
 ```bash
-# Run all 33 automated test suites (CI parity)
+# Run all 34 automated test suites (CI parity)
 npm test
 
-# Run fast verification & determinism tier (21 rapid suites)
+# Run fast verification & determinism tier (22 rapid suites)
 npm run test:fast
 
 # Run deep multi-thousand-tick endurance tier (12 suites)
@@ -163,19 +164,19 @@ npm run build
 | **Succession Crises & Heroes** | `tests/phase6_succession_heroes.mjs` | Succession laws, pretenders, civil war warbands, usurpation, relics, and Hall of Heroes |
 | **Coastal & River Gameplay** | `tests/phase6_coastal_river.mjs` | Shoreline docks, fishing boats, river barges, amphibious raids, and mid-voyage determinism |
 | **Lakes, Rivers & Bridges** | `tests/phase7_lakes_bridges.mjs` | Major inland lakes, wide rivers, autonomous/divine bridge spanning, and boat-vs-bridge routing |
-| **Carrying Capacity, Tactical Warfare & Mergers** | `tests/phase8_tactical_mergers.mjs` | `maxAgents` cap, exact birth/death metrics, lethal clashes, Era 5–6 muskets/rifles/artillery, and Metropolis mergers/civil wars |
+| **Carrying Capacity, Tactical Warfare & Mergers** | `tests/phase8_tactical_mergers.mjs` | `maxAgents` cap, exact birth/death metrics, lethal clashes, Industrial/Atomic muskets, rifles & artillery, and Metropolis mergers/civil wars |
 | **Chaos Warfare, Diplomacy, Nukes & Dossiers** | `tests/chaos_diplomacy_nukes_history.mjs` | Multi-front wars, catapults, urban rebellions, total collapse, causal diplomacy, nuclear strikes/fallout, and Fallen Memorials |
-| **Wonders, Espionage & Era Archives** | `tests/wonders_espionage_archive.mjs` | 3-stage Cultural Wonders, guild buffs, bridge/granary/warhead sabotage, Era 1–6 chronicle filters, and save/load parity |
+| **Wonders, Espionage & Era Archives** | `tests/wonders_espionage_archive.mjs` | 3-stage Cultural Wonders, guild buffs, bridge/granary/warhead sabotage, Epoch chronicle filters, and save/load parity |
 | **Walls, Watchtowers & Siege Breaches** | `tests/fortifications_siege_breach.mjs` | 4-connected walls, era wall tiers & Citadel stacking, gate funneling, active watchtower fire, physical siege breaches, and save/load parity |
-| **Modern & Nuclear Age Total Wars** | `tests/modern_nuclear_total_war.mjs` | `modern_nuclear` preset, Era 7 progression, dual rocket artillery, devastating Total Wars, MAD counter-strikes, and save/load parity |
+| **Modern & Nuclear Age Total Wars** | `tests/modern_nuclear_total_war.mjs` | `modern_nuclear` preset, Epoch 8 progression, dual rocket artillery, devastating Total Wars, MAD counter-strikes, and save/load parity |
 | **Citizen Spawning & Active Diplomacy** | `tests/spawning_and_diplomacy.mjs` | Wall-safe citizen spawning, pioneer colonization, cap expansion, alliance intervention, and causal diplomatic logging |
 | **Deep Structures, Ecology & Diplomacy** | `tests/deep_structures_ecology_diplomacy.mjs` | Tanks/aircraft air overflight, nuclear Factory+Plant+Silo gate, growing trees, finite mines, hunters, resource pacts, proliferation sanctions, mediation & vassalage |
 | **Era 1–6 Buildings & Upgradable Tiers** | `tests/era_buildings_upgrades.mjs` | Windmill, Inn, Library, Apothecary, Castle, Bank, Factory, Research Lab, Radar Station, Nuclear Plant, Lv 1–3 scaling, civic buffs, and save/load parity |
-| **Era 1–7 Landmarks & City Expansion** | `tests/city_expansion_era_landmarks.mjs` | Distinct Era 1–7 monuments, cross-era/disaster heritage survival, Modern & Nuclear ancient heritage seeding, outward urban sprawl, and determinism |
+| **Epoch 1–10 Landmarks & City Expansion** | `tests/city_expansion_era_landmarks.mjs` | Distinct Epoch monuments, cross-era/disaster heritage survival, Modern/Atomic ancient heritage seeding, outward urban sprawl, and determinism |
 | **Historical Lives & People Browser** | `tests/historical_lives_and_people.mjs` | Deterministic surnames, multi-generation inheritance, Era-stamped `lifeHistory`, builder/upgrade attribution, heirlooms, biographies, people roster, and save/load determinism |
 | **Combat Depth & Wounds** | `tests/combatdepth.mjs` | Wound/injury states, deterministic combat resolution, and save/load parity |
 | **Soldier Roles & Formations** | `tests/soldiers.mjs` | Dedicated soldier recruitment, unit roles, morale, and tactical engagement |
-| **Statistics, Era Mines, Raids & Autonomy** | `tests/phase13_features.mjs` | World Statistics SVG snapshots, Era 2/6 mountain deposits, external border raids, ruin clearing, and stalemate peace |
+| **Statistics, Era Mines, Raids & Autonomy** | `tests/phase13_features.mjs` | World Statistics SVG snapshots, Epoch 2/8 mountain deposits, external border raids, ruin clearing, and stalemate peace |
 | **Procedural Faiths, Cemeteries, Paved Roads & Mortality** | `tests/phase14_features.mjs` | Obsolete wall/road salvage, fallen settlements, inline renaming, disease/accident/misadventure deaths, procedural creeds, cemetery burials & conjured spirits, paved stone roads, inter-town visits, and splinter colonies |
 | **Seasons, Disasters, Custom Worlds & Coalitions** | `tests/phase15_features.mjs` | Dynamic seasons & winter firewood, frozen river ice crossings, Flood/Earthquake/Blizzard disasters, Custom World Builder, refugee resettlement, and small-town coalitions |
 | **Festivals, Coalition Relief & Seasonal Ecology** | `tests/phase16_features.mjs` | Seasonal festivals & cultural renown, coalition military relief warbands, autumn harvest bonus, winter frost delay, and heated hearth workshop bonuses |
@@ -183,6 +184,7 @@ npm run build
 | **Coalition Resolution & Resettlement Supply Packs** | `tests/phase18_features.mjs` | Coalition threat resolution into Enduring Alliances, emergency winter timber aid, cold-crisis refugee eligibility, and allied resettlement supply packs |
 | **Cultural Ledger & Wartime Refugee Sanctuary** | `tests/phase19_features.mjs` | Wartime third-party sanctuary resettlement, alliance/peace cooldown reset, and World Statistics cultural prestige & refugee flow telemetry |
 | **Disaster Relief Convoys & Recovery** | `tests/phase20_features.mjs` | Cataclysm impact tracking, allied food/wood disaster relief convoys, recovery settlers, inspector banners, and frontline HUD camera jump |
+| **10-Epoch History, Governance & Crises** | `tests/ten_epochs_history.mjs` | All 10 Epochs (Stone → Space), Scholar Knowledge dual-track progression, Governments & Social Laws, Era Crises & countermeasures, Epoch bookmarks, Epoch 9–10 units/buildings/recipes, and schema v1 → v2 save migration |
 
 ---
 
@@ -235,10 +237,13 @@ git push -u origin main
 │   │   ├── craftingSystem.js   # Multi-tier recipes, workshops, and craftsmen
 │   │   ├── settlementSystem.js # Communal stockpiles, territories, and housing
 │   │   ├── tradeSystem.js      # Commercial trade routes and caravan logistics
+│   │   ├── civilizationAgeSystem.js # 10 Epochs, Scholar Knowledge, Wonders & Atomic deterrence
+│   │   ├── governanceSystem.js # Historical governments, 3-slot social laws & stability
+│   │   ├── crisisSystem.js     # World-shaping Era Crises & interactive countermeasures
 │   │   ├── chronicleSystem.js  # Living historical chronicle and event logger
 │   │   └── religionSystem.js   # Beliefs, temples, missionaries, and inquisitions
 │   └── utils/             # Deterministic PRNG, math, spatial hashing & gzipped IndexedDB saveStorage.ts
-├── tests/                 # 33 automated regression & determinism test suites
+├── tests/                 # 34 automated regression & determinism test suites
 ├── index.html             # HTML5 entry point
 ├── package.json           # Scripts and dependencies
 └── vite.config.ts         # Vite bundler configuration (relative base for Pages)

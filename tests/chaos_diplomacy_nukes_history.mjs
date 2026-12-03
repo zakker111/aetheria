@@ -125,14 +125,14 @@ console.log('--- Testing Chaos Warfare, Diplomacy Causal Feed, Nukes & Agent His
   assertTrue(dipHistory.every(e => e.title && e.what && e.why && Array.isArray(e.drivers)),
     'every diplomaticHistory entry provides title, what, why, and drivers');
 
-  // Advance s1 to Modern Era (Era 6) & verify Nuclear Program requires Factory + Nuclear Plant infra
-  sim.civilizationAgeSystem.setSettlementAge(s1.id, 6, true);
+  // Advance s1 to Modern & Atomic Age (Epoch 8) & verify Nuclear Program requires Factory + Nuclear Plant infra
+  sim.civilizationAgeSystem.setSettlementAge(s1.id, 8, true);
   if (s1.stockpile) s1.stockpile.ore = 200;
   for (let t = 20; t <= 80; t += 20) {
     sim.civilizationAgeSystem.update(t);
   }
   const prog = sim.civilizationAgeSystem.getNuclearProgram(s1.id);
-  assertTrue(Boolean(prog && prog.unlocked), 'Era 6 unlocks settlement Nuclear Program');
+  assertTrue(Boolean(prog && prog.unlocked), 'Epoch 8 unlocks settlement Nuclear Program');
   assertTrue(prog.warheads === 0 && prog.progress === 0, 'Atomic enrichment stays halted until Factory + Nuclear Plant are built');
 
   s1.buildings = s1.buildings || [];

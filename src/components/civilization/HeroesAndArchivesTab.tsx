@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { EPOCH_BOOKMARKS } from '../../systems/civilizationAgeSystem.js';
 
 interface HeroesAndArchivesTabProps {
   simulation: any;
@@ -240,17 +241,14 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
         {/* Era-by-Era World History Timeline Filter */}
         <div className="p-3.5 rounded-[10px] bg-slate-900/60 border border-white/8">
           <div className="flex justify-between items-center mb-2.5 flex-wrap gap-2">
-            <h3 className="m-0 text-sm font-bold text-slate-50">Era-by-Era Replay Highlights</h3>
+            <h3 className="m-0 text-sm font-bold text-slate-50">Epoch-by-Epoch Replay Highlights</h3>
             <div className="flex gap-1 flex-wrap">
               {[
-                { id: null, label: 'All Eras' },
-                { id: 1, label: 'Era 1 Tribal' },
-                { id: 2, label: 'Era 2 Bronze' },
-                { id: 3, label: 'Era 3 Classical' },
-                { id: 4, label: 'Era 4 Imperial' },
-                { id: 5, label: 'Era 5 Industrial' },
-                { id: 6, label: 'Era 6 Modern' },
-                { id: 7, label: 'Era 7 Nuclear' },
+                { id: null, label: 'All Epochs' },
+                ...EPOCH_BOOKMARKS.map((ep: any) => ({
+                  id: ep.id,
+                  label: `Ep ${ep.id} ${ep.shortLabel}`,
+                })),
               ].map((ef) => (
                 <button
                   key={String(ef.id ?? 'all')}
@@ -272,7 +270,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
               if (items.length === 0) {
                 return (
                   <div className="text-xs text-slate-500">
-                    No highlights recorded for this era yet.
+                    No highlights recorded for this epoch yet.
                   </div>
                 );
               }
@@ -747,7 +745,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
                           {fs.tierIcon || '🏚️'} {fs.name}
                         </div>
                         <div className="text-[11px] text-slate-400 font-mono-tabular">
-                          {fs.eraIcon || '🪨'} {fs.eraName || 'Tribal Era'} · {fs.faithIcon || '✨'} {fs.faithName || 'Folk'} · Ended Y{fs.endedYear || 1}
+                          {fs.eraIcon || '🪨'} {fs.eraName || 'Stone Age'} · {fs.faithIcon || '✨'} {fs.faithName || 'Folk'} · Ended Y{fs.endedYear || 1}
                         </div>
                       </div>
                       {onPanTo && fs.center && (
@@ -802,7 +800,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
                 <div className="font-semibold text-[13px] text-slate-50 truncate">{b.name}</div>
                 <div className="text-[11px] text-slate-400 mt-0.5 font-mono-tabular">
                   {b.attackerName} vs {b.defenderName} · Year {Math.floor((b.tick || 0) / 400) + 1}
-                  {b.eraId ? ` · Era ${b.eraId}` : ''}
+                  {b.eraId ? ` · Epoch ${b.eraId}` : ''}
                   {b.casualties ? ` · ${b.casualties} Fallen` : ''}
                 </div>
               </div>

@@ -42,6 +42,9 @@ import {
   WorldConfig,
 } from './types';
 
+import type { CivilizationModalTab } from './components/CivilizationModal';
+import { getAgeConfigById } from './systems/civilizationAgeSystem.js';
+
 const DEFAULT_WORLD_CONFIG: WorldConfig = {
   seedInput: '',
   width: 160,
@@ -49,6 +52,7 @@ const DEFAULT_WORLD_CONFIG: WorldConfig = {
   terrainProfile: 'continents',
   resourceRichness: 'balanced',
   startingSettlements: 3,
+  startingEpoch: 1,
   disastersEnabled: true,
 };
 
@@ -111,6 +115,7 @@ export const App: React.FC = () => {
   const societiesOpenRef = useRef(societiesOpen);
   const diplomacyOpenRef = useRef(diplomacyOpen);
   const [civilizationOpen, setCivilizationOpen] = useState(false);
+  const [civilizationRequestedTab, setCivilizationRequestedTab] = useState<CivilizationModalTab | null>(null);
   const civilizationOpenRef = useRef(civilizationOpen);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpOpenRef = useRef(helpOpen);
@@ -162,8 +167,8 @@ export const App: React.FC = () => {
     (a, b) => a === b || (Boolean(a && b) && a!.name === b!.name)
   );
   const dominantAge = useWorldHudSelector(
-    (s) => s.dominantAge,
-    (a, b) => a === b || (Boolean(a && b) && a!.name === b!.name)
+    (s) => s.dominantAge as ({ id?: number; name: string; icon: string; color: string } | null),
+    (a, b) => a === b || (Boolean(a && b) && a!.name === b!.name && a!.id === b!.id)
   );
   const resources = useWorldHudSelector(
     (s) => s.resources,
@@ -187,8 +192,14 @@ export const App: React.FC = () => {
       a[0]?.id === b[0]?.id &&
       a[0]?.tick === b[0]?.tick
   );
+  const activeCrises = useWorldHudSelector(
+    (s) => s.activeCrises,
+    (a, b) => a.length === b.length && a[0]?.instanceId === b[0]?.instanceId && a[0]?.countermeasured === b[0]?.countermeasured
+  );
 
   const notificationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scenarioToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const simEventCleanupRef = useRef<(() => void) | null>(null);
 
   const showNotification = useCallback((msg: string) => {
     setNotification(msg);
@@ -203,6 +214,335 @@ export const App: React.FC = () => {
   const addChronicleEntry = useCallback((entry: string) => {
     setChronicleEvents((prev) => [entry, ...prev.slice(0, 24)]);
   }, []);
+
+  const attachSimEventListeners = useCallback(
+    (targetSim: any): (() => void) => {
+      if (!targetSim?.eventBus) return () => {};
+
+      const handleAgentCreated = (e: any) => {
+        const name = e.name || `Citizen #${e.agentId}`;
+        if (e.reason === 'divine') {
+          addChronicleEntry(`✨ Pioneer: ${name} appeared in the realm.`);
+        } else {
+          addChronicleEntry(`👶 Newborn: ${name} entered the world.`);
+        }
+      };
+
+      const handleAgentDied = (e: any) => {
+        const name = e.name || `Citizen #${e.agentId}`;
+        addChronicleEntry(
+          `🕊️ Death: ${name} passed away at age ${e.age || 'natural'} (${e.cause || 'natural'}).`
+        );
+      };
+
+      const handleConstruction = (e: any) => {
+        addChronicleEntry(`🏛️ Building completed: ${e.buildingType} at (${e.x}, ${e.y})!`);
+      };
+
+      const handleBlueprint = (e: any) => {
+        addChronicleEntry(`📐 New blueprint: ${e.type} planned in ${e.settlementName || 'society'}.`);
+      };
+
+      const handleDiplomatic = (e: any) => {
+        addChronicleEntry(`${e.title}: ${e.description}`);
+        showNotification(e.title);
+      };
+
+      const handleWarband = (e: any) => {
+        addChronicleEntry(`🛡️ ${e.settlementName} mobilized a ${e.role} warband of ${e.size} warriors!`);
+      };
+
+      const handlePlundered = (e: any) => {
+        addChronicleEntry(`🔥 ${e.attackerName} sacked ${e.defenderName} and plundered stockpiles!`);
+        showNotification(`🔥 ${e.attackerName} sacked ${e.defenderName}!`);
+      };
+
+      const handleAgeAdvanced = (e: any) => {
+        addChronicleEntry(`🌟 Age Advancement: ${e.settlementName} stepped into the ${e.age}!`);
+        showNotification(`🌟 ${e.settlementName} advanced to ${e.icon || ''} ${e.age}!`);
+      };
+
+      const handleMonumentSurveyed = (e: any) => {
+        addChronicleEntry(`🏛️ Great Wonder: Foundation laid for ${e.monumentName} in ${e.settlementName}!`);
+        showNotification(`🏛️ ${e.settlementName} began ${e.monumentName}!`);
+      };
+
+      const handleWeatherChanged = (e: any) => {
+        addChronicleEntry(`🌤️ Weather Shift: ${e.icon || ''} ${e.name} has settled across the world.`);
+      };
+
+      const handleLightning = (e: any) => {
+        if (!e.manual) {
+          addChronicleEntry(`⚡ Thunderclap! Lightning struck at (${e.x}, ${e.y}).`);
+        }
+      };
+
+      const handleSuccessionCrisis = (e: any) => {
+        addChronicleEntry(
+          `👑 Succession Crisis in ${e.settlementName || 'a realm'}: ${e.claimantName} challenges ${e.monarchName || 'the crown'}!`
+        );
+        showNotification(`👑 Civil War in ${e.settlementName || 'a realm'}!`);
+      };
+
+      const handleCrownUsurped = (e: any) => {
+        addChronicleEntry(`👑 Usurpation! ${e.usurperName} seized the throne of ${e.settlementName}!`);
+        showNotification(`👑 ${e.usurperName} seized ${e.settlementName}!`);
+      };
+
+      const handleRebellionCrushed = (e: any) => {
+        addChronicleEntry(`🛡️ Loyalists crushed the claimant uprising in ${e.settlementName}.`);
+        showNotification(`🛡️ Rebellion crushed in ${e.settlementName}`);
+      };
+
+      const handleAmphibiousLaunch = (e: any) => {
+        addChronicleEntry(
+          `⛵ ${e.settlementName} launched an amphibious raid of ${e.size} warriors toward ${e.targetSettlementName || 'enemy shores'}!`
+        );
+        showNotification(`⛵ ${e.settlementName} launched amphibious raid!`);
+      };
+
+      const handleAmphibiousLanding = (e: any) => {
+        addChronicleEntry(
+          `⚔️ ${e.settlementName} raiders stormed ashore at (${Math.round(e.x || 0)}, ${Math.round(e.y || 0)})!`
+        );
+      };
+
+      const handleBargeTrade = (e: any) => {
+        addChronicleEntry(`⛴️ River barge delivered ${e.amount} ${e.resource} from ${e.from} to ${e.to}.`);
+      };
+
+      const handleSettlementsMerged = (e: any) => {
+        addChronicleEntry(
+          `🌆 Grand Civic Union: ${e.secondaryName} united into ${e.primaryName} (${e.tier}, Pop ${e.population})!`
+        );
+        showNotification(`🌆 ${e.secondaryName} united into ${e.primaryName}!`);
+      };
+
+      const handleNuclearStrike = (e: any) => {
+        addChronicleEntry(
+          `☢️ NUCLEAR STRIKE! ${e.attackerName || 'Atomic Power'} hit ${e.targetName || 'frontier'} (${e.casualties || e.deaths || 0} dead, ${e.buildingsRuined || 0} ruined) — Why: ${e.reason || 'Escalation'}.`
+        );
+        showNotification(`☢️ Nuclear strike on ${e.targetName || 'target'}!`);
+      };
+
+      const handleNuclearWarheadBuilt = (e: any) => {
+        addChronicleEntry(`☢️ ${e.settlementName || 'A power'} assembled Nuclear Warhead #${e.warheads || 1}.`);
+        showNotification(`☢️ ${e.settlementName || 'A power'} armed a Nuclear Warhead!`);
+      };
+
+      const handleUrbanRebellion = (e: any) => {
+        addChronicleEntry(`🔥 Urban Uprising in ${e.settlementName || 'a city'}${e.reason ? ` (${e.reason})` : ''}!`);
+        showNotification(`🔥 Urban rebellion erupted in ${e.settlementName || 'a city'}!`);
+      };
+
+      const handleSettlementCollapsed = (e: any) => {
+        addChronicleEntry(`🏚️ TOTAL COLLAPSE: ${e.name || 'A city'} fell completely into ruins (${e.reason || 'devastation'}).`);
+        showNotification(`🏚️ ${e.name || 'A city'} collapsed completely!`);
+      };
+
+      const handleSanctionsImposed = (e: any) => {
+        addChronicleEntry(
+          `🚫 ${e.fromName || 'A realm'} imposed trade sanctions on ${e.targetName || 'a rival'} — ${e.reason || 'border friction'}.`
+        );
+      };
+
+      const handleUltimatumIssued = (e: any) => {
+        addChronicleEntry(
+          `📜 Ultimatum: ${e.fromName || 'A power'} demanded ${String(e.demand || 'tribute').replace(/_/g, ' ')} from ${e.targetName || 'a neighbor'} (${e.outcome || 'rejected'}).`
+        );
+      };
+
+      const handleEspionageOp = (e: any) => {
+        addChronicleEntry(`🕵️ ${e.title || 'Covert Op'}: ${e.what || ''}`);
+        if (e.detected || e.success) {
+          showNotification(`🕵️ ${e.title || 'Covert Operation'}`);
+        }
+      };
+
+      const handleGuildFounded = (e: any) => {
+        addChronicleEntry(`🏛️ Guild Charter: ${e.guildName || 'Guild'} established in ${e.settlementName || 'a realm'}.`);
+      };
+
+      const handleWonderStage = (e: any) => {
+        addChronicleEntry(`🏗️ Wonder Stage ${e.stage}/${e.maxStage}: ${e.settlementName} advanced ${e.wonderName}!`);
+      };
+
+      const handleWonderCompleted = (e: any) => {
+        addChronicleEntry(`🏆 Great Wonder Completed: ${e.settlementName} finished ${e.wonderName} (${e.buffLabel})!`);
+        showNotification(`🏆 ${e.settlementName} completed ${e.wonderName}!`);
+      };
+
+      const handleFortificationsBuilt = (e: any) => {
+        addChronicleEntry(
+          `🧱 ${e.settlementName || 'A city'} raised ${e.tierName || 'perimeter fortifications'} (${e.segmentsCount || 0} walls, ${e.towersCount || 0} watchtowers).`
+        );
+      };
+
+      const handleWallBreached = (e: any) => {
+        addChronicleEntry(
+          `💥 ${e.attackerName || 'Besiegers'} breached ${e.settlementName || 'a city'}'s ${e.wasGate ? 'gatehouse' : 'wall'} at (${e.x}, ${e.y})!`
+        );
+        showNotification(`💥 Wall breached at ${e.settlementName || 'the frontier'}!`);
+      };
+
+      const handleBuildingUpgraded = (e: any) => {
+        addChronicleEntry(`🏛️ ${e.settlementName || 'A realm'} upgraded ${e.levelTitle || e.buildingType} to Lv ${e.level}!`);
+        if (e.byPlayer) {
+          showNotification(`⬆️ Upgraded to ${e.levelTitle || `Lv ${e.level}`}!`);
+        }
+      };
+
+      const handleDisasterStruck = (e: any) => {
+        const label = e.kind === 'flood' ? '🌊 Valley Flood' : e.kind === 'blizzard' ? '🌨️ Winter Blizzard' : '🌋 Earthquake';
+        addChronicleEntry(`${label} struck at (${e.x}, ${e.y})!`);
+        if (!e.manual) {
+          showNotification(`${label} struck the realm!`);
+        }
+      };
+
+      const handleRefugeeArrived = (e: any) => {
+        const fromName = e.fromSettlementName || e.fromName || 'a neighbor';
+        const toName = e.toSettlementName || e.toName || 'a shrinking town';
+        const packParts = [];
+        if (e.packFood > 0) packParts.push(`+${e.packFood} food`);
+        if (e.packWood > 0) packParts.push(`+${e.packWood} wood`);
+        const supplyText = packParts.length > 0 ? ` with ${packParts.join(', ')} relief supplies` : '';
+        const modeText = e.sanctuary
+          ? 'sought wartime sanctuary in'
+          : e.disasterRecovery
+            ? 'rallied to rebuild'
+            : 'resettled';
+        addChronicleEntry(
+          `🧭 ${e.count || 1} settler${(e.count || 1) > 1 ? 's' : ''} departed ${fromName} and ${modeText} ${toName}${supplyText}.`
+        );
+      };
+
+      const handleFestivalCelebrated = (e: any) => {
+        addChronicleEntry(`${e.icon || '🎉'} ${e.settlementName || 'A town'} celebrated the ${e.title || 'Seasonal Festival'}!`);
+      };
+
+      const handleCoalitionRelief = (e: any) => {
+        addChronicleEntry(
+          `🛡️ Coalition Relief: ${e.helperName || 'An ally'} marched to defend ${e.allyName || 'its partner'} against ${e.enemyName || 'an invader'}!`
+        );
+        showNotification(`🛡️ ${e.helperName || 'Ally'} marched to relieve ${e.allyName || 'coalition partner'}!`);
+      };
+
+      const handleCoalitionResolved = (e: any) => {
+        addChronicleEntry(
+          `🕊️ Coalition Triumph: ${e.s1Name} & ${e.s2Name} affirmed an Enduring Alliance after outlasting ${e.enemyName}.`
+        );
+      };
+
+      const handleDisasterRelief = (e: any) => {
+        const cargoParts = [];
+        if (e.food > 0) cargoParts.push(`${e.food} food`);
+        if (e.wood > 0) cargoParts.push(`${e.wood} wood`);
+        const cargo = cargoParts.length > 0 ? cargoParts.join(' & ') : 'aid';
+        addChronicleEntry(
+          `🚚 Disaster Relief: ${e.helperName} dispatched ${cargo} to ${e.victimName} after the ${e.disasterKind || 'cataclysm'}.`
+        );
+        showNotification(`🚚 ${e.helperName} sent ${cargo} relief to ${e.victimName}!`);
+      };
+
+      const handleGoldenAgeStarted = (e: any) => {
+        addChronicleEntry(
+          `✨ Cultural Golden Age: ${e.settlementName || 'A realm'} entered a ${e.prestigeTier || 'Flourishing'} Golden Age!`
+        );
+        showNotification(`✨ ${e.settlementName || 'A realm'} entered a Cultural Golden Age!`);
+      };
+
+      const handleFestivalTradeFair = (e: any) => {
+        if (e.commodity && e.amount > 0) {
+          addChronicleEntry(`⚖️ Festival Trade Fair: ${e.hostName} & ${e.partnerName} exchanged ${e.amount} ${e.commodity}.`);
+        }
+      };
+
+      const handleCrisisStarted = (e: any) => {
+        addChronicleEntry(`${e.icon || '⚠️'} Era Crisis: ${e.name} struck ${e.settlementName || 'the realm'}!`);
+        showNotification(`${e.icon || '⚠️'} Era Crisis: ${e.name}!`);
+      };
+
+      const handleCrisisCountermeasure = (e: any) => {
+        addChronicleEntry(`🛡️ Countermeasure: ${e.settlementName || 'A realm'} mobilized against ${e.name}.`);
+        showNotification(`🛡️ Countermeasure active against ${e.name}!`);
+      };
+
+      const handleCrisisResolved = (e: any) => {
+        addChronicleEntry(`🌤️ Crisis Resolved: ${e.name} has ended.`);
+      };
+
+      const handleGovernmentChanged = (e: any) => {
+        if (e.byPlayer) {
+          addChronicleEntry(`${e.icon || '⚖️'} Reform: ${e.settlementName} adopted ${e.governmentName}.`);
+        }
+      };
+
+      const handleLawEnacted = (e: any) => {
+        if (e.byPlayer) {
+          addChronicleEntry(`📜 Decree: ${e.settlementName} enacted ${e.lawName}.`);
+        }
+      };
+
+      const bindings: Array<[string, (e: any) => void]> = [
+        ['AGENT_CREATED', handleAgentCreated],
+        ['AGENT_DIED', handleAgentDied],
+        ['CONSTRUCTION_COMPLETED', handleConstruction],
+        ['BLUEPRINT_PLACED', handleBlueprint],
+        ['DIPLOMATIC_EVENT', handleDiplomatic],
+        ['WARBAND_MOBILIZED', handleWarband],
+        ['SETTLEMENT_PLUNDERED', handlePlundered],
+        ['CIVILIZATION_AGE_ADVANCED', handleAgeAdvanced],
+        ['MONUMENT_SURVEYED', handleMonumentSurveyed],
+        ['WEATHER_CHANGED', handleWeatherChanged],
+        ['LIGHTNING_STRIKE', handleLightning],
+        ['SUCCESSION_CRISIS_STARTED', handleSuccessionCrisis],
+        ['CROWN_USURPED', handleCrownUsurped],
+        ['REBELLION_CRUSHED', handleRebellionCrushed],
+        ['AMPHIBIOUS_RAID_LAUNCHED', handleAmphibiousLaunch],
+        ['AMPHIBIOUS_LANDING', handleAmphibiousLanding],
+        ['BARGE_TRADE_COMPLETED', handleBargeTrade],
+        ['SETTLEMENTS_MERGED', handleSettlementsMerged],
+        ['NUCLEAR_STRIKE', handleNuclearStrike],
+        ['NUCLEAR_WARHEAD_BUILT', handleNuclearWarheadBuilt],
+        ['URBAN_REBELLION', handleUrbanRebellion],
+        ['SETTLEMENT_COLLAPSED', handleSettlementCollapsed],
+        ['SANCTIONS_IMPOSED', handleSanctionsImposed],
+        ['ULTIMATUM_ISSUED', handleUltimatumIssued],
+        ['ESPIONAGE_OPERATION', handleEspionageOp],
+        ['GUILD_FOUNDED', handleGuildFounded],
+        ['WONDER_STAGE_COMPLETED', handleWonderStage],
+        ['WONDER_COMPLETED', handleWonderCompleted],
+        ['FORTIFICATIONS_BUILT', handleFortificationsBuilt],
+        ['WALL_BREACHED', handleWallBreached],
+        ['BUILDING_UPGRADED', handleBuildingUpgraded],
+        ['DISASTER_STRUCK', handleDisasterStruck],
+        ['REFUGEE_ARRIVED', handleRefugeeArrived],
+        ['FESTIVAL_CELEBRATED', handleFestivalCelebrated],
+        ['COALITION_RELIEF', handleCoalitionRelief],
+        ['COALITION_RESOLVED', handleCoalitionResolved],
+        ['DISASTER_RELIEF', handleDisasterRelief],
+        ['GOLDEN_AGE_STARTED', handleGoldenAgeStarted],
+        ['FESTIVAL_TRADE_FAIR', handleFestivalTradeFair],
+        ['CRISIS_STARTED', handleCrisisStarted],
+        ['CRISIS_COUNTERMEASURE', handleCrisisCountermeasure],
+        ['CRISIS_RESOLVED', handleCrisisResolved],
+        ['GOVERNMENT_CHANGED', handleGovernmentChanged],
+        ['LAW_ENACTED', handleLawEnacted],
+      ];
+
+      for (const [evName, fn] of bindings) {
+        targetSim.eventBus.on(evName, fn);
+      }
+
+      return () => {
+        for (const [evName, fn] of bindings) {
+          targetSim.eventBus?.off?.(evName, fn);
+        }
+      };
+    },
+    [addChronicleEntry, showNotification]
+  );
 
   useEffect(() => {
     document.body.dataset.screen = gameScreen;
@@ -237,17 +577,25 @@ export const App: React.FC = () => {
         terrainProfile: activeCfg.terrainProfile,
         resourceRichness: activeCfg.resourceRichness,
         startingSettlements: activeCfg.startingSettlements,
+        startingEpoch: activeCfg.startingEpoch ?? 1,
         disastersEnabled: activeCfg.disastersEnabled,
       },
     });
     simRef.current = sim;
 
+    if (scenarioToastTimerRef.current) {
+      clearTimeout(scenarioToastTimerRef.current);
+      scenarioToastTimerRef.current = null;
+    }
     if (gameScreenRef.current === 'playing') {
-      setTimeout(() => {
+      const epochNum = activeScenario === 'modern_nuclear' ? 8 : (activeCfg.startingEpoch ?? 1);
+      const epochMeta = getAgeConfigById(epochNum);
+      scenarioToastTimerRef.current = setTimeout(() => {
+        scenarioToastTimerRef.current = null;
         showNotification(
           activeScenario === 'modern_nuclear'
-            ? '☢️ Modern & Nuclear Age: Atomic arsenals armed — devastating Total Wars active!'
-            : '⚔️ Warring Kingdoms: hereditary rivalries active — wars always on'
+            ? '☢️ Epoch 8: Atomic Total War — Armies & atomic arsenals mobilized!'
+            : `${epochMeta.icon} Epoch ${epochMeta.id}: ${epochMeta.name} — Civilizations awakened!`
         );
       }, 350);
     }
@@ -277,269 +625,20 @@ export const App: React.FC = () => {
     // Set initial tool
     interaction.setTool('inspect');
 
-    // Attach simulation event bus listeners
-    const handleAgentCreated = (e: any) => {
-      const name = e.name || `Citizen #${e.agentId}`;
-      if (e.reason === 'divine') {
-        addChronicleEntry(`✨ Pioneer: ${name} appeared in the realm.`);
-      } else {
-        addChronicleEntry(`👶 Newborn: ${name} entered the world.`);
-      }
-    };
-
-    const handleAgentDied = (e: any) => {
-      const name = e.name || `Citizen #${e.agentId}`;
-      addChronicleEntry(
-        `🕊️ Death: ${name} passed away at age ${e.age || 'natural'} (${e.cause || 'natural'}).`
-      );
-    };
-
-    const handleConstruction = (e: any) => {
-      addChronicleEntry(`🏛️ Building completed: ${e.buildingType} at (${e.x}, ${e.y})!`);
-    };
-
-    const handleBlueprint = (e: any) => {
-      addChronicleEntry(`📐 New blueprint: ${e.type} planned in ${e.settlementName || 'society'}.`);
-    };
-
-    const handleDiplomatic = (e: any) => {
-      addChronicleEntry(`${e.title}: ${e.description}`);
-      showNotification(e.title);
-    };
-
-    const handleWarband = (e: any) => {
-      addChronicleEntry(`🛡️ ${e.settlementName} mobilized a ${e.role} warband of ${e.size} warriors!`);
-    };
-
-    const handlePlundered = (e: any) => {
-      addChronicleEntry(`🔥 ${e.attackerName} sacked ${e.defenderName} and plundered stockpiles!`);
-      showNotification(`🔥 ${e.attackerName} sacked ${e.defenderName}!`);
-    };
-
-    const handleAgeAdvanced = (e: any) => {
-      addChronicleEntry(`🌟 Age Advancement: ${e.settlementName} stepped into the ${e.age}!`);
-      showNotification(`🌟 ${e.settlementName} advanced to ${e.icon || ''} ${e.age}!`);
-    };
-
-    const handleMonumentSurveyed = (e: any) => {
-      addChronicleEntry(`🏛️ Great Wonder: Foundation laid for ${e.monumentName} in ${e.settlementName}!`);
-      showNotification(`🏛️ ${e.settlementName} began ${e.monumentName}!`);
-    };
-
-    const handleWeatherChanged = (e: any) => {
-      addChronicleEntry(`🌤️ Weather Shift: ${e.icon || ''} ${e.name} has settled across the world.`);
-    };
-
-    const handleLightning = (e: any) => {
-      if (!e.manual) {
-        addChronicleEntry(`⚡ Thunderclap! Lightning struck at (${e.x}, ${e.y}).`);
-      }
-    };
-
-    const handleSuccessionCrisis = (e: any) => {
-      addChronicleEntry(`👑 Succession Crisis in ${e.settlementName || 'a realm'}: ${e.claimantName} challenges ${e.monarchName || 'the crown'}!`);
-      showNotification(`👑 Civil War in ${e.settlementName || 'a realm'}!`);
-    };
-
-    const handleCrownUsurped = (e: any) => {
-      addChronicleEntry(`👑 Usurpation! ${e.usurperName} seized the throne of ${e.settlementName}!`);
-      showNotification(`👑 ${e.usurperName} seized ${e.settlementName}!`);
-    };
-
-    const handleRebellionCrushed = (e: any) => {
-      addChronicleEntry(`🛡️ Loyalists crushed the claimant uprising in ${e.settlementName}.`);
-      showNotification(`🛡️ Rebellion crushed in ${e.settlementName}`);
-    };
-
-    const handleAmphibiousLaunch = (e: any) => {
-      addChronicleEntry(`⛵ ${e.settlementName} launched an amphibious raid of ${e.size} warriors toward ${e.targetSettlementName || 'enemy shores'}!`);
-      showNotification(`⛵ ${e.settlementName} launched amphibious raid!`);
-    };
-
-    const handleAmphibiousLanding = (e: any) => {
-      addChronicleEntry(`⚔️ ${e.settlementName} raiders stormed ashore at (${Math.round(e.x || 0)}, ${Math.round(e.y || 0)})!`);
-    };
-
-    const handleBargeTrade = (e: any) => {
-      addChronicleEntry(`⛴️ River barge delivered ${e.amount} ${e.resource} from ${e.from} to ${e.to}.`);
-    };
-
-    const handleSettlementsMerged = (e: any) => {
-      addChronicleEntry(`🌆 Grand Civic Union: ${e.secondaryName} united into ${e.primaryName} (${e.tier}, Pop ${e.population})!`);
-      showNotification(`🌆 ${e.secondaryName} united into ${e.primaryName}!`);
-    };
-
-    const handleNuclearStrike = (e: any) => {
-      addChronicleEntry(
-        `☢️ NUCLEAR STRIKE! ${e.attackerName || 'Atomic Power'} hit ${e.targetName || 'frontier'} (${e.casualties || e.deaths || 0} dead, ${e.buildingsRuined || 0} ruined) — Why: ${e.reason || 'Escalation'}.`
-      );
-      showNotification(`☢️ Nuclear strike on ${e.targetName || 'target'}!`);
-    };
-
-    const handleNuclearWarheadBuilt = (e: any) => {
-      addChronicleEntry(`☢️ ${e.settlementName || 'A power'} assembled Nuclear Warhead #${e.warheads || 1}.`);
-      showNotification(`☢️ ${e.settlementName || 'A power'} armed a Nuclear Warhead!`);
-    };
-
-    const handleUrbanRebellion = (e: any) => {
-      addChronicleEntry(`🔥 Urban Uprising in ${e.settlementName || 'a city'}${e.reason ? ` (${e.reason})` : ''}!`);
-      showNotification(`🔥 Urban rebellion erupted in ${e.settlementName || 'a city'}!`);
-    };
-
-    const handleSettlementCollapsed = (e: any) => {
-      addChronicleEntry(`🏚️ TOTAL COLLAPSE: ${e.name || 'A city'} fell completely into ruins (${e.reason || 'devastation'}).`);
-      showNotification(`🏚️ ${e.name || 'A city'} collapsed completely!`);
-    };
-
-    const handleSanctionsImposed = (e: any) => {
-      addChronicleEntry(`🚫 ${e.fromName || 'A realm'} imposed trade sanctions on ${e.targetName || 'a rival'} — ${e.reason || 'border friction'}.`);
-    };
-
-    const handleUltimatumIssued = (e: any) => {
-      addChronicleEntry(`📜 Ultimatum: ${e.fromName || 'A power'} demanded ${String(e.demand || 'tribute').replace(/_/g, ' ')} from ${e.targetName || 'a neighbor'} (${e.outcome || 'rejected'}).`);
-    };
-
-    const handleEspionageOp = (e: any) => {
-      addChronicleEntry(`🕵️ ${e.title || 'Covert Op'}: ${e.what || ''}`);
-      if (e.detected || e.success) {
-        showNotification(`🕵️ ${e.title || 'Covert Operation'}`);
-      }
-    };
-
-    const handleGuildFounded = (e: any) => {
-      addChronicleEntry(`🏛️ Guild Charter: ${e.guildName || 'Guild'} established in ${e.settlementName || 'a realm'}.`);
-    };
-
-    const handleWonderStage = (e: any) => {
-      addChronicleEntry(`🏗️ Wonder Stage ${e.stage}/${e.maxStage}: ${e.settlementName} advanced ${e.wonderName}!`);
-    };
-
-    const handleWonderCompleted = (e: any) => {
-      addChronicleEntry(`🏆 Great Wonder Completed: ${e.settlementName} finished ${e.wonderName} (${e.buffLabel})!`);
-      showNotification(`🏆 ${e.settlementName} completed ${e.wonderName}!`);
-    };
-
-    const handleFortificationsBuilt = (e: any) => {
-      addChronicleEntry(`🧱 ${e.settlementName || 'A city'} raised ${e.tierName || 'perimeter fortifications'} (${e.segmentsCount || 0} walls, ${e.towersCount || 0} watchtowers).`);
-    };
-
-    const handleWallBreached = (e: any) => {
-      addChronicleEntry(`💥 ${e.attackerName || 'Besiegers'} breached ${e.settlementName || 'a city'}'s ${e.wasGate ? 'gatehouse' : 'wall'} at (${e.x}, ${e.y})!`);
-      showNotification(`💥 Wall breached at ${e.settlementName || 'the frontier'}!`);
-    };
-
-    const handleBuildingUpgraded = (e: any) => {
-      addChronicleEntry(`🏛️ ${e.settlementName || 'A realm'} upgraded ${e.levelTitle || e.buildingType} to Lv ${e.level}!`);
-      if (e.byPlayer) {
-        showNotification(`⬆️ Upgraded to ${e.levelTitle || `Lv ${e.level}`}!`);
-      }
-    };
-
-    const handleDisasterStruck = (e: any) => {
-      const label = e.kind === 'flood' ? '🌊 Valley Flood' : e.kind === 'blizzard' ? '🌨️ Winter Blizzard' : '🌋 Earthquake';
-      addChronicleEntry(`${label} struck at (${e.x}, ${e.y})!`);
-      if (!e.manual) {
-        showNotification(`${label} struck the realm!`);
-      }
-    };
-
-    const handleRefugeeArrived = (e: any) => {
-      const fromName = e.fromSettlementName || e.fromName || 'a neighbor';
-      const toName = e.toSettlementName || e.toName || 'a shrinking town';
-      const packParts = [];
-      if (e.packFood > 0) packParts.push(`+${e.packFood} food`);
-      if (e.packWood > 0) packParts.push(`+${e.packWood} wood`);
-      const supplyText = packParts.length > 0 ? ` with ${packParts.join(', ')} relief supplies` : '';
-      const modeText = e.sanctuary
-        ? 'sought wartime sanctuary in'
-        : e.disasterRecovery
-          ? 'rallied to rebuild'
-          : 'resettled';
-      addChronicleEntry(`🧭 ${e.count || 1} settler${(e.count || 1) > 1 ? 's' : ''} departed ${fromName} and ${modeText} ${toName}${supplyText}.`);
-    };
-
-    const handleFestivalCelebrated = (e: any) => {
-      addChronicleEntry(`${e.icon || '🎉'} ${e.settlementName || 'A town'} celebrated the ${e.title || 'Seasonal Festival'}!`);
-    };
-
-    const handleCoalitionRelief = (e: any) => {
-      addChronicleEntry(`🛡️ Coalition Relief: ${e.helperName || 'An ally'} marched to defend ${e.allyName || 'its partner'} against ${e.enemyName || 'an invader'}!`);
-      showNotification(`🛡️ ${e.helperName || 'Ally'} marched to relieve ${e.allyName || 'coalition partner'}!`);
-    };
-
-    const handleCoalitionResolved = (e: any) => {
-      addChronicleEntry(`🕊️ Coalition Triumph: ${e.s1Name} & ${e.s2Name} affirmed an Enduring Alliance after outlasting ${e.enemyName}.`);
-    };
-
-    const handleDisasterRelief = (e: any) => {
-      const cargoParts = [];
-      if (e.food > 0) cargoParts.push(`${e.food} food`);
-      if (e.wood > 0) cargoParts.push(`${e.wood} wood`);
-      const cargo = cargoParts.length > 0 ? cargoParts.join(' & ') : 'aid';
-      addChronicleEntry(`🚚 Disaster Relief: ${e.helperName} dispatched ${cargo} to ${e.victimName} after the ${e.disasterKind || 'cataclysm'}.`);
-      showNotification(`🚚 ${e.helperName} sent ${cargo} relief to ${e.victimName}!`);
-    };
-
-    const handleGoldenAgeStarted = (e: any) => {
-      addChronicleEntry(`✨ Cultural Golden Age: ${e.settlementName || 'A realm'} entered a ${e.prestigeTier || 'Flourishing'} Golden Age!`);
-      showNotification(`✨ ${e.settlementName || 'A realm'} entered a Cultural Golden Age!`);
-    };
-
-    const handleFestivalTradeFair = (e: any) => {
-      if (e.commodity && e.amount > 0) {
-        addChronicleEntry(`⚖️ Festival Trade Fair: ${e.hostName} & ${e.partnerName} exchanged ${e.amount} ${e.commodity}.`);
-      }
-    };
-
-    sim.eventBus.on('AGENT_CREATED', handleAgentCreated);
-    sim.eventBus.on('AGENT_DIED', handleAgentDied);
-    sim.eventBus.on('CONSTRUCTION_COMPLETED', handleConstruction);
-    sim.eventBus.on('BLUEPRINT_PLACED', handleBlueprint);
-    sim.eventBus.on('DIPLOMATIC_EVENT', handleDiplomatic);
-    sim.eventBus.on('WARBAND_MOBILIZED', handleWarband);
-    sim.eventBus.on('SETTLEMENT_PLUNDERED', handlePlundered);
-    sim.eventBus.on('CIVILIZATION_AGE_ADVANCED', handleAgeAdvanced);
-    sim.eventBus.on('MONUMENT_SURVEYED', handleMonumentSurveyed);
-    sim.eventBus.on('WEATHER_CHANGED', handleWeatherChanged);
-    sim.eventBus.on('LIGHTNING_STRIKE', handleLightning);
-    sim.eventBus.on('SUCCESSION_CRISIS_STARTED', handleSuccessionCrisis);
-    sim.eventBus.on('CROWN_USURPED', handleCrownUsurped);
-    sim.eventBus.on('REBELLION_CRUSHED', handleRebellionCrushed);
-    sim.eventBus.on('AMPHIBIOUS_RAID_LAUNCHED', handleAmphibiousLaunch);
-    sim.eventBus.on('AMPHIBIOUS_LANDING', handleAmphibiousLanding);
-    sim.eventBus.on('BARGE_TRADE_COMPLETED', handleBargeTrade);
-    sim.eventBus.on('SETTLEMENTS_MERGED', handleSettlementsMerged);
-    sim.eventBus.on('NUCLEAR_STRIKE', handleNuclearStrike);
-    sim.eventBus.on('NUCLEAR_WARHEAD_BUILT', handleNuclearWarheadBuilt);
-    sim.eventBus.on('URBAN_REBELLION', handleUrbanRebellion);
-    sim.eventBus.on('SETTLEMENT_COLLAPSED', handleSettlementCollapsed);
-    sim.eventBus.on('SANCTIONS_IMPOSED', handleSanctionsImposed);
-    sim.eventBus.on('ULTIMATUM_ISSUED', handleUltimatumIssued);
-    sim.eventBus.on('ESPIONAGE_OPERATION', handleEspionageOp);
-    sim.eventBus.on('GUILD_FOUNDED', handleGuildFounded);
-    sim.eventBus.on('WONDER_STAGE_COMPLETED', handleWonderStage);
-    sim.eventBus.on('WONDER_COMPLETED', handleWonderCompleted);
-    sim.eventBus.on('FORTIFICATIONS_BUILT', handleFortificationsBuilt);
-    sim.eventBus.on('WALL_BREACHED', handleWallBreached);
-    sim.eventBus.on('BUILDING_UPGRADED', handleBuildingUpgraded);
-    sim.eventBus.on('DISASTER_STRUCK', handleDisasterStruck);
-    sim.eventBus.on('REFUGEE_ARRIVED', handleRefugeeArrived);
-    sim.eventBus.on('FESTIVAL_CELEBRATED', handleFestivalCelebrated);
-    sim.eventBus.on('COALITION_RELIEF', handleCoalitionRelief);
-    sim.eventBus.on('COALITION_RESOLVED', handleCoalitionResolved);
-    sim.eventBus.on('DISASTER_RELIEF', handleDisasterRelief);
-    sim.eventBus.on('GOLDEN_AGE_STARTED', handleGoldenAgeStarted);
-    sim.eventBus.on('FESTIVAL_TRADE_FAIR', handleFestivalTradeFair);
+    // Attach simulation event bus listeners onto current simulation
+    simEventCleanupRef.current?.();
+    simEventCleanupRef.current = attachSimEventListeners(sim);
 
     // Typed UI store subscriptions (replacing window.dispatchEvent channels)
     const unsubInspect = subscribeEntityInspect((detail) => {
+      const activeSim = simRef.current || sim;
       if (detail?.kind === 'agent' && detail.entity?.id != null) {
-        setInspectedEntity(buildAgentInspectPayload(sim, detail.entity.id, detail.entity) || detail);
+        setInspectedEntity(buildAgentInspectPayload(activeSim, detail.entity.id, detail.entity) || detail);
       } else if (detail?.kind === 'settlement' && detail.entity?.id != null) {
-        const s = sim.settlementSystem?.settlements.get(detail.entity.id) || detail.entity;
-        setInspectedEntity(buildSettlementInspectPayload(sim, s));
+        const s = activeSim.settlementSystem?.settlements.get(detail.entity.id) || detail.entity;
+        setInspectedEntity(buildSettlementInspectPayload(activeSim, s));
       } else if (detail?.kind === 'building' && detail.entity) {
-        setInspectedEntity(buildBuildingInspectPayload(sim, detail.entity));
+        setInspectedEntity(buildBuildingInspectPayload(activeSim, detail.entity));
       } else {
         setInspectedEntity(detail);
       }
@@ -564,8 +663,9 @@ export const App: React.FC = () => {
       const rawDelta = currentTime - lastTime;
       const frameDt = Math.min(250, Math.max(0, rawDelta));
       lastTime = currentTime;
+      const activeSim = simRef.current || sim;
       const isPlaying = gameScreenRef.current === 'playing';
-      const currentSpeed = isPlaying ? sim.clock.speed : 0;
+      const currentSpeed = isPlaying ? (activeSim.clock?.speed ?? 0) : 0;
 
       let tickAlpha = 1;
       if (isPlaying && currentSpeed > 0) {
@@ -573,7 +673,7 @@ export const App: React.FC = () => {
         accumulator += frameDt;
         let steps = 0;
         while (accumulator >= stepInterval && steps < 4) {
-          sim.tick();
+          activeSim.tick();
           accumulator -= stepInterval;
           steps++;
         }
@@ -590,7 +690,6 @@ export const App: React.FC = () => {
 
       // Publish typed HUD snapshot ~4x/sec during active play; selectors granularly notify subscribed slices
       if (isPlaying && currentTime - lastUiUpdate > 250) {
-        const activeSim = simRef.current || sim;
         const snap = buildWorldHudSnapshot(
           activeSim,
           societiesOpenRef.current,
@@ -633,11 +732,17 @@ export const App: React.FC = () => {
       window.removeEventListener('resize', handleResize);
       unsubInspect();
       unsubNotifications();
+      simEventCleanupRef.current?.();
+      simEventCleanupRef.current = null;
+      if (scenarioToastTimerRef.current) {
+        clearTimeout(scenarioToastTimerRef.current);
+        scenarioToastTimerRef.current = null;
+      }
       if (notificationTimeoutRef.current) clearTimeout(notificationTimeoutRef.current);
       interaction.destroy?.();
       renderer.destroy?.();
     };
-  }, [addChronicleEntry, showNotification, worldNonce]);
+  }, [attachSimEventListeners, showNotification, worldNonce]);
 
   // Action handlers
   const handleToggleView = () => {
@@ -912,7 +1017,7 @@ export const App: React.FC = () => {
     const attacker = sim.settlementSystem?.settlements?.get(attackerId);
     const prog = sim.civilizationAgeSystem?.getNuclearProgram?.(attackerId);
     if (!target?.center || !prog || prog.warheads <= 0) {
-      showNotification('Requires an active Modern Era target and an assembled nuclear warhead.');
+      showNotification('Requires an active Epoch 8+ target and an assembled nuclear warhead.');
       return;
     }
     prog.warheads = Math.max(0, prog.warheads - 1);
@@ -1132,6 +1237,56 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleToggleScholarFocus = (settlementId: number, enabled: boolean) => {
+    const sim = simRef.current;
+    if (!sim || typeof sim.setScholarFocus !== 'function') return;
+    const res = sim.setScholarFocus(settlementId, enabled);
+    if (res?.ok) {
+      soundManager.playClick();
+      showNotification(res.scholarFocus ? '📚 Scholar Focus enabled (+35% Knowledge)' : '📚 Scholar Focus disabled');
+      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
+    }
+  };
+
+  const handleSetGovernment = (settlementId: number, governmentId: string) => {
+    const sim = simRef.current;
+    if (!sim || typeof sim.setSettlementGovernment !== 'function') return;
+    const res = sim.setSettlementGovernment(settlementId, governmentId);
+    if (res?.ok) {
+      soundManager.playClick();
+      showNotification(`⚖️ Adopted ${res.governmentName}`);
+      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
+    } else if (res?.reason) {
+      showNotification(`⚠️ ${res.reason}`);
+    }
+  };
+
+  const handleSetLaw = (settlementId: number, slotKey: string, lawId: string) => {
+    const sim = simRef.current;
+    if (!sim || typeof sim.setSettlementLaw !== 'function') return;
+    const res = sim.setSettlementLaw(settlementId, slotKey, lawId);
+    if (res?.ok) {
+      soundManager.playClick();
+      showNotification(`📜 Enacted ${res.lawName}`);
+      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
+    } else if (res?.reason) {
+      showNotification(`⚠️ ${res.reason}`);
+    }
+  };
+
+  const handleEnactCountermeasure = (instanceId: number, settlementId?: number) => {
+    const sim = simRef.current;
+    if (!sim || typeof sim.enactCrisisCountermeasure !== 'function') return;
+    const res = sim.enactCrisisCountermeasure(instanceId, settlementId ?? null);
+    if (res?.ok) {
+      soundManager.playBuild();
+      showNotification(`🛡️ Mobilized ${res.payerName} against ${res.crisis?.name || 'crisis'}!`);
+      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
+    } else if (res?.reason) {
+      showNotification(`⚠️ ${res.reason}`);
+    }
+  };
+
   const downloadJsonFile = (filename: string, payload: unknown) => {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1169,16 +1324,28 @@ export const App: React.FC = () => {
   };
 
   const applyLoadedSimulation = (loaded: Simulation, toastMsg: string) => {
+    if (scenarioToastTimerRef.current) {
+      clearTimeout(scenarioToastTimerRef.current);
+      scenarioToastTimerRef.current = null;
+    }
+
     const loadedScenario = loaded._scenario === 'modern_nuclear' ? 'modern_nuclear' : 'warring';
     pendingScenarioRef.current = loadedScenario;
     setScenario(loadedScenario);
 
     simRef.current = loaded;
+    simEventCleanupRef.current?.();
+    simEventCleanupRef.current = attachSimEventListeners(loaded);
+
     if (rendererRef.current) {
-      rendererRef.current.world = loaded.world;
-      rendererRef.current.simulation = loaded;
-      rendererRef.current.selectedEntity = null;
-      rendererRef.current.followAgentId = null;
+      if (typeof rendererRef.current.setWorldAndSimulation === 'function') {
+        rendererRef.current.setWorldAndSimulation(loaded.world, loaded);
+      } else {
+        rendererRef.current.world = loaded.world;
+        rendererRef.current.simulation = loaded;
+        rendererRef.current.selectedEntity = null;
+        rendererRef.current.followAgentId = null;
+      }
       if (loaded.agents && loaded.agents.length > 0) {
         rendererRef.current.centerOn(loaded.agents[0].x, loaded.agents[0].y, 14, true);
       } else {
@@ -1199,7 +1366,13 @@ export const App: React.FC = () => {
     setSimInstance(loaded);
     setInspectedEntity(null);
     setFollowAgentId(null);
-    setChronicleEvents([]);
+
+    const restoredHighlights = loaded.chronicleSystem?.getHighlights?.(15) || [];
+    setChronicleEvents(
+      restoredHighlights.length > 0
+        ? restoredHighlights.map((entry: any) => `${entry.date ? `[${entry.date}] ` : ''}${entry.text}`)
+        : [`Restored realm at Tick ${loaded.clock?.tick ?? 0} (Seed: ${loaded.seed}).`]
+    );
     publishWorldHudSnapshot(buildWorldHudSnapshot(loaded, societiesOpenRef.current, diplomacyOpenRef.current));
     if (typeof document !== 'undefined') {
       document.body.dataset.screen = 'playing';
@@ -1315,8 +1488,6 @@ export const App: React.FC = () => {
       {gameScreen === 'title' && (
         <StartScreen
           version={packageJson.version}
-          selectedScenario={scenario}
-          onSelectScenario={setScenario}
           worldConfig={worldConfig}
           onChangeWorldConfig={setWorldConfig}
           savedMeta={savedMeta}
@@ -1347,6 +1518,11 @@ export const App: React.FC = () => {
                   is25D={is25D}
                   weather={currentWeather || undefined}
                   dominantAge={dominantAge || undefined}
+                  activeCrises={activeCrises}
+                  onOpenCrises={() => {
+                    setCivilizationRequestedTab('governance');
+                    setCivilizationOpen(true);
+                  }}
                   lodStats={lodStats || undefined}
                 />
               </div>
@@ -1378,7 +1554,10 @@ export const App: React.FC = () => {
                     }
                     return next;
                   })}
-                  onToggleCivilization={() => setCivilizationOpen((prev) => !prev)}
+                  onToggleCivilization={() => {
+                    setCivilizationRequestedTab(null);
+                    setCivilizationOpen((prev) => !prev);
+                  }}
                   onSave={() => { void handleSave(); }}
                   onLoad={() => { void handleLoad(); }}
                   onExportWorld={handleExportWorld}
@@ -1520,8 +1699,12 @@ export const App: React.FC = () => {
             {civilizationOpen && (
               <CivilizationModal
                 isOpen={civilizationOpen}
-                onClose={() => setCivilizationOpen(false)}
+                onClose={() => {
+                  setCivilizationOpen(false);
+                  setCivilizationRequestedTab(null);
+                }}
                 simulation={simInstance}
+                requestedTab={civilizationRequestedTab}
                 onSelectAgent={handleSelectAgentById}
                 onSelectBuilding={handleSelectBuildingById}
                 onFollowAgent={handleFollowAgent}
@@ -1531,6 +1714,10 @@ export const App: React.FC = () => {
                 onLaunchSpyOp={handleLaunchSpyOp}
                 onAdvanceWonder={handleAdvanceWonder}
                 onCommissionWonder={handleCommissionWonder}
+                onToggleScholarFocus={handleToggleScholarFocus}
+                onSetGovernment={handleSetGovernment}
+                onSetLaw={handleSetLaw}
+                onEnactCountermeasure={handleEnactCountermeasure}
                 onExportWorld={handleExportWorld}
                 onExportChronicle={handleExportChronicle}
                 onImportWorld={handleImportWorld}

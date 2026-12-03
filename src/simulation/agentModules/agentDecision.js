@@ -9,7 +9,7 @@ function tickOf(simulation) {
 
 function canAgentMineResource(agent, res, simulation) {
   if (!res) return false;
-  const reqEra = res.requiredEraId || (res.resourceType === "uranium" ? 6 : 1);
+  const reqEra = res.requiredEraId || (res.resourceType === "uranium" ? 8 : 1);
   if (reqEra <= 1) return true;
   const sid = agent.settlementId || simulation?.settlementSystem?.agentSettlementMap?.get(agent.id) || null;
   if (sid == null) return false;
@@ -294,6 +294,12 @@ export function generateGoals(agent, simulation, perception = null) {
     agent.goals.push({ type: "patrol", priority: 65 });
   } else if (job === "priest") {
     agent.goals.push({ type: "pray", priority: 70 });
+  } else if (job === "scholar") {
+    if (homeSettlement?.center) {
+      agent.goals.push({ type: "gather_at_hearth", priority: 66, target: homeSettlement.center });
+    } else {
+      agent.goals.push({ type: "socialize", priority: 55 });
+    }
   }
 
   // 5. Reproduction & Family Life

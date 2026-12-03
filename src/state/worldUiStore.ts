@@ -37,6 +37,7 @@ export const EMPTY_HUD_SNAPSHOT: WorldHudSnapshot = {
   relations: [],
   diplomaticHistory: [],
   chronicleEntries: [],
+  activeCrises: [],
 };
 
 let currentHudSnapshot: WorldHudSnapshot = EMPTY_HUD_SNAPSHOT;

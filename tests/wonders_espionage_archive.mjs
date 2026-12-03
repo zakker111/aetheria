@@ -110,7 +110,7 @@ console.log('--- Testing Cultural Wonders, Espionage/Guilds & Era Archive ---');
     'sabotage_bridge collapses enemy bridge health and clears bridge tiles');
 
   // Warhead sabotage
-  sim.civilizationAgeSystem.setSettlementAge(s2.id, 6, true);
+  sim.civilizationAgeSystem.setSettlementAge(s2.id, 8, true);
   const prog2 = sim.civilizationAgeSystem.getNuclearProgram(s2.id);
   prog2.warheads = 2;
   prog2.progress = 80;
@@ -147,14 +147,14 @@ console.log('--- Testing Cultural Wonders, Espionage/Guilds & Era Archive ---');
   simA.civilizationAgeSystem.commissionWonder(s1.id, 'atomic_reactor', simA.clock.tick);
   simA.civilizationAgeSystem.advanceWonderProgress(s1.id, 150, simA.clock.tick);
 
-  simA.chronicleSystem.add('era', 'Early Tribal Harvest Festival', { eraId: 1, eraName: 'Tribal Era' });
-  simA.chronicleSystem.add('war', 'Atomic Deterrence Pact', { eraId: 6, eraName: 'Modern Era' });
+  simA.chronicleSystem.add('era', 'Early Tribal Harvest Festival', { eraId: 1, eraName: 'Stone Age' });
+  simA.chronicleSystem.add('war', 'Atomic Deterrence Pact', { eraId: 8, eraName: 'Modern & Atomic Age' });
 
   const era1Entries = simA.chronicleSystem.getByEra(1);
-  const era6Entries = simA.chronicleSystem.getByEra(6);
+  const era8Entries = simA.chronicleSystem.getByEra(8);
   assertTrue(era1Entries.some(e => e.text.includes('Early Tribal Harvest')), 'chronicleSystem.getByEra(1) returns Era 1 entries');
-  assertTrue(era6Entries.some(e => e.text.includes('Atomic Deterrence Pact')) && !era6Entries.some(e => e.text.includes('Early Tribal Harvest')),
-    'chronicleSystem.getByEra(6) filters cleanly to Modern Era entries');
+  assertTrue(era8Entries.some(e => e.text.includes('Atomic Deterrence Pact')) && !era8Entries.some(e => e.text.includes('Early Tribal Harvest')),
+    'chronicleSystem.getByEra(8) filters cleanly to Modern & Atomic Age entries');
 
   // Save & Deserialize
   const snapshot = simA.serialize();
@@ -162,7 +162,7 @@ console.log('--- Testing Cultural Wonders, Espionage/Guilds & Era Archive ---');
   const restoredWonder = restored.civilizationAgeSystem.getWonderState(s1.id);
   assertTrue(Boolean(restoredWonder && restoredWonder.key === 'atomic_reactor' && restoredWonder.stage >= 2),
     'save/load round-trip preserves active Cultural Wonder progress & stage');
-  assertTrue(restored.chronicleSystem.getByEra(6).some(e => e.text.includes('Atomic Deterrence Pact')),
+  assertTrue(restored.chronicleSystem.getByEra(8).some(e => e.text.includes('Atomic Deterrence Pact')),
     'save/load round-trip preserves Era-tagged Chronicle entries');
   assertTrue(
     JSON.stringify(restored.espionageSystem.serialize()) === JSON.stringify(simA.espionageSystem.serialize()),

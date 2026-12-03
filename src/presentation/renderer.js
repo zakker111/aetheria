@@ -364,6 +364,22 @@ export class CanvasRenderer {
     this.canvas.addEventListener("touchend", this._onTouchEnd, { passive: true });
   }
 
+  setWorldAndSimulation(world, simulation) {
+    this.world = world;
+    this.simulation = simulation;
+    this.selectedEntity = null;
+    this.followAgentId = null;
+    this.visualEffects = [];
+    if (this._terrainChunks) {
+      this._terrainChunks.clear();
+    }
+    if (this._terrainChunksLatest) {
+      this._terrainChunksLatest.clear();
+    }
+    this._terrainCacheBytes = 0;
+    this.initClouds();
+  }
+
   destroy() {
     if (this._terrainChunks) {
       this._terrainChunks.clear();

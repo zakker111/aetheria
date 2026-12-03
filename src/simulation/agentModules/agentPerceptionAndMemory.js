@@ -199,8 +199,8 @@ export function addLifeEvent(agent, AgentClass, kind, text, tick = 0, icon = "�
     || ageSys?.getDominantAge?.()
     || null;
   const eraId = eraObj?.ageId ?? eraObj?.id ?? 1;
-  const eraName = eraObj?.ageName ?? eraObj?.name ?? "Tribal Era";
-  const eraIcon = eraObj?.icon ?? "🏕️";
+  const eraName = eraObj?.ageName ?? eraObj?.name ?? "Stone Age";
+  const eraIcon = eraObj?.icon ?? "🪨";
   agent.lifeHistory.push({
     tick: safeTick,
     year,

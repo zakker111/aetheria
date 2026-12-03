@@ -34,10 +34,10 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 - **Lethal Combat & Casualties**: Health drops to zero cause permanent death, battle gear drops, and named battles (*"Battle of Oakhaven Ridge"*).
 - **Peace Conferences**: Treaties with vassalage, tribute, demilitarization, and prisoner ransoming.
 
-### 5. Coastal, Naval, Fortifications & Era 1–7 Progression
+### 5. Coastal, Naval, Fortifications & 10-Epoch Human History
 - **Great Lakes, Harbors & Bridges (`navalSystem.js`, `infrastructureSystem.js`)**: Organic watersheds, shoreline docks, fishing boats, river cargo barges, amphibious raid longboats, and multi-tile timber bridges.
 - **City Walls, Watchtowers & Siege Breaches (`fortificationSystem.js`)**: Era-scaled 4-connected walls, friendly/hostile gates, active watchtowers, and physical siege breaches into rubble gaps.
-- **Era 1–7 Structures, Wonders & Espionage**: Lv 1–3 civic upgrades, enduring Era 1–7 heritage landmarks, outward urban expansion & Metropolis mergers, 3-stage Cultural Wonders, guild espionage, and Modern/Nuclear Total War deterrence.
+- **Epoch 1–10 Structures, Wonders & Espionage**: Lv 1–3 civic upgrades, enduring Epoch 1–10 heritage landmarks, outward urban expansion & Metropolis mergers, 3-stage Cultural Wonders, guild espionage, and Epoch 8+ Atomic Total War deterrence.
 - **Historical Lives, Religion & Analytics**: Deterministic multi-generation surnames, Era-stamped `lifeHistory`, heirloom inheritance, procedural faiths with doctrinal diplomacy, cemeteries with conjured ancestor spirits, paved Era 2+ avenues, fallen realm histories, inline renaming, and interactive World Statistics SVG charts inside Chancellery (`C`).
 - **Living Seasons, Custom Worlds, Refugees & Coalitions (Phase 15 · v1.16.0)**: Dynamic seasons (`Spring`, `Summer`, `Autumn`, `Winter`) with snowfall/blizzards, winter hearth firewood upkeep, walkable frozen river ice crossings, Flood/Earthquake/Blizzard cataclysms with divine tools, custom World Builder drawer (custom seeds, map dimensions `120×120` to `200×200`, `Continents`/`Islands`/`Highlands`, resources, 2–6 kingdoms, disasters toggle), low-population refugee resettlement, and small-town mutual defense coalitions against common enemies.
 - **Seasonal Festivals, Coalition Relief & Harvest Cycles (Phase 16 · v1.17.0)**: Provisioned towns celebrate *Spring Blossom*, *Autumn Harvest*, and *Midwinter Hearth* festivals, Coalition allies mobilize relief warbands when partners are attacked, Autumn boosts wheat harvests while heated Winter hearths speed indoor crafting, and Settlement Inspector highlights festivals, refugees, and winter heating status.
@@ -45,6 +45,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 - **Coalition Resolution, Timber Aid & Resettlement Supply Packs (Phase 18 · v1.19.0)**: Mutual Defense Coalitions resolve into enduring alliances when common enemies fall or peace returns, allies send emergency winter timber alongside food aid, allied refugee donors supply starter food/wood packs with immediate shelter claims, and Settlement Inspector lists active coalitions.
 - **World Statistics Cultural Ledger & Wartime Sanctuary (Phase 19 · v1.20.0)**: World Statistics exposes realm prestige tiers, Golden Ages, festivals, and refugee flows (`+in / -out`), while alliances and peace treaties clear refugee cooldowns on devastated realms and peaceful neighbors send wartime sanctuary settlers.
 - **Disaster Relief Convoys & Frontline Navigation (Phase 20 · v1.21.0)**: Floods, earthquakes, and blizzards open refugee recovery windows and trigger friendly humanitarian food/wood convoys, Settlement Inspector surfaces disaster recovery timers, and War Room adds direct `Pan to Front` camera jumping.
+- **10-Epoch Human History, Governance Laws & Era Crises (Phase 21 · v1.22.0)**: Full 10-epoch progression (`Stone Age` → `Orbital & Space Age`) with dual-track Civic Growth + Scholar Knowledge Points, `Scholar Focus` policy, 10 historical Governments & 3-slot Social Laws (`governanceSystem.js`), world-shaping Era Crises & countermeasures (`crisisSystem.js`), Epoch 1–10 Start Screen bookmarks, Epoch 1–10 archive filters, and schema v1 → v2 legacy migration.
 
 ### 6. High-Agent Spatial LOD Architecture
 - **Tier 0 (Focus)**: Full 60Hz cognitive steering and animation.
@@ -54,7 +55,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 
 ---
 
-## 🧪 Automated Test Suites (33/33)
+## 🧪 Automated Test Suites (34/34)
 
 1. `tests/soak.mjs` — 1,000+ tick longevity benchmark ensuring 0 crashes and demographic balance.
 2. `tests/determinism.mjs` — Bit-exact RNG and state progression across identical seeds and save/load resumes.
@@ -73,15 +74,15 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 15. `tests/chaos_diplomacy_nukes_history.mjs` — Multi-front wars, rebellions, causal diplomacy, nuclear strikes, and memorials.
 16. `tests/wonders_espionage_archive.mjs` — 3-stage Cultural Wonders, guild sabotage, and Era chronicle filters.
 17. `tests/fortifications_siege_breach.mjs` — Perimeter walls, gates, active watchtowers, and physical siege breaches.
-18. `tests/modern_nuclear_total_war.mjs` — Era 7 Nuclear Age progression, dual rocket artillery, Total Wars, and MAD retaliation.
+18. `tests/modern_nuclear_total_war.mjs` — Epoch 8 Modern & Atomic Age progression, dual rocket artillery, Total Wars, and MAD retaliation.
 19. `tests/spawning_and_diplomacy.mjs` — Wall-safe citizen spawning, pioneer colonization, alliances, and diplomatic logs.
 20. `tests/deep_structures_ecology_diplomacy.mjs` — Tanks/aircraft overflight, nuclear infrastructure gating, ecology, and vassalage.
 21. `tests/era_buildings_upgrades.mjs` — Era 1–6 civic structures, Lv 1–3 upgrades, buffs, and save/load parity.
-22. `tests/city_expansion_era_landmarks.mjs` — Distinct Era 1–7 monuments, disaster survival, and outward urban sprawl.
+22. `tests/city_expansion_era_landmarks.mjs` — Distinct Epoch 1–10 monuments, disaster survival, and outward urban sprawl.
 23. `tests/historical_lives_and_people.mjs` — Deterministic surnames, inheritance, `lifeHistory`, heirlooms, and people roster.
 24. `tests/combatdepth.mjs` — Battlefield wounds, veteran campaign counters, and deterministic combat recovery.
 25. `tests/soldiers.mjs` — Professional soldier recruitment, population caps, economy tracking, and save/load parity.
-26. `tests/phase13_features.mjs` — World Statistics snapshots, Era 2/6 mountain deposits, external border raids, ruin salvage, and stalemate peace.
+26. `tests/phase13_features.mjs` — World Statistics snapshots, Epoch 2/8 mountain deposits, external border raids, ruin salvage, and stalemate peace.
 27. `tests/phase14_features.mjs` — Obsolete wall/road salvage, fallen realms archive, inline renaming, diverse mortality causes, procedural creeds, cemeteries & spirits, paved roads, inter-town visits, and splinter settlements.
 28. `tests/phase15_features.mjs` — Dynamic seasons & winter firewood, frozen river ice crossings, Flood/Earthquake/Blizzard disasters, Custom World Builder, refugee resettlement, and small-town coalitions.
 29. `tests/phase16_features.mjs` — Seasonal festivals & cultural renown, coalition relief armies, autumn harvest yield bonus, winter foraging frost delay, and heated winter hearth crafting speed.
@@ -89,6 +90,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 31. `tests/phase18_features.mjs` — Coalition threat resolution into enduring alliances, winter timber aid, cold-crisis refugee eligibility, and allied resettlement supply packs.
 32. `tests/phase19_features.mjs` — Wartime third-party refugee sanctuary, alliance/peace cooldown reset, and World Statistics cultural prestige & refugee telemetry.
 33. `tests/phase20_features.mjs` — Cataclysm impact tracking, allied food/wood disaster relief convoys, recovery settlers, inspector banners, and frontline HUD jump.
+34. `tests/ten_epochs_history.mjs` — All 10 Epochs (Stone → Space), Scholar Knowledge progression, Governments & Social Laws, Era Crises & countermeasures, Epoch 9–10 units/buildings/recipes, and schema v1 → v2 save migration.
 
 ---
 

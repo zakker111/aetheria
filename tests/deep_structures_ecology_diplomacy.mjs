@@ -79,7 +79,7 @@ console.log('--- Testing Deep Structures, Ecology (Trees/Ores/Animals/Hunters), 
 {
   const sim = new Simulation(8181, 128, 128, { scenario: 'warring' });
   const s = Array.from(sim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id)[0];
-  sim.civilizationAgeSystem.setSettlementAge(s.id, 6, true);
+  sim.civilizationAgeSystem.setSettlementAge(s.id, 8, true);
   s.stockpile.ore = 80;
   s.buildings = [];
   sim.buildings = sim.buildings.filter(b => b.settlementId !== s.id);

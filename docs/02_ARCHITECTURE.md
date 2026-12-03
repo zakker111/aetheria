@@ -7,7 +7,7 @@ A highly modular **browser-first** simulation where every mechanic can be implem
 - **Browser shell:** web lifecycle, input, menus, loading, browser capability detection, storage.
 - **Presentation:** renderer, VFX, audio, UI, camera.
 - **Interaction:** god tools, selection, inspection and player commands.
-- **Simulation:** clock, agents, actions, jobs, resources, buildings, factions, diplomacy, religion, economy, history, combat.
+- **Simulation:** clock, agents, actions, jobs, resources, buildings, factions, diplomacy, religion, economy, epochs, governance, crises, history, combat.
 - **World:** terrain, spatial queries, navigation, climate/environment.
 - **Persistence:** saves, versioning, migrations.
 - **Content:** data assets for items, buildings, traits, jobs, powers, cultures, factions and events.

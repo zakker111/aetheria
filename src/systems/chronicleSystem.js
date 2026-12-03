@@ -31,7 +31,7 @@ export class ChronicleSystem {
       date: this.formatDate(tick),
       kind,          // founding | war | plague | famine | fire | death | wonder | ruin | peace | era | espionage
       eraId: extra.eraId ?? domAge?.id ?? 1,
-      eraName: extra.eraName ?? domAge?.name ?? 'Tribal Era',
+      eraName: extra.eraName ?? domAge?.name ?? 'Stone Age',
       text,
       ...extra
     };

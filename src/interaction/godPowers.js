@@ -183,7 +183,7 @@ export class Interaction {
           this.simulation.createMountainDeposit?.(x, y, "iron_mountain");
           soundManager.playBuild();
           emitGodEffect({ type: "bounty", x, y });
-          this.notify("⛰️ Massive Iron Mountain Lode raised! (Unlocked for Era 2+ miners, 420 reserve)");
+          this.notify("⛰️ Massive Iron Mountain Lode raised! (Unlocked for Epoch 2+ miners, 420 reserve)");
         } else {
           this.notify("Mountain deposits must be raised on walkable terrain!");
         }
@@ -195,7 +195,7 @@ export class Interaction {
           this.simulation.createMountainDeposit?.(x, y, "uranium_mountain");
           soundManager.playBuild();
           emitGodEffect({ type: "bounty", x, y });
-          this.notify("☢️ Glowing Uranium Mountain Vein surfaced! (Unlocked for Era 6+ miners, 280 reserve)");
+          this.notify("☢️ Glowing Uranium Mountain Vein surfaced! (Unlocked for Epoch 8+ miners, 280 reserve)");
         } else {
           this.notify("Uranium veins must be surfaced on walkable terrain!");
         }
