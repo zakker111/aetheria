@@ -102,41 +102,63 @@ console.log('--- Testing Phase 15 Features (Seasons, Disasters, Custom World Bui
     worldConfig: { disastersEnabled: true },
   });
 
-  // Locate a river tile (or synthesize a controlled shallow river tile if needed for testing)
+  // Locate an inland lake water tile and an unfrozen flowing river water tile outside any lake
+  let lakeX = -1;
+  let lakeY = -1;
   let riverX = -1;
   let riverY = -1;
-  for (let y = 4; y < sim.world.height - 4 && riverX === -1; y++) {
+  for (let y = 4; y < sim.world.height - 4; y++) {
     for (let x = 4; x < sim.world.width - 4; x++) {
       const idx = y * sim.world.width + x;
-      if (sim.world.biome[idx] !== 'water' && sim.world.riverFlow[idx] > 0.3) {
+      if (lakeX === -1 && sim.world.lakeTiles[idx] > 0 && sim.world.biome[idx] === 'water') {
+        lakeX = x;
+        lakeY = y;
+      }
+      if (
+        riverX === -1 &&
+        sim.world.lakeTiles[idx] === 0 &&
+        sim.world.biome[idx] === 'water' &&
+        sim.world.riverFlow[idx] >= 0.45 &&
+        !sim.world.isBridge(x, y)
+      ) {
         riverX = x;
         riverY = y;
-        break;
       }
+      if (lakeX !== -1 && riverX !== -1) break;
     }
+    if (lakeX !== -1 && riverX !== -1) break;
+  }
+  if (lakeX === -1) {
+    lakeX = 18;
+    lakeY = 18;
+    const idx = lakeY * sim.world.width + lakeX;
+    sim.world.biome[idx] = 'water';
+    sim.world.waterLevel[idx] = 2.2;
+    sim.world.lakeTiles[idx] = 1;
   }
   if (riverX === -1) {
-    riverX = 20;
-    riverY = 20;
+    riverX = 24;
+    riverY = 24;
     const idx = riverY * sim.world.width + riverX;
-    sim.world.biome[idx] = 'grassland';
-    sim.world.elevation[idx] = 28;
-    sim.world.riverFlow[idx] = 0.42;
+    sim.world.biome[idx] = 'water';
+    sim.world.waterLevel[idx] = 1.85;
+    sim.world.riverFlow[idx] = 0.78;
+    sim.world.lakeTiles[idx] = 0;
   }
 
-  // Advance clock into Winter (ticks 300..399) and verify seasonal ice freezes shallow rivers
+  // Advance clock into Winter (ticks 300..399) and verify lakes freeze while rivers do NOT freeze
   sim.clock.tick = 300;
   sim.weatherSystem.setWeather('snow', 200);
   assertTrue(
     sim.clock.getSeason() === 'winter' &&
       sim.world._winterIceActive === true &&
-      sim.world.isFrozenIce(riverX, riverY) &&
-      sim.world.isTilePassableForAgent(riverX, riverY),
-    `Winter freezes shallow river (${riverX},${riverY}) so citizens can cross on foot`
+      sim.world.isFrozenIce(lakeX, lakeY) &&
+      sim.world.isTilePassableForAgent(lakeX, lakeY),
+    `Winter freezes lake (${lakeX},${lakeY}) so citizens can cross on foot`
   );
   assertTrue(
-    sim.world.riverFlow[riverY * sim.world.width + riverX] > 0.28,
-    'Frozen river keeps underlying hydrology while passable'
+    !sim.world.isFrozenIce(riverX, riverY) && !sim.world.isTilePassableForAgent(riverX, riverY),
+    `Winter keeps flowing river (${riverX},${riverY}) unfrozen and impassable without a bridge`
   );
 
   // Winter hearth upkeep burns town firewood
@@ -155,8 +177,9 @@ console.log('--- Testing Phase 15 Features (Seasons, Disasters, Custom World Bui
   assertTrue(
     sim.clock.getSeason() === 'spring' &&
       sim.world._winterIceActive === false &&
+      !sim.world.isFrozenIce(lakeX, lakeY) &&
       !sim.world.isFrozenIce(riverX, riverY),
-    'Frozen river ice thaws cleanly when Spring & clear weather return'
+    'Frozen lake ice thaws cleanly when Spring & clear weather return'
   );
 
   // Manual Disasters: Flood, Earthquake, Blizzard

@@ -224,7 +224,7 @@ export const Dock: React.FC<DockProps> = ({ currentTool, onSelectTool }) => {
           <button
             className={getToolBtnClass('blizzard')}
             onClick={() => onSelectTool('blizzard')}
-            title="Summon a Winter Blizzard that freezes shallow rivers"
+            title="Summon a Winter Blizzard that freezes lakes (rivers stay flowing)"
           >
             🌨️ Blizzard
           </button>

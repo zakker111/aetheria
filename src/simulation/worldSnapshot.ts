@@ -67,6 +67,7 @@ export function buildSettlementSummary(sim: any, s: any): SettlementSummary {
     fortifications: sim.fortificationSystem?.getSettlementFortificationSummary?.(s.id),
     culture: s.culture,
     growthTrend: s.growthTrend,
+    history: Array.isArray(s.history) ? s.history.slice(-90) : [],
   };
 }
 

@@ -9,8 +9,8 @@ export const WEATHER_TYPES = {
   RAIN: { id: 'rain', name: 'Rainstorm', icon: '🌧️', ambientLight: 0.85, description: 'Precipitation douses wildfires & enriches soil' },
   STORM: { id: 'storm', name: 'Thunderstorm', icon: '⛈️', ambientLight: 0.65, description: 'Severe thunder, dark tempest & lightning strikes' },
   DROUGHT: { id: 'drought', name: 'Solar Drought', icon: '🔥', ambientLight: 1.15, description: 'Intense sun increases wildfire hazards' },
-  SNOW: { id: 'snow', name: 'Snowfall', icon: '❄️', ambientLight: 0.92, description: 'Crisp winter snowfall frosting shallow rivers and slowing crops' },
-  BLIZZARD: { id: 'blizzard', name: 'Blizzard', icon: '🌨️', ambientLight: 0.72, description: 'Gale-force snowstorm freezing rivers and straining town firewood' },
+  SNOW: { id: 'snow', name: 'Snowfall', icon: '❄️', ambientLight: 0.92, description: 'Crisp winter snowfall freezing inland lakes while rivers stay flowing' },
+  BLIZZARD: { id: 'blizzard', name: 'Blizzard', icon: '🌨️', ambientLight: 0.72, description: 'Gale-force snowstorm freezing lakes solid and straining town firewood' },
 };
 
 const SEASON_WEATHER_POOLS = {

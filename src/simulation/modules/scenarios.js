@@ -221,6 +221,18 @@ export function applyEpochBookmarkScenario(sim, targetEpoch = 1) {
     if (epoch >= 2) {
       sim.fortificationSystem?.fortifySettlement?.(s.id, { tick: 0 });
     }
+
+    sim.settlementSystem?.recordSettlementHistory?.(s.id, {
+      category: 'era',
+      icon: epochCfg.icon || '📜',
+      title: `Chartered in ${epochCfg.name}`,
+      detail: `${s.name} began this era with ${s.population} citizens, ${epochCfg.monumentName || 'monument'}, and ${epochCfg.governmentLabel || 'state law'}.`,
+      eraId: epochCfg.id,
+      eraName: epochCfg.name,
+      tick: 0,
+      x: s.center?.x,
+      y: s.center?.y,
+    });
   }
 }
 
@@ -346,6 +358,18 @@ export function applyModernNuclearScenario(sim) {
 
     // Fortify perimeter with Reinforced Bastion Walls & Corner Watchtowers
     sim.fortificationSystem?.fortifySettlement?.(s.id, { tick: 0 });
+
+    sim.settlementSystem?.recordSettlementHistory?.(s.id, {
+      category: 'era',
+      icon: '☢️',
+      title: `Atomic Superpower Mobilized`,
+      detail: `${s.name} entered Epoch 8 with ${s.population} citizens, bastions, and atomic deterrence.`,
+      eraId: targetEra,
+      eraName: 'Modern & Atomic Age',
+      tick: 0,
+      x: s.center?.x,
+      y: s.center?.y,
+    });
   }
 
   // Seed geopolitical web: Conventional Combined-Arms Total War (Tanks, Planes, Artillery), Alliance Pact, and Sanctions

@@ -115,6 +115,12 @@ export const WondersTab: React.FC<WondersTabProps> = ({
                   </div>
                 )}
 
+                {ageSum?.nuclearInfra?.deterrenceDisrupted && (
+                  <div className="text-[10px] px-2 py-1 rounded bg-red-950/60 border border-red-500/40 text-red-200 font-mono-tabular">
+                    ⚠️ Nuclear Deterrence Sabotaged until T{ageSum.nuclearInfra.deterrenceDisruptedUntil}
+                  </div>
+                )}
+
                 {guilds && (
                   <div className="text-[11px] text-slate-300 border-t border-white/6 pt-1.5 font-mono-tabular">
                     <div>
@@ -201,40 +207,52 @@ export const WondersTab: React.FC<WondersTabProps> = ({
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button
-                    onClick={() => runOp('sabotage_granary')}
-                    className="py-1.5 px-2 bg-orange-950 border-0 rounded text-orange-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-orange-900"
+                    onClick={() => runOp('sabotage_silo')}
+                    className="py-1.5 px-2 bg-red-900 border border-red-400/35 rounded text-red-100 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-red-800"
                   >
-                    Burn Granary
+                    🚀 Destroy Silo &amp; MAD
                   </button>
                   <button
-                    onClick={() => runOp('sabotage_bridge')}
-                    className="py-1.5 px-2 bg-red-950 border-0 rounded text-red-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-red-900"
+                    onClick={() => runOp('sabotage_wonder')}
+                    className="py-1.5 px-2 bg-amber-900 border border-amber-400/35 rounded text-amber-100 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-amber-800"
                   >
-                    Blow Bridge
+                    🏛️ Destroy Wonder
                   </button>
                   <button
                     onClick={() => runOp('sabotage_warhead')}
                     className="py-1.5 px-2 bg-lime-900 border-0 rounded text-lime-100 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-lime-800"
                   >
-                    Disarm Warhead
+                    ☢️ Disarm Warhead
+                  </button>
+                  <button
+                    onClick={() => runOp('sabotage_granary')}
+                    className="py-1.5 px-2 bg-orange-950 border-0 rounded text-orange-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-orange-900"
+                  >
+                    🔥 Burn Granary
+                  </button>
+                  <button
+                    onClick={() => runOp('sabotage_bridge')}
+                    className="py-1.5 px-2 bg-red-950 border-0 rounded text-red-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-red-900"
+                  >
+                    🧨 Blow Bridge
                   </button>
                   <button
                     onClick={() => runOp('steal_blueprints')}
                     className="py-1.5 px-2 bg-blue-950 border-0 rounded text-blue-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-blue-900"
                   >
-                    Steal Blueprints
+                    📐 Steal Blueprints
                   </button>
                   <button
                     onClick={() => runOp('incite_revolt')}
                     className="py-1.5 px-2 bg-fuchsia-950 border-0 rounded text-fuchsia-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-fuchsia-900"
                   >
-                    Incite Revolt
+                    ✊ Incite Revolt
                   </button>
                   <button
                     onClick={() => runOp('counter_espionage')}
                     className="py-1.5 px-2 bg-teal-900 border-0 rounded text-teal-100 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:bg-teal-800"
                   >
-                    Counter-Intel Sweep
+                    🛡️ Counter-Intel Sweep
                   </button>
                 </div>
               </div>

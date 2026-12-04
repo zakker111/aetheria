@@ -88,13 +88,88 @@ export class ChronicleSystem {
     }
   }
 
+  _cityHistory(settlementId, entry) {
+    if (settlementId == null) return;
+    this.sim?.settlementSystem?.recordSettlementHistory?.(settlementId, entry);
+  }
+
   _wireEvents() {
     const bus = this.sim?.eventBus;
     if (!bus) return;
 
     bus.on('SETTLEMENT_FOUNDED', (d) => {
       this.add('founding', `${d.name || 'A new settlement'} was founded at (${Math.round(d.x)},${Math.round(d.y)}).`,
-        { settlementName: d.name });
+        { settlementName: d.name, settlementId: d.id ?? d.settlementId });
+      this._cityHistory(d.id ?? d.settlementId, {
+        category: 'civic',
+        icon: '🏕️',
+        title: `${d.name || 'Settlement'} Founded`,
+        detail: `Settlers established a new hold at (${Math.round(d.x || 0)}, ${Math.round(d.y || 0)}).`,
+        x: d.x,
+        y: d.y,
+      });
+    });
+    bus.on('SETTLEMENT_TIER_UP', (d) => {
+      this.add('era', `${d.icon || '🏛️'} ${d.name || 'A settlement'} grew from ${d.prevTier || 'Village'} into a ${d.tier || 'Town'} (Pop ${d.population || '?'}).`, {
+        icon: d.icon || '🏛️',
+        settlementId: d.settlementId ?? d.id,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.settlementId ?? d.id, {
+        category: 'civic',
+        icon: d.icon || '🏛️',
+        title: `Elevated to ${d.tier || 'Town'}`,
+        detail: `${d.name} rose from ${d.prevTier || 'settlement'} to ${d.tier} with ${d.population || '?'} citizens.`,
+        tick: d.tick,
+        x: d.x,
+        y: d.y,
+      });
+    });
+    bus.on('CIVILIZATION_AGE_ADVANCED', (d) => {
+      this.add('era', `${d.icon || '🌟'} ${d.settlementName || 'A civilization'} advanced into Epoch ${d.ageId || '?'}: ${d.age || 'New Age'}!`, {
+        icon: d.icon || '🌟',
+        eraId: d.ageId,
+        eraName: d.age,
+        settlementId: d.settlementId,
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'era',
+        icon: d.icon || '🌟',
+        title: `Entered ${d.age || 'New Epoch'}`,
+        detail: `${d.settlementName} unlocked Epoch ${d.ageId}: ${d.age}.`,
+        eraId: d.ageId,
+        eraName: d.age,
+        tick: d.tick,
+      });
+    });
+    bus.on('CITY_EVENT_OCCURRED', (d) => {
+      if (!d) return;
+      const chronKind =
+        d.category === 'crisis' ? 'fire'
+        : d.category === 'wonder' ? 'wonder'
+        : d.category === 'war' ? 'war'
+        : d.category === 'culture' ? 'culture'
+        : 'era';
+      this.add(chronKind, `${d.icon || '🏛️'} ${d.title}: ${d.detail || ''}`.trim(), {
+        icon: d.icon || '🏛️',
+        settlementId: d.settlementId,
+        eraId: d.eraId,
+        eraName: d.eraName,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.settlementId, {
+        category: d.category || 'civic',
+        icon: d.icon || '🏛️',
+        title: d.title,
+        detail: d.detail,
+        eraId: d.eraId,
+        eraName: d.eraName,
+        tick: d.tick,
+        x: d.x,
+        y: d.y,
+      });
     });
     bus.on('SETTLEMENTS_MERGED', (d) => {
       this.add('era', `🌆 Grand Civic Union! ${d.secondaryName || 'A neighboring city'} merged into ${d.primaryName || 'a metropolis'} (${d.tier || 'City'}, Pop ${d.population || '?'}).`, {
@@ -117,28 +192,54 @@ export class ChronicleSystem {
           attackerId: d.settlementA_id, defenderId: d.settlementB_id,
           frontLine: w?.frontLine ? { ...w.frontLine } : null
         });
+        this._cityHistory(d.settlementA_id, { category: 'war', icon: '⚔️', title: `Declared War on ${b}`, detail: title });
+        this._cityHistory(d.settlementB_id, { category: 'war', icon: '⚔️', title: `Attacked by ${a}`, detail: title });
       } else if (/peace|treaty/i.test(title)) {
-        this.add('peace', `🕊️ ${a} and ${b} made peace: ${title.replace(/[^\p{L}\p{P}\p{N}\s]/gu, '').trim() || 'a treaty'}.`, {
+        const clean = title.replace(/[^\p{L}\p{P}\p{N}\s]/gu, '').trim() || 'a treaty';
+        this.add('peace', `🕊️ ${a} and ${b} made peace: ${clean}.`, {
           icon: '🕊️', kind2: 'peace',
           settlementIds: [d.settlementA_id, d.settlementB_id]
         });
+        this._cityHistory(d.settlementA_id, { category: 'war', icon: '🕊️', title: `Peace with ${b}`, detail: clean });
+        this._cityHistory(d.settlementB_id, { category: 'war', icon: '🕊️', title: `Peace with ${a}`, detail: clean });
       } else if (/alliance/i.test(title)) {
-        this.add('peace', `🤝 ${a} and ${b} became allies: ${title.replace(/[^\p{L}\p{P}\p{N}\s]/gu, '').trim() || 'an alliance'}.`, {
+        const clean = title.replace(/[^\p{L}\p{P}\p{N}\s]/gu, '').trim() || 'an alliance';
+        this.add('peace', `🤝 ${a} and ${b} became allies: ${clean}.`, {
           icon: '🤝', kind2: 'peace',
           settlementIds: [d.settlementA_id, d.settlementB_id]
         });
+        this._cityHistory(d.settlementA_id, { category: 'civic', icon: '🤝', title: `Alliance with ${b}`, detail: clean });
+        this._cityHistory(d.settlementB_id, { category: 'civic', icon: '🤝', title: `Alliance with ${a}`, detail: clean });
       } else {
         this.add('era', `${title}: ${a} ↔ ${b}.`, { icon: '📜' });
       }
     });
     bus.on('WARBAND_MOBILIZED', (d) => {
       this.add('war', `${d.settlementName || 'A town'} mobilized a warband of ${d.size || '?'} (${d.role || 'attack'}).`);
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: '⚔️',
+        title: `Warband Mobilized (${d.size || '?'})`,
+        detail: `${d.settlementName || 'City'} mustered forces for ${d.role || 'campaign'}.`,
+      });
     });
     bus.on('SETTLEMENT_PLUNDERED', (d) => {
       this.add('war', `${d.attackerName || 'Raiders'} plundered ${d.defenderName || 'a town'} — ${Math.round(d.food || 0)} food, ${Math.round(d.wood || 0)} wood seized.`);
+      this._cityHistory(d.defenderId, {
+        category: 'war',
+        icon: '💰',
+        title: `Plundered by ${d.attackerName || 'Raiders'}`,
+        detail: `${Math.round(d.food || 0)} food and ${Math.round(d.wood || 0)} wood carried off.`,
+      });
     });
     bus.on('SETTLEMENT_BURNED', (d) => {
       this.add('fire', `${d.defenderName || 'A town'} was set ablaze by ${d.attackerName || 'raiders'}. Flames spread across the rooftops.`);
+      this._cityHistory(d.defenderId, {
+        category: 'crisis',
+        icon: '🔥',
+        title: `Torched by ${d.attackerName || 'Raiders'}`,
+        detail: `Hostile raiders set rooftops ablaze across ${d.defenderName || 'the town'}.`,
+      });
     });
     bus.on('SETTLEMENT_RAZED', (d) => {
       this.add('ruin', `🔥 The city of ${d.name || 'a settlement'} was utterly razed to ruins by ${d.razer || 'conquerors'}. Only ashes and scorched earth remain.`);
@@ -169,6 +270,12 @@ export class ChronicleSystem {
         agentId: d.claimantId ?? null,
         settlementId: d.settlementId
       });
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: '👑',
+        title: `Succession Crisis`,
+        detail: `${d.claimantName || 'A pretender'} challenged ${d.monarchName || 'the throne'} (${d.reason || 'Disputed Claim'}).`,
+      });
     });
     bus.on('CROWN_USURPED', (d) => {
       this.add('era', `👑 Usurpation! ${d.usurperName || 'A claimant'} seized the throne of ${d.settlementName || 'the realm'} (${d.dynastyName || 'Royal House'}).`, {
@@ -176,11 +283,89 @@ export class ChronicleSystem {
         agentId: d.usurperId ?? null,
         settlementId: d.settlementId
       });
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: '👑',
+        title: `Crown Usurped by ${d.usurperName || 'Claimant'}`,
+        detail: `${d.dynastyName || 'Royal House'} changed hands in ${d.settlementName || 'the capital'}.`,
+      });
     });
     bus.on('REBELLION_CRUSHED', (d) => {
       this.add('peace', `🛡️ Loyalist forces of ${d.dynastyName || 'the crown'} crushed the claimant uprising in ${d.settlementName || 'the realm'}.`, {
         icon: '🛡️',
         settlementId: d.settlementId
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: '🛡️',
+        title: `Uprising Crushed`,
+        detail: `Loyalists restored royal order for ${d.dynastyName || 'the crown'}.`,
+      });
+    });
+    bus.on('GOVERNMENT_CHANGED', (d) => {
+      if (!d) return;
+      this.add('era', `${d.icon || '⚖️'} ${d.settlementName || 'A realm'} adopted ${d.governmentName || 'new governance'}.`, {
+        icon: d.icon || '⚖️',
+        settlementId: d.settlementId,
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: d.icon || '⚖️',
+        title: `Chartered ${d.governmentName}`,
+        detail: `Reorganized state governance under ${d.governmentName}.`,
+        tick: d.tick,
+      });
+    });
+    bus.on('LAW_ENACTED', (d) => {
+      if (!d) return;
+      if (d.byPlayer) {
+        this.add('era', `📜 ${d.settlementName || 'A realm'} enacted ${d.lawName || 'a new statute'}.`, {
+          icon: '📜',
+          settlementId: d.settlementId,
+        });
+      }
+      this._cityHistory(d.settlementId, {
+        category: 'civic',
+        icon: '📜',
+        title: `Statute Enacted: ${d.lawName}`,
+        detail: `Adopted ${d.lawName} under ${d.slotKey || 'state'} policy.`,
+        tick: d.tick,
+      });
+    });
+    bus.on('CRISIS_STARTED', (d) => {
+      if (!d) return;
+      this.add('plague', `${d.icon || '⚠️'} Era Crisis: ${d.name || 'Cataclysm'} struck ${d.settlementName || 'the world'}!`, {
+        icon: d.icon || '⚠️',
+        settlementId: d.settlementId,
+      });
+      if (d.settlementId != null) {
+        this._cityHistory(d.settlementId, {
+          category: 'crisis',
+          icon: d.icon || '⚠️',
+          title: `Crisis: ${d.name}`,
+          detail: `${d.name} tested city reserves and civic order.`,
+          tick: d.tick,
+        });
+      }
+    });
+    bus.on('CRISIS_COUNTERMEASURE', (d) => {
+      if (!d) return;
+      this.add('era', `🛡️ ${d.settlementName || 'A city'} mobilized relief countermeasures against ${d.name || 'the crisis'}.`, {
+        icon: '🛡️',
+        settlementId: d.settlementId,
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'crisis',
+        icon: '🛡️',
+        title: `Countered ${d.name}`,
+        detail: `${d.settlementName} deployed public emergency relief.`,
+        tick: d.tick,
+      });
+    });
+    bus.on('CRISIS_RESOLVED', (d) => {
+      if (!d) return;
+      this.add('peace', `🕊️ Crisis Overcome: ${d.name || 'The emergency'} subsided${d.countermeasured ? ' thanks to swift civic countermeasures' : ''}.`, {
+        icon: '🕊️',
       });
     });
     bus.on('AMPHIBIOUS_RAID_LAUNCHED', (d) => {
@@ -205,6 +390,8 @@ export class ChronicleSystem {
     bus.on('CONSTRUCTION_COMPLETED', (d) => {
       const bt = d?.buildingType || '';
       const builderBit = d?.builderName ? ` led by ${d.builderName}` : '';
+      const bObj = d?.buildingId != null ? this.sim?.buildings?.find?.(b => b && b.id === d.buildingId) : null;
+      const sid = d?.settlementId ?? bObj?.settlementId ?? null;
       if (bt === 'dock') {
         this.add('founding', `⚓ A harbor dock${builderBit} was completed at (${Math.round(d.x || 0)}, ${Math.round(d.y || 0)}), opening the waters to fishing and trade.`, {
           icon: '⚓',
@@ -213,14 +400,33 @@ export class ChronicleSystem {
           x: d.x,
           y: d.y
         });
-      } else if (String(bt).startsWith('monument_') || bt === 'castle' || bt === 'nuclear_plant') {
-        const label = d.customName || bt.replace(/_/g, ' ');
-        this.add('wonder', `🏛️ ${label}${builderBit} was completed at (${Math.round(d.x || 0)}, ${Math.round(d.y || 0)}).`, {
-          icon: '🏛️',
-          agentId: d.builderId ?? null,
-          buildingId: d.buildingId ?? null,
+        this._cityHistory(sid, {
+          category: 'civic',
+          icon: '⚓',
+          title: 'Harbor Dock Built',
+          detail: `Completed coastal dock${builderBit}.`,
           x: d.x,
-          y: d.y
+          y: d.y,
+        });
+      } else if (String(bt).startsWith('monument_') || bt === 'castle' || bt === 'nuclear_plant' || bt === 'missile_silo' || bt === 'research_lab' || bt === 'academy' || bt === 'fusion_lab' || bt === 'data_hub' || bt === 'library') {
+        const label = d.customName || bt.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
+        const isLandmark = String(bt).startsWith('monument_') || bt === 'castle' || bt === 'nuclear_plant' || bt === 'missile_silo' || bt === 'fusion_lab';
+        if (isLandmark) {
+          this.add('wonder', `🏛️ ${label}${builderBit} was completed at (${Math.round(d.x || 0)}, ${Math.round(d.y || 0)}).`, {
+            icon: '🏛️',
+            agentId: d.builderId ?? null,
+            buildingId: d.buildingId ?? null,
+            x: d.x,
+            y: d.y
+          });
+        }
+        this._cityHistory(sid, {
+          category: String(bt).startsWith('monument_') ? 'wonder' : 'civic',
+          icon: bt === 'missile_silo' || bt === 'nuclear_plant' ? '☢️' : bt === 'library' || bt === 'academy' ? '📚' : '🏛️',
+          title: `Completed ${label}`,
+          detail: `${label}${builderBit} opened at (${Math.round(d.x || 0)}, ${Math.round(d.y || 0)}).`,
+          x: d.x,
+          y: d.y,
         });
       }
     });
@@ -232,8 +438,6 @@ export class ChronicleSystem {
       });
     });
     bus.on('SOLDIER_WOUNDED', () => {
-      // Wounds are common — record them in aggregate only, so the chronicle
-      // stays readable (the renderer shows wounded status per soldier).
       this.woundCount = (this.woundCount ?? 0) + 1;
     });
     bus.on('building_destroyed', (d) => {
@@ -250,12 +454,30 @@ export class ChronicleSystem {
     });
     bus.on('CASTLE_BUILT', (d) => {
       this.add('era', `${d.settlementName || 'A lord'} raised a castle — an age of stone begins.`);
+      this._cityHistory(d.settlementId, {
+        category: 'wonder',
+        icon: '🏰',
+        title: 'Fortress Castle Raised',
+        detail: `${d.settlementName || 'The realm'} completed a stone keep.`,
+      });
     });
     bus.on('SETTLEMENT_ABANDONED', (d) => {
       this.add('ruin', `${d.name || 'A settlement'} stands abandoned. Nature reclaims its roads.`);
+      this._cityHistory(d.id, {
+        category: 'crisis',
+        icon: '🏚️',
+        title: `${d.name || 'Settlement'} Abandoned`,
+        detail: `No citizens remained; rooftops fell silent.`,
+      });
     });
     bus.on('SETTLEMENT_REFUNDED', (d) => {
       this.add('founding', `${d.name || 'Ancient ruins'} was resettled — its halls echo with new voices.`);
+      this._cityHistory(d.id, {
+        category: 'civic',
+        icon: '🏡',
+        title: `${d.name || 'Settlement'} Resettled`,
+        detail: `Pioneers reclaimed the ancient site and relit the hearth.`,
+      });
     });
     bus.on('BUILDING_COLLAPSED', (d) => {
       this.add('ruin', `Another roof at ${d.name || 'the ruins'} collapsed into dust (${d.buildingType || 'structure'}).`);
@@ -264,7 +486,6 @@ export class ChronicleSystem {
       this.add('ruin', `${d.name || 'A forgotten hold'} has crumbled beyond memory. Its name passes from the chronicle.`);
     });
     bus.on('ANIMAL_KILLED', (d) => {
-      // Only notable kills make the chronicle (keeps it readable)
       if (d.by === 'wolf') this.add('death', `A ${d.species} was torn apart by wolves in the wild.`);
     });
     bus.on('NUCLEAR_STRIKE', (d) => {
@@ -276,11 +497,68 @@ export class ChronicleSystem {
         x: d.x,
         y: d.y
       });
+      this._cityHistory(d.targetId, {
+        category: 'crisis',
+        icon: '☢️',
+        title: `Struck by Atomic Warhead`,
+        detail: `${att} detonated a warhead (${d.casualties || d.deaths || 0} killed, ${d.buildingsRuined || 0} structures ruined).`,
+        tick: d.tick,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.attackerId, {
+        category: 'war',
+        icon: '☢️',
+        title: `Launched Atomic Strike on ${tgt}`,
+        detail: d.reason || `Detonated nuclear weapon over ${tgt}.`,
+        tick: d.tick,
+        x: d.x,
+        y: d.y,
+      });
     });
     bus.on('NUCLEAR_WARHEAD_BUILT', (d) => {
       this.add('era', `☢️ ${d.settlementName || 'A modern power'} completed Nuclear Warhead #${d.warheads || 1} — atomic deterrence has arrived.`, {
         icon: '☢️',
         settlementId: d.settlementId
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'era',
+        icon: '☢️',
+        title: `Armed Nuclear Warhead #${d.warheads || 1}`,
+        detail: `Completed strategic atomic warhead assembly.`,
+      });
+    });
+    bus.on('NUCLEAR_DETERRENCE_SABOTAGED', (d) => {
+      if (!d) return;
+      const bLabel = d.destroyedBuildingType ? d.destroyedBuildingType.replace(/_/g, ' ') : 'nuclear launch bunker';
+      this.add('espionage', `☢️ Sabotage! Covert charges destroyed ${d.settlementName || 'a nuclear power'}'s ${bLabel} (${d.warheadsLost || 0} warheads lost, deterrence offline).`, {
+        icon: '💣',
+        settlementId: d.settlementId,
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'crisis',
+        icon: '💣',
+        title: `Nuclear Deterrence Sabotaged`,
+        detail: `Enemy saboteurs destroyed ${bLabel}, neutralizing ${d.warheadsLost || 0} warhead(s) & knocking MAD offline.`,
+        tick: d.tick,
+      });
+    });
+    bus.on('WONDER_SABOTAGED', (d) => {
+      if (!d) return;
+      this.add('espionage', `💥 Monument Sabotaged! Infiltrators demolished ${d.settlementName || 'a realm'}'s ${d.wonderName || 'Great Wonder'} into ruins!`, {
+        icon: '💥',
+        settlementId: d.settlementId,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'crisis',
+        icon: '💥',
+        title: `Great Wonder Sabotaged: ${d.wonderName || 'Monument'}`,
+        detail: `Saboteurs demolished ${d.wonderName || 'the monument'}, shattering its regional buff.`,
+        tick: d.tick,
+        x: d.x,
+        y: d.y,
       });
     });
     bus.on('URBAN_REBELLION', (d) => {
@@ -290,6 +568,14 @@ export class ChronicleSystem {
         settlementId: d.settlementId,
         x: d.x,
         y: d.y
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: '🔥',
+        title: `Urban Uprising`,
+        detail: `Armed insurgents fought inside ${d.settlementName || 'city streets'}${reason}.`,
+        x: d.x,
+        y: d.y,
       });
     });
     bus.on('SETTLEMENT_COLLAPSED', (d) => {
@@ -322,12 +608,68 @@ export class ChronicleSystem {
         x: d.x,
         y: d.y
       });
+      if (d.targetId != null && d.opType !== 'counter_espionage') {
+        this._cityHistory(d.targetId, {
+          category: 'crisis',
+          icon: d.success ? '🕵️' : '🚨',
+          title: d.title || 'Espionage Strike',
+          detail: d.what || '',
+          tick: d.tick,
+          x: d.x,
+          y: d.y,
+        });
+      }
     });
     bus.on('GUILD_FOUNDED', (d) => {
       if (!d) return;
       this.add('era', `⚖️ ${d.settlementName || 'A settlement'} chartered the ${d.guildName || 'Guild'}.`, {
         icon: '⚖️',
         settlementId: d.settlementId
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'culture',
+        icon: '⚖️',
+        title: `Chartered ${d.guildName || 'Guild'}`,
+        detail: `${d.settlementName} unlocked formal guild influence.`,
+      });
+    });
+    bus.on('FESTIVAL_CELEBRATED', (d) => {
+      if (!d) return;
+      this._cityHistory(d.settlementId, {
+        category: 'culture',
+        icon: d.icon || '🎉',
+        title: d.title || 'Seasonal Festival',
+        detail: `Celebrated ${d.title || 'a civic festival'} (Renown ${d.culturalRenown || 10}).`,
+        tick: d.tick,
+      });
+    });
+    bus.on('GOLDEN_AGE_STARTED', (d) => {
+      if (!d) return;
+      this._cityHistory(d.settlementId, {
+        category: 'culture',
+        icon: '✨',
+        title: `Cultural Golden Age`,
+        detail: `${d.settlementName} entered a Golden Age (${d.prestigeTier || 'Illustrious'} Renown ${d.culturalRenown}).`,
+        tick: d.tick,
+      });
+    });
+    bus.on('CULTURE_EVOLVED', (d) => {
+      if (!d) return;
+      this._cityHistory(d.settlementId, {
+        category: 'culture',
+        icon: '📜',
+        title: d.title || 'Civic Tradition Adopted',
+        detail: `${d.settlementName} embraced a lasting cultural custom.`,
+      });
+    });
+    bus.on('WONDER_SURVEYED', (d) => {
+      if (!d) return;
+      this._cityHistory(d.settlementId, {
+        category: 'wonder',
+        icon: '🏗️',
+        title: `Surveyed ${d.wonderName || 'Great Wonder'}`,
+        detail: `Broke ground on Stage 1/3 (${d.buffLabel || 'Great Monument'}).`,
+        tick: d.tick,
       });
     });
     bus.on('WONDER_STAGE_COMPLETED', (d) => {
@@ -336,12 +678,26 @@ export class ChronicleSystem {
         icon: '🏛️',
         settlementId: d.settlementId
       });
+      this._cityHistory(d.settlementId, {
+        category: 'wonder',
+        icon: '🏛️',
+        title: `${d.wonderName} — Stage ${d.stage}/${d.maxStage || 3}`,
+        detail: `Completed construction stage ${d.stage} of ${d.wonderName}.`,
+        tick: d.tick,
+      });
     });
     bus.on('WONDER_COMPLETED', (d) => {
       if (!d) return;
       this.add('wonder', `🏛️ GREAT WONDER COMPLETED! ${d.settlementName || 'A realm'} unveiled ${d.wonderName || 'a Monument'} (${d.buffLabel || 'regional mastery'}).`, {
         icon: '🏛️',
         settlementId: d.settlementId
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'wonder',
+        icon: '🏛️',
+        title: `Unveiled ${d.wonderName}`,
+        detail: `Finished Stage 3/3 — granted ${d.buffLabel || 'Wonder mastery'}.`,
+        tick: d.tick,
       });
     });
     bus.on('FORTIFICATIONS_BUILT', (d) => {
@@ -352,6 +708,14 @@ export class ChronicleSystem {
         x: d.x,
         y: d.y
       });
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: '🧱',
+        title: `Raised ${d.tierName || 'Walls'}`,
+        detail: `Fortified perimeter with ${d.segmentsCount || 0} wall segments and ${d.towersCount || 0} towers.`,
+        x: d.x,
+        y: d.y,
+      });
     });
     bus.on('WALL_BREACHED', (d) => {
       if (!d) return;
@@ -361,6 +725,14 @@ export class ChronicleSystem {
         settlementId: d.settlementId,
         x: d.x,
         y: d.y
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: '💥',
+        title: `Walls Breached by ${d.attackerName || 'Besiegers'}`,
+        detail: `Enemy rams shattered the ${targetPart} at (${d.x}, ${d.y}).`,
+        x: d.x,
+        y: d.y,
       });
     });
   }

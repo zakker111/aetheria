@@ -434,14 +434,18 @@ export class Agent {
     // 4. Macro reproduction in background hinterland settlements (respects global cap & child limit)
     const totalPop = simulation ? simulation.agents.length : 0;
     const popCap = simulation?.maxAgents ?? 360;
-    if (totalPop < popCap && this.lifeStage === 'adult' && this.age <= this.maxAge - 14 &&
-        this.children < 3 && this.needs.food > 75 && this.needs.water > 75 &&
+    const macroOcc = totalPop / Math.max(1, popCap);
+    const needFloor = macroOcc < 0.7 ? 68 : 75;
+    const maxKids = macroOcc < 0.55 ? 4 : 3;
+    const interval = macroOcc < 0.7 ? 360 : 450;
+    if (totalPop < popCap && this.lifeStage === 'adult' && this.age <= this.maxAge - 13 &&
+        this.children < maxKids && this.needs.food > needFloor && this.needs.water > needFloor &&
         this.reproduceCooldown <= 0 && this.partnerId && births && simulation) {
-      if ((this.id * 31 + simulation.clock.tick) % 450 === 0) {
+      if ((this.id * 31 + simulation.clock.tick) % interval === 0) {
         const partner = simulation._agentById(this.partnerId);
-        if (partner && partner.alive && partner.reproduceCooldown <= 0 && partner.children < 3) {
-          this.reproduceCooldown = 480;
-          partner.reproduceCooldown = 480;
+        if (partner && partner.alive && partner.reproduceCooldown <= 0 && partner.children < maxKids) {
+          this.reproduceCooldown = 390;
+          partner.reproduceCooldown = 390;
           births.push({ x: this.x, y: this.y, parentId1: this.id, parentId2: partner.id });
         }
       }

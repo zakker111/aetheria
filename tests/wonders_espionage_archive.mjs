@@ -170,4 +170,79 @@ console.log('--- Testing Cultural Wonders, Espionage/Guilds & Era Archive ---');
   );
 }
 
+// 4. Sabotage of Great Structures: Nuclear Silos, Deterrence/MAD Blackout & Great Wonders
+{
+  const sim = new Simulation(5454, 128, 128, { scenario: 'modern_nuclear' });
+  const settlements = Array.from(sim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id);
+  const [s1, s2] = settlements;
+  assertTrue(Boolean(s1 && s2), 'initialized modern_nuclear settlements for strategic sabotage tests');
+
+  const siloBefore = sim.buildings.find((b) => b.settlementId === s2.id && b.buildingType === 'missile_silo');
+  const plantBefore = sim.buildings.find((b) => b.settlementId === s2.id && b.buildingType === 'nuclear_plant');
+  assertTrue(Boolean(siloBefore && plantBefore), 'modern_nuclear settlement starts with missile_silo and nuclear_plant');
+
+  // Sabotage Silos & Deterrence repeatedly until strategic launch capacity & warheads are knocked offline
+  const opSilo1 = sim.espionageSystem.launchOperation(s1.id, s2.id, 'sabotage_silo', 100, { forceSuccess: true });
+  assertTrue(Boolean(opSilo1 && opSilo1.success), 'sabotage_silo executes successfully against nuclear rival');
+  assertTrue(Boolean(siloBefore.isRuined && siloBefore.destroyedByCause === 'sabotage'),
+    'sabotage_silo physically destroys target missile_silo and marks destroyedByCause=sabotage');
+
+  const infraAfter = sim.civilizationAgeSystem.getNuclearInfrastructureStatus(s2.id);
+  const progAfter = sim.civilizationAgeSystem.getNuclearProgram(s2.id);
+  assertTrue(infraAfter.deterrenceDisrupted === true && !infraAfter.canLaunch && !infraAfter.canEnrich,
+    'sabotage_silo disrupts deterrence and blocks canLaunch / canEnrich');
+
+  // Re-arm 1 warhead while deterrence is disrupted & verify MAD counter-strike CANNOT fire when struck
+  progAfter.warheads = 1;
+  const s1CenterBefore = { x: s1.center.x, y: s1.center.y };
+  const s1StrikesBefore = sim.chronicleSystem.entries.filter((e) => e.kind === 'ruin' && e.text.includes('NUCLEAR STRIKE')).length;
+  sim.detonateNuclearStrike?.({
+    x: s2.center.x,
+    y: s2.center.y,
+    attackerSettlementId: s1.id,
+    targetSettlementId: s2.id,
+    reason: 'First strike test after deterrence sabotage',
+    isGodPower: false,
+    isRetaliation: false,
+  });
+  const s1StrikesAfter = sim.chronicleSystem.entries.filter((e) => e.kind === 'ruin' && e.text.includes('NUCLEAR STRIKE')).length;
+  assertTrue(s1StrikesAfter === s1StrikesBefore + 1 && progAfter.warheads === 1,
+    'sabotaged nuclear deterrence prevents MAD automatic retaliation strike when hit');
+
+  // Sabotage Great Wonder / Heritage Monument on s1
+  sim.civilizationAgeSystem.commissionWonder(s1.id, 'great_lighthouse', 110);
+  sim.civilizationAgeSystem.advanceWonderProgress(s1.id, 400, 112);
+  const pyrBuilding = sim.buildings.find((b) => b.settlementId === s1.id && b.buildingType === 'monument_pyramid' && !b.isRuined);
+  assertTrue(Boolean(pyrBuilding), 's1 has intact monument_pyramid wonder structure');
+  assertTrue(sim.civilizationAgeSystem.getWonderBuffs(s1.id).completedKeys.includes('great_lighthouse'),
+    's1 has active Great Pyramidal Shrine wonder buff prior to sabotage');
+
+  // Target monument_pyramid directly by sabotaging until monument_pyramid falls
+  let safety = 0;
+  while (!pyrBuilding.isRuined && safety < 5) {
+    safety++;
+    sim.espionageSystem.launchOperation(s2.id, s1.id, 'sabotage_wonder', 120 + safety, { forceSuccess: true });
+  }
+  assertTrue(Boolean(pyrBuilding.isRuined && pyrBuilding.destroyedByCause === 'sabotage'),
+    'sabotage_wonder physically ruins armored Heritage Monument (monument_pyramid)');
+  assertTrue(!sim.civilizationAgeSystem.getWonderBuffs(s1.id).completedKeys.includes('great_lighthouse'),
+    'destroying physical monument revokes its Great Wonder buff');
+
+  // Save/load preserves sabotaged monument & disrupted deterrence state
+  const savedSnap = sim.serialize();
+  const restored = Simulation.deserialize(savedSnap);
+  const restoredPyr = restored.buildings.find((b) => b.id === pyrBuilding.id);
+  const restoredSilo = restored.buildings.find((b) => b.id === siloBefore.id);
+  assertTrue(Boolean(restoredPyr?.isRuined && restoredPyr.destroyedByCause === 'sabotage'),
+    'save/load preserves sabotaged Wonder ruin state & cause');
+  assertTrue(Boolean(restoredSilo?.isRuined && restoredSilo.destroyedByCause === 'sabotage'),
+    'save/load preserves sabotaged Missile Silo ruin state & cause');
+  assertTrue(!restored.civilizationAgeSystem.getWonderBuffs(s1.id).completedKeys.includes('great_lighthouse'),
+    'save/load keeps sabotaged Wonder buffs revoked');
+  assertTrue(restored.civilizationAgeSystem.getNuclearInfrastructureStatus(s2.id).deterrenceDisrupted === true,
+    'save/load preserves nuclear deterrence disruption status');
+  void s1CenterBefore;
+}
+
 console.log('ALL WONDERS, ESPIONAGE & ARCHIVE TESTS PASSED');
+

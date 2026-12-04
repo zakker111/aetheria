@@ -317,10 +317,18 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
         const houseBonus = (agent.settlementId && agent.sim?.getSettlementBuildingBonus)
           ? agent.sim.getSettlementBuildingBonus(agent.settlementId, "house").count
           : 0;
+        const innBonus = (agent.settlementId && agent.sim?.getSettlementBuildingBonus)
+          ? agent.sim.getSettlementBuildingBonus(agent.settlementId, "inn").count
+          : 0;
+        const apothBonus = (agent.settlementId && agent.sim?.getSettlementBuildingBonus)
+          ? agent.sim.getSettlementBuildingBonus(agent.settlementId, "apothecary").count
+          : 0;
         const townPop = agent.settlementId
           ? (agent.sim?.settlementSystem?.settlements?.get(agent.settlementId)?.population || 0)
           : 0;
-        const cooldownTicks = (houseBonus * 3 > townPop) ? 270 : 340;
+        const cooldownTicks = (houseBonus * 3 > townPop && (innBonus > 0 || apothBonus > 0))
+          ? 195
+          : (houseBonus * 3 > townPop ? 235 : 300);
         agent.reproduceCooldown = cooldownTicks;
 
         mate.children++;

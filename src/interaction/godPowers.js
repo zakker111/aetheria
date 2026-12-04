@@ -471,7 +471,7 @@ export class Interaction {
           this.simulation.weatherSystem.triggerDisaster("blizzard", x, y, true);
           soundManager.playRain();
           emitGodEffect({ type: "blizzard", x, y, duration: 1800 });
-          this.notify(`🌨️ Divine Blizzard summoned at (${tx}, ${ty}) — shallow rivers freeze!`);
+          this.notify(`🌨️ Divine Blizzard summoned at (${tx}, ${ty}) — lakes freeze solid!`);
         }
         break;
       }

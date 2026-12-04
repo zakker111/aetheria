@@ -1016,13 +1016,19 @@ export const App: React.FC = () => {
     const target = sim.settlementSystem?.settlements?.get(targetId);
     const attacker = sim.settlementSystem?.settlements?.get(attackerId);
     const prog = sim.civilizationAgeSystem?.getNuclearProgram?.(attackerId);
+    const infra = sim.civilizationAgeSystem?.getNuclearInfrastructureStatus?.(attackerId);
+    const tickNow = sim.clock?.tick ?? 0;
     if (!target?.center || !prog || prog.warheads <= 0) {
       showNotification('Requires an active Epoch 8+ target and an assembled nuclear warhead.');
       return;
     }
+    if ((prog.deterrenceDisruptedUntil || 0) > tickNow || (infra && !infra.canLaunch)) {
+      showNotification(`⚠️ Nuclear deterrence & silos in ${attacker?.name || 'this power'} are sabotaged or offline!`);
+      return;
+    }
     prog.warheads = Math.max(0, prog.warheads - 1);
     prog.totalStrikes = (prog.totalStrikes || 0) + 1;
-    prog.lastStrikeTick = sim.clock?.tick ?? 0;
+    prog.lastStrikeTick = tickNow;
     sim.detonateNuclearStrike({
       x: target.center.x,
       y: target.center.y,

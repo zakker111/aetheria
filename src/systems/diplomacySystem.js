@@ -403,6 +403,23 @@ export class DiplomacySystem {
     return attWars < maxWars && defWars < maxWars;
   }
 
+  /**
+   * Strategic offensive war check: requires diplomatic eligibility AND
+   * a viable, formidable assault force (>= 4 fighters and credible odds
+   * against defender + allies + fortifications + nuclear deterrence).
+   */
+  canDeclareViableOffensiveWar(attackerId, defenderId, tick = null, options = {}) {
+    if (!this.canDeclareWar(attackerId, defenderId, tick)) {
+      return { ok: false, viability: null };
+    }
+    const wf = this.sim?.warfareSystem;
+    if (!wf?.evaluateWarViability) {
+      return { ok: true, viability: null };
+    }
+    const viability = wf.evaluateWarViability(attackerId, defenderId, options);
+    return { ok: Boolean(viability?.viable), viability };
+  }
+
   imposeSanctions(fromId, targetId, reason = "Hostile trade rivalry & border friction", tick = null) {
     const sFrom = this.sim?.settlementSystem?.settlements?.get(fromId);
     const sTarget = this.sim?.settlementSystem?.settlements?.get(targetId);
@@ -599,6 +616,7 @@ export class DiplomacySystem {
       for (const s of settlements) {
         const prog = this.sim.civilizationAgeSystem.getNuclearProgram?.(s.id);
         if (!prog || !prog.unlocked || prog.warheads <= 0) continue;
+        if ((prog.deterrenceDisruptedUntil || 0) > tick) continue;
         const infra = this.sim.civilizationAgeSystem.getNuclearInfrastructureStatus?.(s.id);
         if (infra && !infra.canLaunch) continue;
         const myAge = this.sim.civilizationAgeSystem.getSettlementAge?.(s.id)?.ageId || 1;
@@ -771,28 +789,29 @@ export class DiplomacySystem {
             });
             this.emitDiplomacyEvent(s1, s2, "Alliance Dissolved", "Friendly ties have cooled back to standard peace.");
           } else if (grudge >= 18 && Math.max(belligerence1, belligerence2) >= 0.78 &&
-                     ((s1.id * 31 + s2.id * 17 + Math.floor(tick / 25)) % 6) === 0 &&
-                     this.canDeclareWar(belligerence1 >= belligerence2 ? s1.id : s2.id, belligerence1 >= belligerence2 ? s2.id : s1.id, tick)) {
+                     ((s1.id * 31 + s2.id * 17 + Math.floor(tick / 25)) % 6) === 0) {
             const betrayer = belligerence1 >= belligerence2 ? s1 : s2;
             const victim = betrayer.id === s1.id ? s2 : s1;
-            const bReason = `${betrayer.name} tore up its alliance with ${victim.name} in a sudden backstab over ${Math.round(grudge)} accumulated border grievances.`;
-            this.recordDiplomaticEvent({
-              tick,
-              type: "betrayal",
-              outcome: "war",
-              title: `Alliance Betrayal: ${betrayer.name} Backstabs ${victim.name}`,
-              what: `${betrayer.name} shattered its mutual brotherhood pact and launched a surprise attack on ${victim.name}.`,
-              why: bReason,
-              drivers: [`Broken Pact of Brotherhood`, `High Belligerence (${Math.round(Math.max(belligerence1, belligerence2) * 100)}%)`, `Festering Grudge (${Math.round(grudge)}/25)`],
-              actors: [betrayer.id, victim.id],
-              actorNames: [betrayer.name, victim.name],
-              x: victim.center?.x ?? null,
-              y: victim.center?.y ?? null
-            });
-            this.declareWar(betrayer.id, victim.id, "Diplomatic Rift — Broken Treaty Betrayal", tick, {
-              why: bReason,
-              drivers: ["Alliance Betrayal", `Grievance ${Math.round(grudge)}/25`]
-            });
+            if (this.canDeclareViableOffensiveWar(betrayer.id, victim.id, tick).ok) {
+              const bReason = `${betrayer.name} tore up its alliance with ${victim.name} in a sudden backstab over ${Math.round(grudge)} accumulated border grievances.`;
+              this.recordDiplomaticEvent({
+                tick,
+                type: "betrayal",
+                outcome: "war",
+                title: `Alliance Betrayal: ${betrayer.name} Backstabs ${victim.name}`,
+                what: `${betrayer.name} shattered its mutual brotherhood pact and launched a surprise attack on ${victim.name}.`,
+                why: bReason,
+                drivers: [`Broken Pact of Brotherhood`, `High Belligerence (${Math.round(Math.max(belligerence1, belligerence2) * 100)}%)`, `Festering Grudge (${Math.round(grudge)}/25)`],
+                actors: [betrayer.id, victim.id],
+                actorNames: [betrayer.name, victim.name],
+                x: victim.center?.x ?? null,
+                y: victim.center?.y ?? null
+              });
+              this.declareWar(betrayer.id, victim.id, "Diplomatic Rift — Broken Treaty Betrayal", tick, {
+                why: bReason,
+                drivers: ["Alliance Betrayal", `Grievance ${Math.round(grudge)}/25`]
+              });
+            }
           }
         } else if (rel.status === DIPLOMATIC_STATUS.PEACE) {
           // Proliferation Diplomacy: rivals constructing atomic reactors or missile silos draw scrutiny
@@ -825,7 +844,7 @@ export class DiplomacySystem {
             const opDef = opAtt ? (opAtt.id === s1.id ? s2 : s1) : null;
             if (opAtt && opDef && grudge >= 14 &&
                 ((s1.id * 29 + s2.id * 19 + Math.floor(tick / 25)) % 4) === 0 &&
-                this.canDeclareWar(opAtt.id, opDef.id, tick)) {
+                this.canDeclareViableOffensiveWar(opAtt.id, opDef.id, tick).ok) {
               const whyText = `${opAtt.name} exploited ${opDef.name}'s distraction on another front to break the peace.`;
               this.recordDiplomaticEvent({
                 tick,
@@ -858,29 +877,58 @@ export class DiplomacySystem {
             this.imposeSanctions(sanctioner.id, target.id, `Border hostility & accumulated grievance (${Math.round(grudge)})`, tick);
           } else if (rel.score <= 28 && (rel.ultimatumCooldownUntil || 0) <= tick &&
                      ((s1.id * 11 + s2.id * 7 + Math.floor(tick / 25)) % 3) === 0) {
-            // Escalate via Ultimatum (nuclear coercion if Epoch 8+ vs non-nuclear, else tribute extortion)
+            // Escalate via Ultimatum only if the issuer can back it up with a viable army
             const attFirst = belligerence1 >= belligerence2;
-            const sender = attFirst ? s1 : s2;
-            const receiver = attFirst ? s2 : s1;
-            const sNukes = this.sim?.civilizationAgeSystem?.getNuclearProgram?.(sender.id)?.warheads || 0;
-            const demand = sNukes > 0 ? "nuclear_stand_down" : "tribute";
-            const ultReason = sNukes > 0
-              ? `${sender.name} threatened atomic force over border disputes`
-              : `${sender.name} demanded tribute under threat of invasion`;
-            this.issueUltimatum(sender.id, receiver.id, demand, ultReason, tick);
+            const prefSender = attFirst ? s1 : s2;
+            const prefReceiver = attFirst ? s2 : s1;
+            const altBell = attFirst ? belligerence2 : belligerence1;
+            let sender = null;
+            let receiver = null;
+            if (this.canDeclareViableOffensiveWar(prefSender.id, prefReceiver.id, tick).ok) {
+              sender = prefSender;
+              receiver = prefReceiver;
+            } else if (altBell >= 0.35 && this.canDeclareViableOffensiveWar(prefReceiver.id, prefSender.id, tick).ok) {
+              sender = prefReceiver;
+              receiver = prefSender;
+            }
+            if (sender && receiver) {
+              const sNukes = this.sim?.civilizationAgeSystem?.getNuclearProgram?.(sender.id)?.warheads || 0;
+              const demand = sNukes > 0 ? "nuclear_stand_down" : "tribute";
+              const ultReason = sNukes > 0
+                ? `${sender.name} threatened atomic force over border disputes`
+                : `${sender.name} demanded tribute under threat of invasion`;
+              this.issueUltimatum(sender.id, receiver.id, demand, ultReason, tick);
+            }
           } else if (rel.score <= 22 && rel.truceUntilTick <= tick) {
-            let grievance = this.evaluateCasusBelli(s1, s2);
+            let grievance = this.evaluateCasusBelli(s1, s2, { requireViable: true, tick });
             if (!grievance) {
               const attFirst = belligerence1 >= belligerence2;
-              grievance = {
-                attackerId: attFirst ? s1.id : s2.id,
-                defenderId: attFirst ? s2.id : s1.id,
-                reason: "Diplomatic Rift — Border Escalation",
-                score: 25,
-                drivers: [`Relation score collapsed (${Math.round(rel.score)})`, `Border friction (${Math.round(grudge)}/25)`]
-              };
+              const firstAtt = attFirst ? s1 : s2;
+              const firstDef = attFirst ? s2 : s1;
+              let chosenAtt = null;
+              let chosenDef = null;
+              if (this.canDeclareViableOffensiveWar(firstAtt.id, firstDef.id, tick).ok) {
+                chosenAtt = firstAtt;
+                chosenDef = firstDef;
+              } else {
+                const secondBell = attFirst ? belligerence2 : belligerence1;
+                if ((secondBell >= 0.35 || rel.score <= 15) &&
+                    this.canDeclareViableOffensiveWar(firstDef.id, firstAtt.id, tick).ok) {
+                  chosenAtt = firstDef;
+                  chosenDef = firstAtt;
+                }
+              }
+              if (chosenAtt && chosenDef) {
+                grievance = {
+                  attackerId: chosenAtt.id,
+                  defenderId: chosenDef.id,
+                  reason: "Diplomatic Rift — Border Escalation",
+                  score: 25,
+                  drivers: [`Relation score collapsed (${Math.round(rel.score)})`, `Border friction (${Math.round(grudge)}/25)`]
+                };
+              }
             }
-            if (this.canDeclareWar(grievance.attackerId, grievance.defenderId, tick)) {
+            if (grievance && this.canDeclareViableOffensiveWar(grievance.attackerId, grievance.defenderId, tick).ok) {
               this.declareWar(grievance.attackerId, grievance.defenderId, grievance.reason, tick, {
                 drivers: grievance.drivers
               });
@@ -1457,7 +1505,7 @@ export class DiplomacySystem {
    * Causes: resource hunger, diplomatic rift, religious difference, cultural militarism drift.
    * Purely deterministic (no RNG) so save/load resumes behave identically.
    */
-  evaluateCasusBelli(s1, s2) {
+  evaluateCasusBelli(s1, s2, options = {}) {
     const candidates = [];
     const pairs = [[s1, s2], [s2, s1]]; // [attacker, defender] orientations
 
@@ -1556,6 +1604,15 @@ export class DiplomacySystem {
 
     if (candidates.length === 0) return null;
     candidates.sort((a, b) => (b.score - a.score) || (a.attackerId - b.attackerId) || (a.defenderId - b.defenderId));
+    if (options.requireViable) {
+      const tick = options.tick ?? null;
+      for (const cand of candidates) {
+        if (this.canDeclareViableOffensiveWar(cand.attackerId, cand.defenderId, tick).ok) {
+          return cand;
+        }
+      }
+      return null;
+    }
     return candidates[0];
   }
 

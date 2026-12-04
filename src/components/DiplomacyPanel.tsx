@@ -281,12 +281,26 @@ const DiplomacyPanelComponent: React.FC<DiplomacyPanelProps> = ({
                         </button>
                       )}
                       {onLaunchSpyOp && (
-                        <button
-                          onClick={() => onLaunchSpyOp(rel.s1Id, rel.s2Id, 'sabotage_granary')}
-                          className="bg-indigo-950 border border-indigo-300/35 text-indigo-100 text-[9px] py-0.5 px-1.5 rounded cursor-pointer hover:bg-indigo-900"
-                        >
-                          Spy Sabotage
-                        </button>
+                        <>
+                          <button
+                            onClick={() => onLaunchSpyOp(rel.s1Id, rel.s2Id, 'sabotage_granary')}
+                            className="bg-indigo-950 border border-indigo-300/35 text-indigo-100 text-[9px] py-0.5 px-1.5 rounded cursor-pointer hover:bg-indigo-900"
+                          >
+                            Spy Sabotage
+                          </button>
+                          <button
+                            onClick={() => onLaunchSpyOp(rel.s1Id, rel.s2Id, 'sabotage_silo')}
+                            className="bg-red-950 border border-red-400/35 text-red-100 text-[9px] py-0.5 px-1.5 rounded cursor-pointer hover:bg-red-900"
+                          >
+                            🚀 Sabotage Silo
+                          </button>
+                          <button
+                            onClick={() => onLaunchSpyOp(rel.s1Id, rel.s2Id, 'sabotage_wonder')}
+                            className="bg-amber-950 border border-amber-400/35 text-amber-100 text-[9px] py-0.5 px-1.5 rounded cursor-pointer hover:bg-amber-900"
+                          >
+                            🏛️ Sabotage Wonder
+                          </button>
+                        </>
                       )}
                       {onLaunchNuke && (rel.s1Warheads || 0) > 0 && (
                         <button

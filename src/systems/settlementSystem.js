@@ -62,16 +62,21 @@ export class SettlementSystem {
     const pop = Math.max(1, foundingAgents.length);
     const tierInfo = this.getTierInfo(pop);
 
+    const foundedTick = this.sim?.clock?.tick ?? 0;
+    const foundedAge = this.sim?.civilizationAgeSystem?.getSettlementAge?.(id);
     const settlement = {
       id,
       name,
       center: { x, y },
       tier: tierInfo.tier,
       tierIcon: tierInfo.icon,
+      previousTier: tierInfo.tier,
       bannerColor: banner.color,
       bannerSymbol: banner.symbol,
       population: pop,
       peakPopulation: pop,
+      lastPopulationMilestone: pop >= 15 ? 15 : 0,
+      lastCityEventTick: -999,
       agentIds: new Set(foundingAgents.map(a => a.id)),
       foundedAt: this.sim?.clock?.tick ?? Date.now(),
       abandonedTicks: 0,
@@ -104,6 +109,20 @@ export class SettlementSystem {
       },
       leadership: null,
       leadershipTitle: "Elder",
+      history: [{
+        id: 1,
+        tick: foundedTick,
+        date: this.sim?.chronicleSystem?.formatDate?.(foundedTick) || `Y${Math.floor(foundedTick / 400) + 1}`,
+        category: 'civic',
+        icon: '🏕️',
+        title: `${name} Founded`,
+        detail: `${name} was established at (${Math.round(x)}, ${Math.round(y)}) by ${pop} founders.`,
+        eraId: foundedAge?.ageId || 1,
+        eraName: foundedAge?.ageName || 'Stone Age',
+        x: Math.round(x),
+        y: Math.round(y),
+      }],
+      _nextHistoryId: 2,
       culture: {
         ethos: "Founders",
         symbol: banner.symbol,
@@ -136,6 +155,40 @@ export class SettlementSystem {
     this.claimTerritory(id, x, y, tierInfo.radius);
     settlement.territory = this.territories.get(id);
     return settlement;
+  }
+
+  recordSettlementHistory(settlementId, entry = {}) {
+    const s = this.settlements.get(settlementId);
+    if (!s || !entry || !entry.title) return null;
+    if (!Array.isArray(s.history)) s.history = [];
+    const tick = entry.tick ?? (this.sim?.clock?.tick ?? 0);
+    const last = s.history[s.history.length - 1];
+    if (last && last.tick === tick && last.title === entry.title) {
+      return last;
+    }
+    const ageObj = this.sim?.civilizationAgeSystem?.getSettlementAge?.(settlementId);
+    const eraId = entry.eraId ?? ageObj?.ageId ?? 1;
+    const eraName = entry.eraName ?? ageObj?.ageName ?? 'Stone Age';
+    const nextId = s._nextHistoryId || (s.history.length + 1);
+    s._nextHistoryId = nextId + 1;
+    const record = {
+      id: nextId,
+      tick,
+      date: entry.date || this.sim?.chronicleSystem?.formatDate?.(tick) || `Y${Math.floor(tick / 400) + 1}`,
+      category: entry.category || 'civic',
+      icon: entry.icon || '📜',
+      title: entry.title,
+      detail: entry.detail || '',
+      eraId,
+      eraName,
+      ...(entry.x != null ? { x: Math.round(entry.x) } : {}),
+      ...(entry.y != null ? { y: Math.round(entry.y) } : {}),
+    };
+    s.history.push(record);
+    if (s.history.length > 90) {
+      s.history = [s.history[0], ...s.history.slice(-89)];
+    }
+    return record;
   }
   
   // Check if unassigned agents form new clusters (optimized with spatial lookup)
@@ -334,11 +387,50 @@ export class SettlementSystem {
           if (b && !b.isRuined) buildingsCount++;
         }
       }
+      const prevTier = settlement.previousTier || settlement.tier;
       const tierInfo = this.getTierInfo(currentPop, buildingsCount);
       settlement.tier = tierInfo.tier;
       settlement.tierIcon = tierInfo.icon;
       settlement.urbanRadius = tierInfo.radius;
       settlement.leadershipTitle = currentPop >= 15 ? "Mayor" : currentPop >= 8 ? "Chieftain" : "Elder";
+
+      const tickNowLoop = this.sim?.clock?.tick ?? 0;
+      const tierOrder = ["Camp", "Hamlet", "Village", "Town", "City", "Metropolis", "Grand Metropolis"];
+      const prevRank = tierOrder.indexOf(prevTier);
+      const nextRank = tierOrder.indexOf(tierInfo.tier);
+      if (prevTier && nextRank > prevRank && prevRank >= 0 && tickNowLoop > 0) {
+        settlement.previousTier = tierInfo.tier;
+        this.sim?.eventBus?.emit('SETTLEMENT_TIER_UP', {
+          id,
+          settlementId: id,
+          name: settlement.name,
+          prevTier,
+          tier: tierInfo.tier,
+          icon: tierInfo.icon,
+          population: currentPop,
+          x: scx,
+          y: scy,
+          tick: tickNowLoop,
+        });
+      } else if (tierInfo.tier !== prevTier) {
+        settlement.previousTier = tierInfo.tier;
+      }
+
+      const popMilestones = [15, 25, 40, 60];
+      for (const milestone of popMilestones) {
+        if (currentPop >= milestone && (settlement.lastPopulationMilestone || 0) < milestone && tickNowLoop > 0) {
+          settlement.lastPopulationMilestone = milestone;
+          this.recordSettlementHistory(id, {
+            category: 'civic',
+            icon: '👥',
+            title: `Population Milestone: ${milestone} Citizens`,
+            detail: `${settlement.name} reached ${currentPop} citizens (${tierInfo.tier}).`,
+            tick: tickNowLoop,
+            x: scx,
+            y: scy,
+          });
+        }
+      }
 
       // Claim dynamic territory
       this.claimTerritory(id, scx, scy, tierInfo.radius);
@@ -504,6 +596,16 @@ export class SettlementSystem {
     const attackerName = attackerSettlementId
       ? (this.settlements.get(attackerSettlementId)?.name || 'Enemy Forces')
       : null;
+
+    this.recordSettlementHistory(settlementId, {
+      category: 'crisis',
+      icon: '🏚️',
+      title: `Fall of ${settlement.name}`,
+      detail: `${reason}${attackerName ? ` (by ${attackerName})` : ''}.`,
+      tick,
+      x: cx,
+      y: cy,
+    });
 
     this._archiveFallenSettlement(settlement, 'collapsed', reason, attackerName, tick);
 
@@ -731,6 +833,25 @@ export class SettlementSystem {
     primary.recentlyMergedUntil = tick + 400;
     this.claimTerritory(primary.id, primary.center.x, primary.center.y, tierInfo.radius);
 
+    this.recordSettlementHistory(primary.id, {
+      category: 'civic',
+      icon: '🌆',
+      title: `Grand Civic Union with ${oldSecondaryName}`,
+      detail: `${oldSecondaryName} united with ${primary.name} (${reason}), reaching ${newPop} citizens (${primary.tier}).`,
+      tick,
+      x: primary.center?.x,
+      y: primary.center?.y,
+    });
+    this.recordSettlementHistory(secondary.id, {
+      category: 'civic',
+      icon: '🤝',
+      title: `United into ${primary.name}`,
+      detail: `${oldSecondaryName} joined ${primary.name} under ${reason}.`,
+      tick,
+      x: secondary.center?.x,
+      y: secondary.center?.y,
+    });
+
     // Clean up absorbed city walls & covert espionage records before deleting settlement
     this._archiveFallenSettlement(secondary, 'merged', reason, primary.name, tick);
     this.sim?.espionageSystem?.cleanupSettlement?.(secondary.id);
@@ -820,6 +941,7 @@ export class SettlementSystem {
         battlesWon: baseStats.battlesWon || 0,
         peakPopulation: peakPop,
       },
+      history: Array.isArray(settlement.history) ? settlement.history.map(h => ({ ...h })) : [],
     };
 
     const idx = this.sim.fallenSettlements.findIndex((f) => f && f.id === settlement.id);
@@ -1110,7 +1232,8 @@ export class SettlementSystem {
         {
           ...s,
           agentIds: Array.from(s.agentIds),
-          previousPopulation: s.previousPopulation || s.population
+          previousPopulation: s.previousPopulation || s.population,
+          history: Array.isArray(s.history) ? s.history.map(h => ({ ...h })) : []
         }
       ]),
       agentSettlementMap: Array.from(this.agentSettlementMap.entries()),
@@ -1132,7 +1255,8 @@ export class SettlementSystem {
         id,
         {
           ...s,
-          agentIds: new Set(s.agentIds)
+          agentIds: new Set(s.agentIds),
+          history: Array.isArray(s.history) ? s.history.map(h => ({ ...h })) : []
         }
       ])
     );

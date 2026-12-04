@@ -49,7 +49,23 @@ export const ESPIONAGE_OPS = {
     shortLabel: 'Disarm Nuke',
     icon: '☢️',
     baseSuccess: 56,
-    description: 'Infiltrate nuclear bunkers to disarm an assembled warhead or purge enrichment.',
+    description: 'Infiltrate nuclear bunkers to disarm an assembled warhead, damage silos, and disrupt launch deterrence.',
+  },
+  sabotage_silo: {
+    id: 'sabotage_silo',
+    label: 'Sabotage Silos & Deterrence',
+    shortLabel: 'Destroy Silo & MAD',
+    icon: '🚀',
+    baseSuccess: 54,
+    description: 'Blow up enemy missile silos, nuclear plants, or deterrence domes, wreck warheads, and disable MAD retaliation.',
+  },
+  sabotage_wonder: {
+    id: 'sabotage_wonder',
+    label: 'Sabotage Great Wonder',
+    shortLabel: 'Destroy Wonder',
+    icon: '🏛️',
+    baseSuccess: 58,
+    description: 'Demolish enemy Great Wonders, heritage monuments, castles, or fusion/data complexes and strip their buffs.',
   },
   steal_blueprints: {
     id: 'steal_blueprints',
@@ -188,9 +204,24 @@ export class EspionageSystem {
   }
 
   _pickSabotageOp(fromSettlement, targetSettlement, tick) {
-    const targetProg = this.sim?.civilizationAgeSystem?.getNuclearProgram?.(targetSettlement.id);
-    if (targetProg && targetProg.unlocked && (targetProg.warheads > 0 || targetProg.progress >= 35)) {
+    const ageSys = this.sim?.civilizationAgeSystem;
+    const targetProg = ageSys?.getNuclearProgram?.(targetSettlement.id);
+    const targetInfra = ageSys?.getNuclearInfrastructureStatus?.(targetSettlement.id);
+    if (targetProg && targetProg.unlocked && (targetProg.warheads > 0 || targetInfra?.hasMissileSilo || targetInfra?.hasNuclearPlant || targetProg.progress >= 35)) {
+      if ((targetInfra?.hasMissileSilo || targetInfra?.hasNuclearPlant) && (tick % 2 === 0)) {
+        return 'sabotage_silo';
+      }
       return 'sabotage_warhead';
+    }
+    const targetWonder = ageSys?.getWonderState?.(targetSettlement.id);
+    const hasGreatStructure = Boolean(
+      (targetWonder && (targetWonder.complete || targetWonder.progress > 20)) ||
+      (targetSettlement.buildings || []).some(
+        (b) => b && !b.isRuined && (String(b.buildingType || '').startsWith('monument_') || b.buildingType === 'castle' || b.buildingType === 'fusion_lab' || b.buildingType === 'data_hub')
+      )
+    );
+    if (hasGreatStructure && (tick % 4 === 0)) {
+      return 'sabotage_wonder';
     }
     const hasEnemyBridge = (this.sim?.infrastructureSystem?.bridges || []).some(
       b => (b.health ?? 100) > 0 && (b.settlementId === targetSettlement.id || b.factionId === targetSettlement.factionId)
@@ -370,20 +401,66 @@ export class EspionageSystem {
           drivers.push('Damaged logistics structure (-8 wood)');
         }
       } else if (opType === 'sabotage_warhead') {
-        const prog = this.sim?.civilizationAgeSystem?.getNuclearProgram?.(targetId);
+        const ageSys = this.sim?.civilizationAgeSystem;
+        const prog = ageSys?.getNuclearProgram?.(targetId);
+        const infraHit = ageSys?.sabotageNuclearInfrastructure?.(targetId, {
+          tick: now,
+          attackerSettlementId: fromId,
+          mode: 'warhead_only',
+        });
         if (prog && prog.warheads > 0) {
           prog.warheads = Math.max(0, prog.warheads - 1);
           prog.progress = Math.max(0, Math.floor((prog.progress || 0) * 0.5));
-          effectText = `Covert operatives infiltrated atomic silos in ${sTarget.name} and disabled 1 nuclear warhead (${prog.warheads} remaining).`;
-          drivers.push('Neutralized 1 armed nuclear warhead');
+          const ruinedNote = infraHit?.destroyedStructure ? ` and demolished ${infraHit.destroyedStructure.buildingType.replace(/_/g, ' ')}` : '';
+          effectText = `Covert operatives infiltrated atomic silos in ${sTarget.name}${ruinedNote}, disabling 1 nuclear warhead (${prog.warheads} remaining) and disrupting deterrence.`;
+          drivers.push('Neutralized 1 armed nuclear warhead', 'Nuclear deterrence disrupted (180t)');
         } else if (prog && prog.unlocked) {
           prog.progress = 0;
-          effectText = `Agents sabotaged centrifuges in ${sTarget.name}, wiping out atomic enrichment progress.`;
-          drivers.push('Purged nuclear enrichment progress');
+          effectText = `Agents sabotaged centrifuges and launch relays in ${sTarget.name}, wiping out atomic enrichment & deterrence.`;
+          drivers.push('Purged nuclear enrichment progress', 'Nuclear deterrence disrupted (180t)');
         } else {
           if (sTarget.stockpile) sTarget.stockpile.ore = Math.max(0, (sTarget.stockpile.ore || 0) - 10);
           effectText = `Infiltrators raided metal stores in ${sTarget.name}, seizing 10 ore.`;
           drivers.push('Disrupted 10 strategic ore');
+        }
+      } else if (opType === 'sabotage_silo') {
+        const ageSys = this.sim?.civilizationAgeSystem;
+        const hit = ageSys?.sabotageNuclearInfrastructure?.(targetId, {
+          tick: now,
+          attackerSettlementId: fromId,
+          mode: 'full',
+        });
+        if (hit && (hit.destroyedStructure || hit.warheadsLost > 0 || ageSys?.getNuclearProgram?.(targetId)?.unlocked)) {
+          const bName = hit.destroyedStructure
+            ? (hit.destroyedStructure.customName || hit.destroyedStructure.buildingType.replace(/_/g, ' '))
+            : 'atomic launch bunker';
+          effectText = `Commandos planted charges inside ${sTarget.name}'s ${bName}, destroying ${hit.warheadsLost || 0} warheads and knocking nuclear deterrence & MAD offline for 360 ticks!`;
+          drivers.push(`Destroyed ${bName}`, `Warheads lost: ${hit.warheadsLost || 0}`, `Deterrence & MAD offline until T${hit.deterrenceDisruptedUntil}`);
+        } else {
+          const fallback = ageSys?.sabotageWonderOrMonument?.(targetId, { tick: now, attackerSettlementId: fromId });
+          if (fallback?.destroyedStructure || fallback?.revokedWonder) {
+            effectText = `Commandos demolished ${sTarget.name}'s ${fallback.label}, crippling strategic capacity.`;
+            drivers.push(`Destroyed ${fallback.label}`);
+          } else {
+            if (sTarget.stockpile) sTarget.stockpile.ore = Math.max(0, (sTarget.stockpile.ore || 0) - 12);
+            effectText = `Sappers raided military armories in ${sTarget.name}, seizing 12 ore.`;
+            drivers.push('Raided 12 strategic ore');
+          }
+        }
+      } else if (opType === 'sabotage_wonder') {
+        const ageSys = this.sim?.civilizationAgeSystem;
+        const hit = ageSys?.sabotageWonderOrMonument?.(targetId, {
+          tick: now,
+          attackerSettlementId: fromId,
+        });
+        if (hit && (hit.destroyedStructure || hit.revokedWonder)) {
+          const buffBit = hit.revokedWonder?.buffLabel ? ` (stripped ${hit.revokedWonder.buffLabel})` : '';
+          effectText = `Infiltrators detonated ${sTarget.name}'s ${hit.label}, turning a Great Landmark into ruins${buffBit}!`;
+          drivers.push(`Destroyed ${hit.label}`, hit.revokedWonder ? `Revoked Wonder: ${hit.revokedWonder.name}` : 'Shattered monumental prestige (-8 Renown)');
+        } else {
+          if (sTarget.stockpile) sTarget.stockpile.wood = Math.max(0, (sTarget.stockpile.wood || 0) - 10);
+          effectText = `Saboteurs torched civic workshops inside ${sTarget.name}, destroying 10 wood.`;
+          drivers.push('Torched civic infrastructure (-10 wood)');
         }
       } else if (opType === 'steal_blueprints') {
         const stolenOre = Math.min(8, Math.floor((sTarget.stockpile?.ore || 0) * 0.25));

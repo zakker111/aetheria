@@ -258,11 +258,13 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
                 <span>{e.nuclearProgram.warheads || 0} Warheads</span>
               </div>
               <div className="text-[10px] text-slate-300 mt-0.5">
-                {e.nuclearProgram.unlocked
-                  ? infra && !infra.canEnrich
-                    ? `Enrichment Stalled (Requires Factory + Nuclear Plant) · Strikes: ${e.nuclearProgram.totalStrikes || 0}`
-                    : `Enrichment: ${Math.round(e.nuclearProgram.progress || 0)}% · Strikes Launched: ${e.nuclearProgram.totalStrikes || 0}`
-                  : 'Unlocks in Epoch 8 (Modern & Atomic Age)'}
+                {infra?.deterrenceDisrupted
+                  ? `⚠️ Nuclear Deterrence & MAD Offline until T${infra.deterrenceDisruptedUntil} (${infra.deterrenceDisruptedReason || 'Sabotaged'})`
+                  : e.nuclearProgram.unlocked
+                    ? infra && !infra.canEnrich
+                      ? `Enrichment Stalled (Requires Factory + Nuclear Plant) · Strikes: ${e.nuclearProgram.totalStrikes || 0}`
+                      : `Enrichment: ${Math.round(e.nuclearProgram.progress || 0)}% · Strikes Launched: ${e.nuclearProgram.totalStrikes || 0}`
+                    : 'Unlocks in Epoch 8 (Modern & Atomic Age)'}
               </div>
               {infra && (
                 <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] mt-1.5 pt-1 border-t border-lime-500/20">
@@ -427,6 +429,31 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
           </div>
         );
       })()}
+
+      {Array.isArray(e.history) && e.history.length > 0 && (
+        <div className="mb-2 bg-slate-900/65 border border-white/8 rounded-md px-2 py-1.5">
+          <div className="flex justify-between items-center text-[11px] font-bold text-emerald-300 mb-1">
+            <span>🏙️ Recent Town Chronicles</span>
+            <span className="text-[10px] text-slate-400 font-mono-tabular">{e.history.length} logs</span>
+          </div>
+          <div className="flex flex-col gap-1 max-h-36 overflow-y-auto pr-0.5">
+            {e.history.slice(-5).reverse().map((ev: any, idx: number) => (
+              <div
+                key={`sh_${ev.id || idx}_${ev.tick}`}
+                className="text-[10px] bg-white/3 border border-white/6 rounded px-1.5 py-1 leading-snug"
+              >
+                <div className="font-semibold text-slate-100">
+                  {ev.icon || '📜'} {ev.title}
+                </div>
+                {ev.detail && <div className="text-slate-400 text-[9.5px]">{ev.detail}</div>}
+                <div className="text-sky-400/90 text-[9px] font-mono-tabular">
+                  {ev.date || `T${ev.tick}`}{ev.eraId ? ` · Epoch ${ev.eraId}` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="mt-2 text-[11px] text-slate-300 border-t border-white/8 pt-1.5 leading-relaxed font-mono-tabular">
         <div>

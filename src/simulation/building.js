@@ -57,6 +57,9 @@ export class Building {
     this.maxHealth = baseHp;
     this.isRuined = false;
     this.ruinedAtTick = null;
+    this.sabotagedAtTick = null;
+    this.sabotagedBy = null;
+    this.destroyedByCause = null;
     this.originalType = buildingType;
     const meta = BUILDING_METADATA[buildingType];
     this.level = 1;
@@ -94,13 +97,14 @@ export class Building {
    * Heritage monuments resist fires and conventional raids so ancient structures
    * can endure into the Modern & Nuclear Eras unless obliterated at ground zero.
    */
-  applyDamage(rawDamage, { cause = 'combat', tick = 0, allowDestruction = true, minFloorRatio = 0 } = {}) {
+  applyDamage(rawDamage, { cause = 'combat', tick = 0, allowDestruction = true, minFloorRatio = 0, attackerSettlementId = null } = {}) {
     if (this.isRuined || !Number.isFinite(rawDamage) || rawDamage <= 0) return false;
+    const isSabotage = cause === 'sabotage';
     const monument = this.isMonument();
     let effective = rawDamage;
     let floorHp = 0;
 
-    if (monument) {
+    if (monument && !isSabotage) {
       if (cause === 'fire') {
         effective = Math.max(0.5, rawDamage * 0.25);
         floorHp = Math.max(floorHp, Math.round((this.maxHealth || 500) * 0.22));
@@ -113,18 +117,23 @@ export class Building {
       }
     }
 
-    if (minFloorRatio > 0) {
+    if (minFloorRatio > 0 && !isSabotage) {
       floorHp = Math.max(floorHp, Math.round((this.maxHealth || 100) * minFloorRatio));
     }
-    if (!allowDestruction) {
+    if (!allowDestruction && !isSabotage) {
       floorHp = Math.max(floorHp, 1);
     }
 
     this.health = Math.max(floorHp, (this.health ?? this.maxHealth ?? 100) - effective);
-    if (this.health <= 0 && allowDestruction) {
+    if (this.health <= 0 && (allowDestruction || isSabotage)) {
       this.health = 0;
       this.isRuined = true;
       this.ruinedAtTick = tick;
+      this.destroyedByCause = cause;
+      if (isSabotage) {
+        this.sabotagedAtTick = tick;
+        if (attackerSettlementId != null) this.sabotagedBy = attackerSettlementId;
+      }
       return true;
     }
     return false;
@@ -169,6 +178,9 @@ export class Building {
       isComplete: this.isComplete ?? (this.complete || (this.constructionProgress >= 100)),
       isRuined: Boolean(this.isRuined || (this.health !== undefined && this.health <= 0)),
       ruinedAtTick: this.ruinedAtTick,
+      sabotagedAtTick: this.sabotagedAtTick ?? null,
+      sabotagedBy: this.sabotagedBy ?? null,
+      destroyedByCause: this.destroyedByCause ?? null,
       ownerId: this.ownerId,
       settlementId: this.settlementId,
       factionId: this.factionId,
@@ -209,6 +221,9 @@ export class Building {
     building.isComplete = data.isComplete ?? (data.complete || (data.constructionProgress >= 100));
     building.isRuined = Boolean(data.isRuined || (data.health !== undefined && data.health <= 0));
     building.ruinedAtTick = data.ruinedAtTick ?? null;
+    building.sabotagedAtTick = data.sabotagedAtTick ?? null;
+    building.sabotagedBy = data.sabotagedBy ?? null;
+    building.destroyedByCause = data.destroyedByCause ?? null;
     building.ownerId = data.ownerId;
     if (data.capacity != null) building.capacity = data.capacity;
     if (data.health != null) building.health = data.health;

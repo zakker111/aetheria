@@ -100,7 +100,16 @@ export function serializeSimulation(sim) {
       causes: { ...sim.mortalityStats.causes }
     },
     warfare: {
-      warbands: Array.from(sim.warfareSystem.warbands.entries()),
+      warbands: Array.from(sim.warfareSystem.warbands.entries()).map(([k, wb]) => [
+        k,
+        {
+          ...wb,
+          soldiers: Array.isArray(wb.soldiers) ? [...wb.soldiers] : [],
+          marchTarget: wb.marchTarget ? { ...wb.marchTarget } : null,
+          plunderCargo: wb.plunderCargo ? { ...wb.plunderCargo } : { food: 0, wood: 0, ore: 0 },
+          ...(wb.raidOrigin ? { raidOrigin: { ...wb.raidOrigin } } : {})
+        }
+      ]),
       nextWarbandId: sim.warfareSystem.nextWarbandId,
       lastExternalRaidTick: sim.warfareSystem.lastExternalRaidTick ?? 0,
       combatEffects: sim.warfareSystem.combatEffects.map((e) => ({ ...e }))
@@ -154,6 +163,17 @@ export function deserializeSimulation(SimulationClass, data) {
     sim.world._radiationActive = sim.world.radiationTiles.some((v) => v > 0);
     sim.world._scorchedActive = sim.world.scorchedTiles.some((v) => v > 0);
     sim.world.bridgeTiles = new Uint8Array(data.world.bridgeTiles || new Uint8Array(sim.world.width * sim.world.height));
+    if (Array.isArray(data.world.lakeTiles)) {
+      sim.world.lakeTiles = new Uint8Array(data.world.lakeTiles);
+    } else {
+      const reconstructed = new Uint8Array(sim.world.width * sim.world.height);
+      for (let i = 0; i < reconstructed.length; i++) {
+        if (sim.world.biome[i] === "water" && sim.world.waterLevel[i] >= 2.15 && sim.world.riverFlow[i] > 0 && sim.world.riverFlow[i] < 0.45) {
+          reconstructed[i] = 1;
+        }
+      }
+      sim.world.lakeTiles = reconstructed;
+    }
     sim._fireActive = data.fireActive !== undefined ? data.fireActive : (sim.world.countFires() > 0);
     sim.burningTileCount = data.burningTileCount !== undefined ? data.burningTileCount : sim.world.countFires();
   }
@@ -249,7 +269,18 @@ export function deserializeSimulation(SimulationClass, data) {
   }
 
   if (data.warfare && sim.warfareSystem) {
-    sim.warfareSystem.warbands = new Map(data.warfare.warbands || []);
+    sim.warfareSystem.warbands = new Map(
+      (data.warfare.warbands || []).map(([k, wb]) => [
+        k,
+        {
+          ...wb,
+          soldiers: Array.isArray(wb.soldiers) ? [...wb.soldiers] : [],
+          marchTarget: wb.marchTarget ? { ...wb.marchTarget } : null,
+          plunderCargo: wb.plunderCargo ? { ...wb.plunderCargo } : { food: 0, wood: 0, ore: 0 },
+          ...(wb.raidOrigin ? { raidOrigin: { ...wb.raidOrigin } } : {})
+        }
+      ])
+    );
     sim.warfareSystem.nextWarbandId = data.warfare.nextWarbandId ?? 1;
     sim.warfareSystem.lastExternalRaidTick = data.warfare.lastExternalRaidTick ?? 0;
     sim.warfareSystem.combatEffects = Array.isArray(data.warfare.combatEffects)
@@ -300,7 +331,8 @@ export function deserializeSimulation(SimulationClass, data) {
       ...fs,
       center: fs.center ? { ...fs.center } : { x: 0, y: 0 },
       notables: Array.isArray(fs.notables) ? [...fs.notables] : [],
-      stats: fs.stats ? { ...fs.stats } : {}
+      stats: fs.stats ? { ...fs.stats } : {},
+      history: Array.isArray(fs.history) ? fs.history.map((he) => ({ ...he })) : []
     }));
   }
   if (Array.isArray(data.spectralSpirits)) {

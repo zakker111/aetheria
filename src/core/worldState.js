@@ -55,7 +55,8 @@ export class WorldState {
     this.skullMonuments = [];
     this.nextMonumentId = 1;
     this.bridgeTiles = new Uint8Array(width * height); // 1 = bridge deck (walkable over water)
-    this.iceTiles = new Uint8Array(width * height); // 1 = seasonal winter ice crossing on shallow rivers
+    this.lakeTiles = new Uint8Array(width * height); // >0 = inland lake id (freezes in winter; rivers do not)
+    this.iceTiles = new Uint8Array(width * height); // 1 = seasonal winter ice sheet on frozen lakes
     this._winterIceActive = false;
 
     // Spatial index for fast queries (doc 02: spatial indexes)
@@ -265,7 +266,8 @@ export class WorldState {
   carveRivers() {
     const W = this.width;
     const H = this.height;
-    const lakeGrid = new Uint8Array(W * H);
+    this.lakeTiles.fill(0);
+    const lakeGrid = this.lakeTiles;
 
     // 1. Carve major inland/valley lakes and record their watershed elevations
     const majorLakes = this.carveMajorLakes(lakeGrid);
@@ -776,7 +778,8 @@ export class WorldState {
           this.riverFlow[idx] = Math.max(this.riverFlow[idx], 0.22);
           this.elevation[idx] = Math.min(this.elevation[idx], 12.5);
           this.biome[idx] = 'water';
-          if (lakeGrid && lakeId > 0) lakeGrid[idx] = lakeId;
+          const targetGrid = lakeGrid || this.lakeTiles;
+          if (targetGrid) targetGrid[idx] = lakeId > 0 ? lakeId : 1;
         } else if (dist <= effRadius + 3.0) {
           // Fertile gently sloped lakeshore rim
           const rimT = Math.min(1, (dist - effRadius) / 3.0);
@@ -987,8 +990,9 @@ export class WorldState {
   }
 
   /**
-   * Freeze shallow river channels & shoreline shallows during deep winter (or blizzards)
-   * so citizens and caravans can cross rivers without bridges, then thaw cleanly in spring.
+   * Freeze inland lakes during deep winter (or blizzards) so citizens and
+   * caravans can cross frozen lakes on foot, while rivers stay flowing and
+   * unfrozen. Thaws cleanly when spring/clear weather returns.
    */
   updateSeasonalIce(season, weather = 'clear') {
     const shouldFreeze = season === 'winter' || weather === 'blizzard';
@@ -1003,9 +1007,8 @@ export class WorldState {
     const len = this.width * this.height;
     let frozenCount = 0;
     for (let i = 0; i < len; i++) {
-      const isRiverShallow = this.riverFlow[i] >= 0.25 && this.waterLevel[i] <= 2.35;
-      const isShoreShallow = this.biome[i] === 'water' && this.waterLevel[i] > 0.3 && this.waterLevel[i] <= 1.75;
-      if (isRiverShallow || isShoreShallow) {
+      const isLake = this.lakeTiles && this.lakeTiles[i] > 0 && this.biome[i] === 'water';
+      if (isLake) {
         this.iceTiles[i] = 1;
         frozenCount++;
       } else {
@@ -1766,6 +1769,7 @@ export class WorldState {
       skullMonuments: Array.isArray(this.skullMonuments) ? this.skullMonuments.map(m => ({ ...m })) : [],
       nextMonumentId: this.nextMonumentId || 1,
       bridgeTiles: Array.from(this.bridgeTiles),
+      lakeTiles: Array.from(this.lakeTiles),
       worldConfig: this.worldConfig ? { ...this.worldConfig } : { terrainProfile: 'continents' }
     };
   }
@@ -1799,6 +1803,17 @@ export class WorldState {
     world._radiationActive = world.radiationTiles.some(v => v > 0);
     world._scorchedActive = world.scorchedTiles.some(v => v > 0);
     world.bridgeTiles = new Uint8Array(data.bridgeTiles || new Uint8Array(data.width * data.height));
+    if (Array.isArray(data.lakeTiles)) {
+      world.lakeTiles = new Uint8Array(data.lakeTiles);
+    } else {
+      const reconstructed = new Uint8Array(data.width * data.height);
+      for (let i = 0; i < reconstructed.length; i++) {
+        if (world.biome[i] === 'water' && world.waterLevel[i] >= 2.15 && world.riverFlow[i] > 0 && world.riverFlow[i] < 0.45) {
+          reconstructed[i] = 1;
+        }
+      }
+      world.lakeTiles = reconstructed;
+    }
     return world;
   }
 }

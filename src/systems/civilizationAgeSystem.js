@@ -345,9 +345,15 @@ export class CivilizationAgeSystem {
         totalStrikes: 0,
         lastStrikeTick: -999,
         doctrine: 'deterrence',
+        deterrenceDisruptedUntil: 0,
+        deterrenceDisruptedReason: null,
+        sabotagedSilosCount: 0,
       };
       this.nuclearPrograms.set(settlementId, prog);
     }
+    if (prog.deterrenceDisruptedUntil == null) prog.deterrenceDisruptedUntil = 0;
+    if (prog.deterrenceDisruptedReason === undefined) prog.deterrenceDisruptedReason = null;
+    if (prog.sabotagedSilosCount == null) prog.sabotagedSilosCount = 0;
     return prog;
   }
 
@@ -467,8 +473,39 @@ export class CivilizationAgeSystem {
   getWonderBuffs(settlementId) {
     const completed = this.getCompletedWonders(settlementId);
     const active = this.getWonderState(settlementId);
-    const keys = new Set(completed);
-    if (active && active.complete) keys.add(active.key);
+    const candidateKeys = new Set(completed);
+    if (active && active.complete) candidateKeys.add(active.key);
+
+    // If a Wonder's physical monument exists in the world and ALL copies are ruined,
+    // its Wonder buff is inactive until restored/rebuilt.
+    const allBuildings = Array.isArray(this.sim?.buildings) ? this.sim.buildings : [];
+    const settlement = this.sim?.settlementSystem?.settlements?.get(settlementId);
+    const typeState = new Map(); // buildingType -> { any: boolean, intact: boolean }
+    const scanBld = (b) => {
+      if (!b || b.settlementId !== settlementId) return;
+      const bt = b.buildingType || b.type;
+      if (!bt) return;
+      let st = typeState.get(bt);
+      if (!st) {
+        st = { any: false, intact: false };
+        typeState.set(bt, st);
+      }
+      st.any = true;
+      if (!b.isRuined && (b.health === undefined || b.health > 0)) st.intact = true;
+    };
+    if (Array.isArray(settlement?.buildings)) settlement.buildings.forEach(scanBld);
+    for (let i = 0; i < allBuildings.length; i++) scanBld(allBuildings[i]);
+
+    const keys = new Set();
+    for (const k of candidateKeys) {
+      const def = WONDER_CATALOG[k];
+      if (def?.buildingType) {
+        const st = typeState.get(def.buildingType);
+        if (st && st.any && !st.intact) continue;
+      }
+      keys.add(k);
+    }
+
     return {
       tradeMultiplier: keys.has('great_lighthouse') ? 1.3 : 1.0,
       moraleBonus: keys.has('colosseum_champions') ? 15 : 0,
@@ -482,6 +519,277 @@ export class CivilizationAgeSystem {
       cyberShieldBonus: keys.has('quantum_nexus') ? 0.45 : 0,
       orbitalShieldBonus: keys.has('orbital_ring') ? 0.5 : 0,
       completedKeys: Array.from(keys),
+    };
+  }
+
+  _collectSettlementBuildings(settlementId) {
+    const settlement = this.sim?.settlementSystem?.settlements?.get(settlementId);
+    const seen = new Set();
+    const out = [];
+    const pushList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i];
+        if (!b || seen.has(b.id)) continue;
+        if (b.settlementId != null && b.settlementId !== settlementId) continue;
+        seen.add(b.id);
+        out.push(b);
+      }
+    };
+    pushList(settlement?.buildings);
+    pushList(this.sim?.buildings);
+    return out;
+  }
+
+  _destroyBuildingBySabotage(b, tick, attackerSettlementId = null) {
+    if (!b || b.isRuined) return false;
+    if (typeof b.applyDamage === 'function') {
+      b.applyDamage(99999, { cause: 'sabotage', tick, allowDestruction: true, attackerSettlementId });
+    } else {
+      b.health = 0;
+      b.isRuined = true;
+      b.ruinedAtTick = tick;
+      b.sabotagedAtTick = tick;
+      b.destroyedByCause = 'sabotage';
+      if (attackerSettlementId != null) b.sabotagedBy = attackerSettlementId;
+    }
+    if (this.sim?.world?.scorchTile && b.x != null && b.y != null) {
+      this.sim.world.scorchTile(Math.floor(b.x), Math.floor(b.y), 210);
+    }
+    this.sim?.eventBus?.emit('building_destroyed', {
+      building: b,
+      buildingId: b.id,
+      buildingType: b.buildingType || b.type,
+      settlementId: b.settlementId,
+      attackerSettlementId,
+      cause: 'sabotage',
+      x: b.x,
+      y: b.y,
+      tick,
+    });
+    return true;
+  }
+
+  /**
+   * Sabotage a settlement's nuclear silos, deterrence command, nuclear plants,
+   * radar shields, or Atomic Deterrence Dome.
+   */
+  sabotageNuclearInfrastructure(settlementId, { tick = null, attackerSettlementId = null, mode = 'full' } = {}) {
+    const now = tick ?? (this.sim?.clock?.tick ?? 0);
+    const prog = this.getNuclearProgram(settlementId);
+    const blds = this._collectSettlementBuildings(settlementId).filter(
+      (b) => !b.isRuined && (b.health === undefined || b.health > 0)
+    );
+
+    const priority = mode === 'warhead_only'
+      ? ['missile_silo', 'nuclear_plant', 'radar_station']
+      : ['missile_silo', 'nuclear_plant', 'monument_atomic_dome', 'radar_station', 'fusion_lab', 'factory', 'research_lab'];
+
+    let victim = null;
+    for (const targetType of priority) {
+      victim = blds.find((b) => (b.buildingType || b.type) === targetType);
+      if (victim) break;
+    }
+
+    let destroyedStructure = null;
+    let warheadsLost = 0;
+
+    if (victim) {
+      const vt = victim.buildingType || victim.type;
+      if (mode === 'warhead_only') {
+        // Damage silo or bunker without altering warhead exact-decrement contract
+        if (typeof victim.applyDamage === 'function') {
+          victim.applyDamage(Math.round((victim.maxHealth || 260) * 0.6), { cause: 'sabotage', tick: now, attackerSettlementId });
+        } else {
+          victim.health = Math.max(0, (victim.health ?? 260) - 150);
+          if (victim.health === 0) {
+            victim.isRuined = true;
+            victim.ruinedAtTick = now;
+            victim.destroyedByCause = 'sabotage';
+          }
+        }
+        if (victim.isRuined) destroyedStructure = victim;
+      } else {
+        this._destroyBuildingBySabotage(victim, now, attackerSettlementId);
+        destroyedStructure = victim;
+        prog.sabotagedSilosCount = (prog.sabotagedSilosCount || 0) + 1;
+        if (vt === 'monument_atomic_dome') {
+          this.revokeWonderByBuildingType(settlementId, vt, now);
+        }
+      }
+    }
+
+    if (mode !== 'warhead_only') {
+      const before = prog.warheads || 0;
+      const toDestroy = before >= 2 ? 2 : before;
+      prog.warheads = Math.max(0, before - toDestroy);
+      warheadsLost = before - prog.warheads;
+      prog.progress = 0;
+      prog.deterrenceDisruptedUntil = Math.max(prog.deterrenceDisruptedUntil || 0, now + 360);
+      prog.deterrenceDisruptedReason = destroyedStructure
+        ? `${(destroyedStructure.buildingType || 'silo').replace(/_/g, ' ')} sabotaged`
+        : 'Nuclear launch grid & deterrence codes sabotaged';
+    } else {
+      prog.deterrenceDisruptedUntil = Math.max(prog.deterrenceDisruptedUntil || 0, now + 180);
+      prog.deterrenceDisruptedReason = 'Warhead bunkers infiltrated & disarmed';
+    }
+
+    const settlement = this.sim?.settlementSystem?.settlements?.get(settlementId);
+    if (this.sim?.warfareSystem?.combatEffects && settlement?.center && this.sim.warfareSystem.combatEffects.length < 44) {
+      this.sim.warfareSystem.combatEffects.push({
+        x: destroyedStructure?.x ?? settlement.center.x,
+        y: destroyedStructure?.y ?? settlement.center.y,
+        type: 'explosion',
+        label: '☢️ Sabotaged!',
+        duration: 34,
+      });
+    }
+
+    this.sim?.eventBus?.emit('NUCLEAR_DETERRENCE_SABOTAGED', {
+      settlementId,
+      settlementName: settlement?.name || `Settlement #${settlementId}`,
+      attackerSettlementId,
+      destroyedBuildingId: destroyedStructure?.id ?? null,
+      destroyedBuildingType: destroyedStructure?.buildingType ?? null,
+      warheadsLost,
+      deterrenceDisruptedUntil: prog.deterrenceDisruptedUntil,
+      tick: now,
+    });
+
+    return {
+      destroyedStructure,
+      warheadsLost,
+      deterrenceDisruptedUntil: prog.deterrenceDisruptedUntil,
+      deterrenceDisruptedReason: prog.deterrenceDisruptedReason,
+    };
+  }
+
+  revokeWonderByBuildingType(settlementId, buildingType, tick = null) {
+    const now = tick ?? (this.sim?.clock?.tick ?? 0);
+    const matchingKeys = Object.values(WONDER_CATALOG)
+      .filter((w) => w.buildingType === buildingType)
+      .map((w) => w.key);
+
+    const completed = this.completedWonders.get(settlementId) || [];
+    const revoked = [];
+    if (completed.length > 0 && matchingKeys.length > 0) {
+      const remaining = completed.filter((k) => {
+        if (matchingKeys.includes(k)) {
+          revoked.push(k);
+          return false;
+        }
+        return true;
+      });
+      this.completedWonders.set(settlementId, remaining);
+    }
+
+    const active = this.wonders.get(settlementId);
+    if (active && (matchingKeys.includes(active.key) || active.buildingType === buildingType)) {
+      if (active.complete && !revoked.includes(active.key)) revoked.push(active.key);
+      active.complete = false;
+      active.stage = 1;
+      active.progress = 0;
+      active.sabotagedAtTick = now;
+    }
+    return revoked;
+  }
+
+  /**
+   * Sabotage an enemy settlement's Great Wonders, Heritage Monuments, or flagship complexes
+   * (Castle, Fusion Lab, Data Hub, Research Lab, Academy, Bank), stripping their power.
+   */
+  sabotageWonderOrMonument(settlementId, { tick = null, attackerSettlementId = null } = {}) {
+    const now = tick ?? (this.sim?.clock?.tick ?? 0);
+    const settlement = this.sim?.settlementSystem?.settlements?.get(settlementId);
+    const blds = this._collectSettlementBuildings(settlementId).filter(
+      (b) => !b.isRuined && (b.health === undefined || b.health > 0)
+    );
+
+    const monuments = blds
+      .filter((b) => (typeof b.isMonument === 'function' && b.isMonument()) || String(b.buildingType || '').startsWith('monument_'))
+      .sort((a, b) => ((b.builtInEra || 1) - (a.builtInEra || 1)) || (b.id - a.id));
+
+    const greatComplexTypes = ['fusion_lab', 'data_hub', 'missile_silo', 'nuclear_plant', 'radar_station', 'castle', 'research_lab', 'academy', 'bank'];
+    let victim = monuments[0] || null;
+    if (!victim) {
+      for (const gt of greatComplexTypes) {
+        victim = blds.find((b) => (b.buildingType || b.type) === gt);
+        if (victim) break;
+      }
+    }
+
+    let victimName = null;
+    let victimType = null;
+    let revokedWonder = null;
+
+    if (victim) {
+      victimType = victim.buildingType || victim.type;
+      victimName = victim.customName || getAgeConfigById(victim.builtInEra || 1)?.monumentName || victimType.replace(/_/g, ' ');
+      this._destroyBuildingBySabotage(victim, now, attackerSettlementId);
+      const revoked = this.revokeWonderByBuildingType(settlementId, victimType, now);
+      if (revoked.length > 0) {
+        revokedWonder = WONDER_CATALOG[revoked[0]] || null;
+      }
+      if (victimType === 'monument_atomic_dome' || victimType === 'missile_silo' || victimType === 'nuclear_plant') {
+        const prog = this.getNuclearProgram(settlementId);
+        prog.deterrenceDisruptedUntil = Math.max(prog.deterrenceDisruptedUntil || 0, now + 240);
+        prog.deterrenceDisruptedReason = `${victimName} destroyed by saboteurs`;
+      }
+    }
+
+    // Even if no physical monument existed yet, strike the active/completed Wonder state directly
+    const activeWonder = this.wonders.get(settlementId);
+    const completedList = this.completedWonders.get(settlementId) || [];
+    if (!revokedWonder) {
+      if (activeWonder) {
+        revokedWonder = WONDER_CATALOG[activeWonder.key] || activeWonder;
+        if (activeWonder.complete && completedList.includes(activeWonder.key)) {
+          this.completedWonders.set(settlementId, completedList.filter((k) => k !== activeWonder.key));
+        }
+        activeWonder.complete = false;
+        activeWonder.stage = 1;
+        activeWonder.progress = 0;
+        activeWonder.sabotagedAtTick = now;
+      } else if (completedList.length > 0) {
+        const removedKey = completedList.pop();
+        this.completedWonders.set(settlementId, completedList);
+        revokedWonder = WONDER_CATALOG[removedKey] || { key: removedKey, name: removedKey };
+      }
+    }
+
+    if (settlement?.culture) {
+      settlement.culture.culturalRenown = Math.max(0, (settlement.culture.culturalRenown || 10) - 8);
+    }
+
+    if (this.sim?.warfareSystem?.combatEffects && settlement?.center && this.sim.warfareSystem.combatEffects.length < 44) {
+      this.sim.warfareSystem.combatEffects.push({
+        x: victim?.x ?? settlement.center.x,
+        y: victim?.y ?? settlement.center.y,
+        type: 'explosion',
+        label: '🏛️ Wonder Ruined!',
+        duration: 36,
+      });
+    }
+
+    const label = victimName || revokedWonder?.name || 'Grand Monument';
+    this.sim?.eventBus?.emit('WONDER_SABOTAGED', {
+      settlementId,
+      settlementName: settlement?.name || `Settlement #${settlementId}`,
+      attackerSettlementId,
+      buildingId: victim?.id ?? null,
+      buildingType: victimType,
+      wonderKey: revokedWonder?.key ?? null,
+      wonderName: label,
+      x: victim?.x ?? settlement?.center?.x ?? null,
+      y: victim?.y ?? settlement?.center?.y ?? null,
+      tick: now,
+    });
+
+    return {
+      destroyedStructure: victim,
+      label,
+      buildingType: victimType,
+      revokedWonder,
     };
   }
 
@@ -817,6 +1125,9 @@ export class CivilizationAgeSystem {
     let labCount = 0;
     let plantCount = 0;
     let siloCount = 0;
+    let radarCount = 0;
+    let fusionCount = 0;
+    let dataHubCount = 0;
 
     const inspectList = (list) => {
       if (!Array.isArray(list)) return;
@@ -829,46 +1140,46 @@ export class CivilizationAgeSystem {
         if (!b.complete && (b.constructionProgress || 0) < 100) continue;
         const t = b.buildingType || b.type;
         if (t === 'factory') factoryCount++;
-        else if (t === 'research_lab' || t === 'fusion_lab') labCount++;
+        else if (t === 'research_lab') labCount++;
+        else if (t === 'fusion_lab') { labCount++; fusionCount++; }
         else if (t === 'nuclear_plant') plantCount++;
         else if (t === 'missile_silo') siloCount++;
+        else if (t === 'radar_station') radarCount++;
+        else if (t === 'data_hub') dataHubCount++;
       }
     };
 
     inspectList(settlement?.buildings);
-    if (Array.isArray(this.sim?.buildings)) {
-      for (let i = 0; i < this.sim.buildings.length; i++) {
-        const b = this.sim.buildings[i];
-        if (b && b.settlementId === settlementId && !seen.has(b.id)) {
-          seen.add(b.id);
-          if (b.isRuined || (b.health !== undefined && b.health <= 0)) continue;
-          if (!b.complete && (b.constructionProgress || 0) < 100) continue;
-          const t = b.buildingType || b.type;
-          if (t === 'factory') factoryCount++;
-          else if (t === 'research_lab' || t === 'fusion_lab') labCount++;
-          else if (t === 'nuclear_plant') plantCount++;
-          else if (t === 'missile_silo') siloCount++;
-        }
-      }
-    }
+    inspectList(this.sim?.buildings);
 
+    const tickNow = this.sim?.clock?.tick ?? 0;
+    const prog = this.getNuclearProgram(settlementId);
+    const deterrenceDisrupted = (prog.deterrenceDisruptedUntil || 0) > tickNow;
     const hasReactorWonder = this.getWonderBuffs(settlementId).completedKeys.includes('atomic_reactor');
     const hasFactory = factoryCount > 0;
     const hasResearchLab = labCount > 0;
     const hasNuclearPlant = plantCount > 0 || hasReactorWonder;
     const hasMissileSilo = siloCount > 0;
-    const canEnrich = hasFactory && hasNuclearPlant;
-    const canLaunch = hasNuclearPlant && (hasMissileSilo || hasFactory);
+    const hasRadar = radarCount > 0;
+    const canEnrich = !deterrenceDisrupted && hasFactory && hasNuclearPlant;
+    const canLaunch = !deterrenceDisrupted && hasNuclearPlant && (hasMissileSilo || hasFactory);
 
     return {
       hasFactory,
       hasResearchLab,
       hasNuclearPlant,
       hasMissileSilo,
+      hasRadar,
+      deterrenceDisrupted,
+      deterrenceDisruptedUntil: prog.deterrenceDisruptedUntil || 0,
+      deterrenceDisruptedReason: prog.deterrenceDisruptedReason || null,
       factoryCount,
       labCount,
       plantCount,
       siloCount,
+      radarCount,
+      fusionCount,
+      dataHubCount,
       canEnrich,
       canLaunch,
     };
@@ -1042,13 +1353,22 @@ export class CivilizationAgeSystem {
           if (!isMon) continue;
           if (!mb.isRuined && mb.complete && mb.health < (mb.maxHealth || 500)) {
             mb.health = Math.min(mb.maxHealth || 500, (mb.health || 0) + 4);
-          } else if (mb.isRuined && mb.ruinedAtTick != null && (tick - mb.ruinedAtTick) >= 240 && pop >= 8) {
-            mb.isRuined = false;
-            mb.ruinedAtTick = null;
-            mb.health = Math.round((mb.maxHealth || 500) * 0.5);
-            mb.complete = true;
-            mb.isComplete = true;
-            mb.constructionProgress = 100;
+          } else if (mb.isRuined && mb.ruinedAtTick != null && pop >= 8) {
+            const restoreDelay = mb.destroyedByCause === 'sabotage' ? 960 : 240;
+            if ((tick - mb.ruinedAtTick) >= restoreDelay) {
+              if (mb.destroyedByCause === 'sabotage') {
+                if ((settlement.stockpile?.wood || 0) < 15 || (settlement.stockpile?.ore || 0) < 15) continue;
+                settlement.stockpile.wood -= 15;
+                settlement.stockpile.ore -= 15;
+              }
+              mb.isRuined = false;
+              mb.ruinedAtTick = null;
+              mb.destroyedByCause = null;
+              mb.health = Math.round((mb.maxHealth || 500) * 0.5);
+              mb.complete = true;
+              mb.isComplete = true;
+              mb.constructionProgress = 100;
+            }
           }
         }
       }
@@ -1073,7 +1393,8 @@ export class CivilizationAgeSystem {
         prog.doctrine = bell >= 0.88 ? 'first_strike' : 'deterrence';
         const siloBonusCap = (siloBonus.maxLevel > 0 ? (1 + siloBonus.maxLevel) : 0) + (buffs.maxWarheadsBonus || 0);
         if (current.ageId >= 8) {
-          prog.maxWarheads = Math.max(prog.maxWarheads || 3, 5 + siloBonusCap);
+          const baseMax = Math.max(5, 5 + siloBonusCap);
+          prog.maxWarheads = baseMax;
         }
         if (!prog.unlocked) {
           prog.unlocked = true;

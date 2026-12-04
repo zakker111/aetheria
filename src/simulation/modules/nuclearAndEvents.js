@@ -363,6 +363,22 @@ export function detonateNuclearStrike(
     : 8;
   const isNuclearAgeYield = attackerEraId >= 8 || isGodPower;
 
+  // Launch-on-Warning: evaluate target's nuclear deterrence & launch readiness BEFORE ground zero ruins its silos
+  const preStrikeTargetProg = (!isGodPower && !isRetaliation && target && attacker && !target.ruined && !attacker.ruined && attacker.id !== target.id)
+    ? sim.civilizationAgeSystem?.getNuclearProgram?.(target.id)
+    : null;
+  const preStrikeTargetInfra = preStrikeTargetProg
+    ? sim.civilizationAgeSystem?.getNuclearInfrastructureStatus?.(target.id)
+    : null;
+  const preStrikeCanRetaliate = Boolean(
+    preStrikeTargetProg &&
+    preStrikeTargetProg.unlocked &&
+    preStrikeTargetProg.warheads > 0 &&
+    !((preStrikeTargetProg.deterrenceDisruptedUntil || 0) > tick || preStrikeTargetInfra?.deterrenceDisrupted) &&
+    (preStrikeTargetInfra ? preStrikeTargetInfra.canLaunch : true) &&
+    (preStrikeTargetProg.lastRetaliationTick ?? -999) <= tick - 30
+  );
+
   const craterRadius = isNuclearAgeYield ? 6 : 5;
   const falloutRadius = isNuclearAgeYield ? 11 : 9;
   const fireBound = isNuclearAgeYield ? 5 : 4;
@@ -571,23 +587,20 @@ export function detonateNuclearStrike(
     tick
   });
 
-  if (!isGodPower && !isRetaliation && target && attacker && !target.ruined && !attacker.ruined && attacker.id !== target.id && attacker.center) {
-    const targetProg = sim.civilizationAgeSystem?.getNuclearProgram?.(target.id);
-    if (targetProg && targetProg.unlocked && targetProg.warheads > 0 && (targetProg.lastRetaliationTick ?? -999) <= tick - 30) {
-      targetProg.warheads = Math.max(0, targetProg.warheads - 1);
-      targetProg.totalStrikes = (targetProg.totalStrikes || 0) + 1;
-      targetProg.lastStrikeTick = tick;
-      targetProg.lastRetaliationTick = tick;
-      detonateNuclearStrike(sim, {
-        x: attacker.center.x,
-        y: attacker.center.y,
-        attackerSettlementId: target.id,
-        targetSettlementId: attacker.id,
-        reason: `Mutual Assured Destruction (MAD) automatic nuclear counter-strike after ${attacker.name} hit ${target.name}`,
-        isGodPower: false,
-        isRetaliation: true,
-      });
-    }
+  if (preStrikeCanRetaliate && target && attacker && !target.ruined && !attacker.ruined && attacker.id !== target.id && attacker.center) {
+    preStrikeTargetProg.warheads = Math.max(0, preStrikeTargetProg.warheads - 1);
+    preStrikeTargetProg.totalStrikes = (preStrikeTargetProg.totalStrikes || 0) + 1;
+    preStrikeTargetProg.lastStrikeTick = tick;
+    preStrikeTargetProg.lastRetaliationTick = tick;
+    detonateNuclearStrike(sim, {
+      x: attacker.center.x,
+      y: attacker.center.y,
+      attackerSettlementId: target.id,
+      targetSettlementId: attacker.id,
+      reason: `Mutual Assured Destruction (MAD) automatic nuclear counter-strike after ${attacker.name} hit ${target.name}`,
+      isGodPower: false,
+      isRetaliation: true,
+    });
   }
 
   return { x: cx, y: cy, casualties, buildingsRuined };

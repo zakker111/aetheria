@@ -69,6 +69,7 @@ import {
   updateBuildings as runUpdateBuildings,
   detonateNuclearStrike as runDetonateNuclearStrike,
 } from "./modules/nuclearAndEvents.js";
+import { updateCityEvents } from "./modules/cityEvents.js";
 import {
   serializeSimulation,
   deserializeSimulation,
@@ -1089,7 +1090,8 @@ export class Simulation {
   }
   
   updateEvents() {
-    return runUpdateEvents(this);
+    runUpdateEvents(this);
+    updateCityEvents(this);
   }
 
   updateFactions() {

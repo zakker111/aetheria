@@ -306,15 +306,25 @@ export function generateGoals(agent, simulation, perception = null) {
   const currentPop = simulation ? simulation.agents.length : 0;
   const popCap = simulation?.maxAgents ?? 360;
   const occupancy = currentPop / Math.max(1, popCap);
-  const minFoodWater = occupancy > 0.75 ? 74 : (occupancy > 0.5 ? 58 : 46);
-  const maxChildren = occupancy > 0.7 ? 2 : (occupancy > 0.45 ? 3 : 4);
+  let housingSurplus = false;
+  let pantryHealthy = false;
+  if (homeSettlement && simulation) {
+    const houseCount = simulation.getSettlementBuildingBonus?.(homeSettlement.id, "house")?.count || 0;
+    const townPop = homeSettlement.population || homeSettlement.agentIds?.size || 0;
+    housingSurplus = houseCount * 3 > townPop;
+    const foodStores = (homeSettlement.stockpile?.food || 0) + (homeSettlement.stockpile?.bread || 0);
+    pantryHealthy = foodStores >= Math.max(12, townPop * 1.5);
+  }
+  const baseMinFoodWater = occupancy > 0.78 ? 72 : (occupancy > 0.55 ? 54 : 42);
+  const minFoodWater = (housingSurplus && pantryHealthy && occupancy < 0.72) ? Math.max(36, baseMinFoodWater - 6) : baseMinFoodWater;
+  const maxChildren = occupancy > 0.75 ? 2 : (occupancy > 0.5 ? 3 : ((housingSurplus || pantryHealthy) && occupancy < 0.4 ? 5 : 4));
   if (currentPop < popCap &&
       agent.lifeStage === "adult" &&
-      agent.age >= 18 && agent.age <= agent.maxAge - 14 &&
+      agent.age >= 18 && agent.age <= agent.maxAge - 12 &&
       (!agent.reproduceCooldown || agent.reproduceCooldown <= 0) &&
       agent.needs.food > minFoodWater && agent.needs.water > minFoodWater &&
       agent.children < maxChildren) {
-    agent.goals.push({ type: "reproduce", priority: 54 });
+    agent.goals.push({ type: "reproduce", priority: (housingSurplus && occupancy < 0.6) ? 62 : 55 });
   }
 
   // 6. Social Interaction & Community Bonding

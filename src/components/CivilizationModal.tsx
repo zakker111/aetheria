@@ -7,9 +7,11 @@ import { HeroesAndArchivesTab } from './civilization/HeroesAndArchivesTab';
 import { StatisticsTab } from './civilization/StatisticsTab';
 import { EpochsAndKnowledgeTab } from './civilization/EpochsAndKnowledgeTab';
 import { GovernmentAndLawsTab } from './civilization/GovernmentAndLawsTab';
+import { CitiesHistoryTab } from './civilization/CitiesHistoryTab';
 
 export type CivilizationModalTab =
   | 'dynasties'
+  | 'cities'
   | 'epochs'
   | 'governance'
   | 'diplomacy'
@@ -162,6 +164,18 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             </button>
 
             <button
+              onClick={() => setActiveTab('cities')}
+              className={`py-2 px-3 rounded-lg border-0 font-semibold text-xs md:text-[13px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'cities'
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'bg-transparent text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>🏙️</span>
+              <span>City Chronicles</span>
+            </button>
+
+            <button
               onClick={() => setActiveTab('epochs')}
               className={`py-2 px-3 rounded-lg border-0 font-semibold text-xs md:text-[13px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 activeTab === 'epochs'
@@ -272,6 +286,16 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             onRenameAgent={onRenameAgent}
             onPanTo={onPanTo}
             onRefresh={bumpUi}
+          />
+        )}
+
+        {activeTab === 'cities' && (
+          <CitiesHistoryTab
+            simulation={sim}
+            settlements={settlements}
+            onRenameSettlement={onRenameSettlement}
+            onPanTo={onPanTo}
+            onClose={onClose}
           />
         )}
 

@@ -74,10 +74,17 @@ export interface NuclearInfraSummary {
   hasResearchLab: boolean;
   hasNuclearPlant: boolean;
   hasMissileSilo: boolean;
+  hasRadar?: boolean;
+  deterrenceDisrupted?: boolean;
+  deterrenceDisruptedUntil?: number;
+  deterrenceDisruptedReason?: string | null;
   factoryCount?: number;
   labCount?: number;
   plantCount?: number;
   siloCount?: number;
+  radarCount?: number;
+  fusionCount?: number;
+  dataHubCount?: number;
   canEnrich: boolean;
   canLaunch: boolean;
 }
@@ -88,6 +95,8 @@ export interface NuclearProgramSummary {
   warheads: number;
   totalStrikes: number;
   doctrine?: string;
+  deterrenceDisruptedUntil?: number;
+  deterrenceDisruptedReason?: string | null;
   infra?: NuclearInfraSummary;
 }
 
@@ -161,6 +170,20 @@ export interface FortificationSummary {
   defenseMultiplier: number;
 }
 
+export interface SettlementHistoryEntry {
+  id: number;
+  tick: number;
+  date: string;
+  category: string;
+  icon: string;
+  title: string;
+  detail: string;
+  eraId?: number;
+  eraName?: string;
+  x?: number;
+  y?: number;
+}
+
 export interface SettlementSummary {
   id: number;
   name: string;
@@ -172,6 +195,7 @@ export interface SettlementSummary {
   leadership?: string;
   leadershipTitle?: string;
   buildingsCount: number;
+  history?: SettlementHistoryEntry[];
   age?: {
     id: number;
     key?: string;
