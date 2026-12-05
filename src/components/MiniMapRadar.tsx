@@ -98,6 +98,7 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
       updateTerrainBuffer();
     }
 
+    let lastSig = '';
     const renderRadar = (timestamp: number) => {
       animId = requestAnimationFrame(renderRadar);
 
@@ -106,6 +107,17 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
 
       const world = simulation?.world;
       if (!world) return;
+      if (lastWorldRef.current !== world) {
+        updateTerrainBuffer();
+      }
+
+      const simTick = simulation?.clock?.tick ?? 0;
+      const cam = renderer?.camera;
+      const camKey = cam ? `${cam.x.toFixed(2)},${cam.y.toFixed(2)},${cam.zoom.toFixed(2)}` : '';
+      const skullCount = Array.isArray(world.skullMonuments) ? world.skullMonuments.length : 0;
+      const sig = `${simTick}|${camKey}|${mode}|${world.seed ?? 0}|${skullCount}`;
+      if (sig === lastSig) return;
+      lastSig = sig;
 
       const W = world.width || 160;
       const H = world.height || 160;
@@ -118,7 +130,8 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
         ctx.drawImage(tCanvas, 0, 0);
       }
 
-      if (world.scorchedTiles) {
+      const hasScorch = world._scorchedActive === undefined ? Boolean(world.scorchedTiles) : Boolean(world._scorchedActive && world.scorchedTiles);
+      if (hasScorch && world.scorchedTiles) {
         ctx.fillStyle = 'rgba(28, 25, 23, 0.75)';
         for (let y = 0; y < H; y += 2) {
           for (let x = 0; x < W; x += 2) {
@@ -130,7 +143,11 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
         }
       }
 
-      if (world.fireTiles) {
+      const simFire = simulation?._fireActive;
+      const hasFire = simFire !== undefined
+        ? Boolean((simFire || world._fireActive) && world.fireTiles)
+        : (world._fireActive !== undefined ? Boolean(world._fireActive && world.fireTiles) : Boolean(world.fireTiles));
+      if (hasFire && world.fireTiles) {
         ctx.fillStyle = '#f97316';
         for (let y = 0; y < H; y += 2) {
           for (let x = 0; x < W; x += 2) {
@@ -142,7 +159,8 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
         }
       }
 
-      if (world.radiationTiles) {
+      const hasRad = world._radiationActive === undefined ? Boolean(world.radiationTiles) : Boolean(world._radiationActive && world.radiationTiles);
+      if (hasRad && world.radiationTiles) {
         ctx.fillStyle = 'rgba(132, 204, 22, 0.65)';
         for (let y = 0; y < H; y += 2) {
           for (let x = 0; x < W; x += 2) {
@@ -162,13 +180,11 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
       }
 
       if (mode === 'density') {
-        ctx.fillStyle = 'rgba(250, 204, 21, 0.4)';
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.55)';
         if (simulation.agents) {
           for (const a of simulation.agents) {
             if (!a.alive) continue;
-            ctx.beginPath();
-            ctx.arc(a.x * scaleX, a.y * scaleY, 2.5, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.fillRect(a.x * scaleX - 1.5, a.y * scaleY - 1.5, 3, 3);
           }
         }
       } else if (mode === 'wealth') {
@@ -226,8 +242,7 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
         }
       }
 
-      if (renderer?.camera) {
-        const cam = renderer.camera;
+      if (cam) {
         const zoom = cam.zoom || 12;
         const viewW = (window.innerWidth / zoom) * scaleX;
         const viewH = (window.innerHeight / zoom) * scaleY;

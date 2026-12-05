@@ -9,8 +9,6 @@ export function render25DFortification(r, seg, screen) {
   const bs = Math.max(5, zoom * 0.96);
   const now = r._frameNow;
 
-  ctx.save();
-
   if (seg.state === "breach" || seg.hp <= 0) {
     ctx.fillStyle = "rgba(28, 25, 23, 0.72)";
     ctx.beginPath();
@@ -30,7 +28,6 @@ export function render25DFortification(r, seg, screen) {
     ctx.beginPath();
     ctx.arc(screen.x, screen.y - bs * 0.25 - dustPhase * 8, 2 + dustPhase * 3.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
     return;
   }
 
@@ -106,7 +103,6 @@ export function render25DFortification(r, seg, screen) {
     ctx.fillRect(screen.x - barW * 0.5, screen.y - bs * 1.25, barW * ratio, 3);
   }
 
-  ctx.restore();
 }
 
 /**
@@ -117,7 +113,6 @@ export function render25DGroundItem(r, item, screen) {
   const zoom = r.camera.zoom;
   const s = Math.max(2.5, zoom * 0.38);
 
-  ctx.save();
   ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
   ctx.beginPath();
   ctx.ellipse(screen.x, screen.y + 1.5, s * 0.7, s * 0.3, 0, 0, Math.PI * 2);
@@ -139,7 +134,6 @@ export function render25DGroundItem(r, item, screen) {
   ctx.moveTo(screen.x - s * 0.3, screen.y - s * 0.9);
   ctx.lineTo(screen.x + s * 0.3, screen.y - s * 0.9);
   ctx.stroke();
-  ctx.restore();
 }
 
 /**
@@ -153,7 +147,36 @@ export function render25DResource(r, res, screen, elev) {
   const fullness = Math.max(0, Math.min(1, (res.amount || 0) / (res.maxAmount || 40)));
   const s = Math.max(3, zoom * 0.7);
 
-  ctx.save();
+  if (zoom < 6.5) {
+    if (type === "wood") {
+      if (isDepleted) {
+        ctx.fillStyle = "#5c2c16";
+        ctx.fillRect(screen.x - s * 0.2, screen.y - s * 0.3, s * 0.4, s * 0.3);
+      } else {
+        const stage = res.growthStage || (fullness < 0.25 ? "sapling" : fullness < 0.6 ? "young" : "mature");
+        const cs = (stage === "sapling" ? 0.38 : stage === "young" ? 0.68 : stage === "ancient" ? 1.18 : 1.0) * (0.65 + 0.35 * fullness);
+        ctx.fillStyle = "#5c2c16";
+        ctx.fillRect(screen.x - s * 0.14, screen.y - s * 0.55, s * 0.28, s * 0.58);
+        ctx.fillStyle = stage === "ancient" ? "#14532d" : "#16a34a";
+        ctx.beginPath();
+        ctx.arc(screen.x, screen.y - s * 0.95 * cs, s * 0.62 * cs, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (type === "food") {
+      ctx.fillStyle = isDepleted ? "#451a03" : "#65a30d";
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y - s * 0.3, s * 0.45 * (0.5 + 0.5 * fullness), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (type === "ore" || type === "gem" || type === "uranium") {
+      const mScale = (type === "uranium" || res.depositTier === "uranium_mountain" || res.depositTier === "iron_mountain") ? 1.45 : 1.0;
+      ctx.fillStyle = type === "uranium" || res.depositTier === "uranium_mountain" ? "#166534" : type === "gem" ? "#581c87" : "#475569";
+      ctx.fillRect(screen.x - s * 0.4 * mScale, screen.y - s * 0.55 * mScale, s * 0.8 * mScale, s * 0.55 * mScale);
+    } else {
+      ctx.fillStyle = isDepleted ? "#78350f" : "#0284c7";
+      ctx.fillRect(screen.x - s * 0.35, screen.y - s * 0.2, s * 0.7, s * 0.3);
+    }
+    return;
+  }
 
   ctx.fillStyle = isDepleted ? "rgba(0, 0, 0, 0.16)" : "rgba(0, 0, 0, 0.26)";
   ctx.beginPath();
@@ -365,8 +388,6 @@ export function render25DResource(r, res, screen, elev) {
       ctx.fill();
     }
   }
-
-  ctx.restore();
 }
 
 /**
@@ -454,7 +475,7 @@ export function render25DBuilding(r, b, screen, elev) {
 
   if (type === "house") {
     const houseAge = b.settlementId != null
-      ? (r.simulation?.civilizationAgeSystem?.getSettlementAge?.(b.settlementId)?.ageId || 1)
+      ? (r.getSettlementAgeId ? r.getSettlementAgeId(b.settlementId) : (r.simulation?.civilizationAgeSystem?.getSettlementAge?.(b.settlementId)?.ageId || 1))
       : (b.builtInEra || 1);
 
     if (houseAge <= 2) {

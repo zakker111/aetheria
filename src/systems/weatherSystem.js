@@ -246,6 +246,7 @@ export class WeatherSystem {
           const idx = gy * world.width + gx;
           if (world.craterTiles && (dx * dx + dy * dy <= 9)) {
             world.craterTiles[idx] = Math.min(200, (world.craterTiles[idx] || 0) + 55);
+            world._craterActive = true;
           }
         }
       }

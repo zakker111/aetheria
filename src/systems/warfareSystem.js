@@ -110,11 +110,13 @@ export class WarfareSystem {
 
     const stock = s.stockpile || {};
     const gearScore = Math.min(
-      10,
+      12,
       Math.floor(stock.weapon_sword || 0) * 1.4 +
       Math.floor(stock.weapon_spear || 0) * 1.2 +
+      Math.floor(stock.weapon_pike || 0) * 1.35 +
       Math.floor(stock.weapon_bow || 0) * 1.2 +
-      Math.floor(stock.armor_shield || 0) * 1.0
+      Math.floor(stock.armor_shield || 0) * 1.0 +
+      Math.floor(stock.mount_horse || 0) * 1.8
     );
 
     const eraMult = 1 + (eraId - 1) * 0.42;
@@ -321,16 +323,22 @@ export class WarfareSystem {
       (totalRecruited >= 5 && idx === 2) ||
       (eraId >= 9 && totalRecruited >= 6 && idx === 4)
     );
+    const isCavalrySlot = !isCatapultSlot && !isTrebuchetSlot && !isArtillerySlot && !isKnightSlot && !isTankSlot && !isPlaneSlot && (
+      ((eraId >= 3 && eraId <= 4) && totalRecruited >= 4 && idx === 1) ||
+      (eraId === 5 && totalRecruited >= 7 && idx === 5) ||
+      (eraId === 6 && totalRecruited >= 6 && idx === 1)
+    );
 
     let weaponType = "unarmed";
-    let weaponDamage = 13 + (eraId - 1) * 3;
+    let weaponDamage = 15 + (eraId - 1) * 3;
     let weaponRange = 1.9;
-    let attackSpeed = Math.max(18, 38 - (eraId - 1) * 2);
+    let attackSpeed = Math.max(18, 36 - (eraId - 1) * 2);
     let splashRadius = 0;
     let unitMaxHealth = 100;
     let speedMultiplier = 1.0;
     let isFlying = false;
     let isArmored = false;
+    let preferShieldWarrior = false;
 
     if (isCatapultSlot) {
       weaponType = "catapult";
@@ -373,11 +381,11 @@ export class WarfareSystem {
     } else if (isKnightSlot) {
       weaponType = "knight";
       isArmored = true;
-      weaponDamage = 38;
+      weaponDamage = 44;
       weaponRange = 2.2;
       attackSpeed = 26;
-      unitMaxHealth = 145;
-      speedMultiplier = 1.25;
+      unitMaxHealth = 155;
+      speedMultiplier = 1.38;
     } else if (isTankSlot) {
       weaponType = "tank";
       isArmored = true;
@@ -423,6 +431,28 @@ export class WarfareSystem {
         unitMaxHealth = eraId >= 9 ? 175 : 160;
         speedMultiplier = eraId >= 9 ? 2.4 : 2.25;
       }
+    } else if (isCavalrySlot || (eraId <= 6 && gearStock.horseStock > 0 && idx > 0)) {
+      if (gearStock.horseStock > 0 && (settlement.stockpile?.mount_horse || 0) > 0) {
+        gearStock.horseStock--;
+        settlement.stockpile.mount_horse = (settlement.stockpile.mount_horse || 0) - 1;
+        soldier.inventory.mount_horse = (soldier.inventory.mount_horse || 0) + 1;
+      }
+      weaponType = "cavalry";
+      weaponDamage = 35 + (eraId >= 5 ? 6 : eraId >= 4 ? 3 : 0);
+      weaponRange = 2.2;
+      attackSpeed = 24;
+      unitMaxHealth = 135;
+      speedMultiplier = 1.50;
+    } else if (gearStock.pikeStock > 0 && eraId <= 7) {
+      gearStock.pikeStock--;
+      settlement.stockpile.weapon_pike = (settlement.stockpile.weapon_pike || 0) - 1;
+      soldier.inventory.weapon_pike = (soldier.inventory.weapon_pike || 0) + 1;
+      weaponType = "pike";
+      weaponDamage = 29 + (eraId >= 5 ? 6 : eraId >= 3 ? 3 : 0);
+      weaponRange = 3.1;
+      attackSpeed = 38;
+      unitMaxHealth = 110;
+      speedMultiplier = 0.93;
     } else if (gearStock.swordStock > 0) {
       gearStock.swordStock--;
       settlement.stockpile.weapon_sword = (settlement.stockpile.weapon_sword || 0) - 1;
@@ -447,8 +477,9 @@ export class WarfareSystem {
       } else {
         weaponType = "sword";
         weaponDamage = 34 + (eraId >= 5 ? 6 : eraId >= 3 ? 2 : 0);
-        weaponRange = 1.9;
-        attackSpeed = eraId >= 5 ? 26 : 30;
+        weaponRange = 1.95;
+        attackSpeed = eraId >= 5 ? 26 : 29;
+        speedMultiplier = 1.02;
       }
     } else if (gearStock.spearStock > 0) {
       gearStock.spearStock--;
@@ -468,9 +499,10 @@ export class WarfareSystem {
         attackSpeed = eraId >= 8 ? 20 : 24;
       } else {
         weaponType = "spear";
-        weaponDamage = 28 + (eraId >= 5 ? 5 : eraId >= 3 ? 3 : 0);
-        weaponRange = 2.3;
-        attackSpeed = 33;
+        weaponDamage = 29 + (eraId >= 5 ? 5 : eraId >= 3 ? 3 : 0);
+        weaponRange = 2.35;
+        attackSpeed = 32;
+        speedMultiplier = 1.0;
       }
     } else if (gearStock.bowStock > 0) {
       gearStock.bowStock--;
@@ -497,12 +529,16 @@ export class WarfareSystem {
         weaponType = "sling";
         weaponDamage = 22;
         weaponRange = 5.0;
-        attackSpeed = 36;
+        attackSpeed = 35;
+        unitMaxHealth = 85;
+        speedMultiplier = 1.08;
       } else {
         weaponType = "bow";
-        weaponDamage = 24 + (eraId >= 4 ? 4 : eraId >= 3 ? 2 : 0);
-        weaponRange = 5.8 + (eraId >= 5 ? 0.8 : 0);
-        attackSpeed = eraId >= 5 ? 34 : 40;
+        weaponDamage = 26 + (eraId >= 4 ? 4 : eraId >= 3 ? 2 : 0);
+        weaponRange = 6.2 + (eraId >= 5 ? 0.8 : 0);
+        attackSpeed = eraId >= 5 ? 32 : 36;
+        unitMaxHealth = 85;
+        speedMultiplier = 1.08;
       }
     } else if (eraId >= 10) {
       weaponType = "exo_trooper";
@@ -517,42 +553,158 @@ export class WarfareSystem {
       weaponRange = eraId >= 9 ? 12.2 : eraId >= 8 ? 11.5 : 10.4;
       attackSpeed = eraId >= 9 ? 17 : eraId >= 8 ? 19 : 23;
     } else if (eraId === 6) {
-      weaponType = "musket";
-      weaponDamage = 38;
-      weaponRange = 8.5;
-      attackSpeed = 32;
-    } else if (eraId === 2 && idx % 2 === 1) {
-      weaponType = "sling";
-      weaponDamage = 21;
-      weaponRange = 4.8;
-      attackSpeed = 36;
-    } else {
-      const hasTool = !!(soldier.inventory?.tool_pickaxe || soldier.inventory?.tool_axe);
-      if (hasOre || hasTool || eraId >= 2) {
-        weaponType = "improvised";
-        weaponDamage = 20 + (eraId - 1) * 3;
-        weaponRange = 1.9;
+      if (idx > 0 && idx % 5 === 3 && idx !== 2) {
+        weaponType = "pike";
+        weaponDamage = 34;
+        weaponRange = 3.1;
+        attackSpeed = 37;
+        unitMaxHealth = 112;
+        speedMultiplier = 0.93;
+      } else {
+        weaponType = "musket";
+        weaponDamage = 38;
+        weaponRange = 8.5;
+        attackSpeed = 32;
+      }
+    } else if (eraId === 2) {
+      if (idx > 0 && idx % 5 === 1) {
+        weaponType = "sling";
+        weaponDamage = 22;
+        weaponRange = 5.0;
         attackSpeed = 35;
+        unitMaxHealth = 85;
+        speedMultiplier = 1.08;
+      } else if (idx > 0 && idx % 5 === 2) {
+        weaponType = "spear";
+        weaponDamage = 23;
+        weaponRange = 1.85;
+        attackSpeed = 34;
+        unitMaxHealth = 122;
+        speedMultiplier = 0.88;
+        preferShieldWarrior = true;
+      } else if (idx > 0 && idx % 5 === 3) {
+        weaponType = "pike";
+        weaponDamage = 29;
+        weaponRange = 3.0;
+        attackSpeed = 38;
+        unitMaxHealth = 110;
+        speedMultiplier = 0.93;
+      } else if (idx > 0 && idx % 5 === 4) {
+        weaponType = "bow";
+        weaponDamage = 26;
+        weaponRange = 6.0;
+        attackSpeed = 36;
+        unitMaxHealth = 85;
+        speedMultiplier = 1.08;
+      } else {
+        weaponType = "axe";
+        weaponDamage = 29;
+        weaponRange = 1.95;
+        attackSpeed = 28;
+        unitMaxHealth = 100;
+        speedMultiplier = 1.02;
+      }
+    } else if (eraId >= 3) {
+      // Eras 3-5 combined-arms roster: cavalry/knights, pikemen, shield warriors, bowmen/crossbowmen, basic warriors
+      const mod = idx % 4;
+      if (idx > 0 && mod === 2) {
+        weaponType = "sword";
+        weaponDamage = 23 + eraId * 2;
+        weaponRange = 1.85;
+        attackSpeed = 34;
+        unitMaxHealth = 125;
+        speedMultiplier = 0.88;
+        preferShieldWarrior = true;
+      } else if (idx > 0 && mod === 3) {
+        weaponType = eraId >= 4 ? "crossbow" : "bow";
+        weaponDamage = eraId >= 4 ? 33 : 27;
+        weaponRange = eraId >= 4 ? 7.0 : 6.4;
+        attackSpeed = eraId >= 4 ? 38 : 34;
+        unitMaxHealth = 85;
+        speedMultiplier = 1.08;
+      } else if (idx > 0 && mod === 0) {
+        weaponType = "pike";
+        weaponDamage = 30 + (eraId >= 4 ? 4 : 2);
+        weaponRange = 3.1;
+        attackSpeed = 38;
+        unitMaxHealth = 112;
+        speedMultiplier = 0.93;
+      } else {
+        weaponType = eraId >= 4 ? "sword" : "axe";
+        weaponDamage = 33 + (eraId >= 5 ? 6 : 3);
+        weaponRange = 1.95;
+        attackSpeed = 26;
+        unitMaxHealth = 100;
+        speedMultiplier = 1.03;
+      }
+    } else {
+      // Era 1 diverse tribal militia: shield warrior, bowman, pikeman, basic warrior
+      const mod = idx % 4;
+      if (idx > 0 && mod === 1) {
+        weaponType = "spear";
+        weaponDamage = 20;
+        weaponRange = 1.85;
+        attackSpeed = 35;
+        unitMaxHealth = 120;
+        speedMultiplier = 0.88;
+        preferShieldWarrior = true;
+      } else if (idx > 0 && mod === 2) {
+        weaponType = "bow";
+        weaponDamage = 24;
+        weaponRange = 5.6;
+        attackSpeed = 38;
+        unitMaxHealth = 85;
+        speedMultiplier = 1.07;
+      } else if (idx > 0 && mod === 3) {
+        weaponType = "pike";
+        weaponDamage = 26;
+        weaponRange = 2.95;
+        attackSpeed = 38;
+        unitMaxHealth = 108;
+        speedMultiplier = 0.93;
+      } else {
+        const hasTool = !!(soldier.inventory?.tool_pickaxe || soldier.inventory?.tool_axe);
+        weaponType = (hasOre || hasTool || idx > 0) ? "axe" : "improvised";
+        weaponDamage = weaponType === "axe" ? 26 : 21;
+        weaponRange = 1.9;
+        attackSpeed = 30;
+        unitMaxHealth = 100;
+        speedMultiplier = 1.02;
       }
     }
+
+    const isRangedArcher = weaponType === "bow" || weaponType === "crossbow" || weaponType === "sling";
+    const isTwoHandedPolearm = weaponType === "pike";
+    const isMounted = weaponType === "cavalry" || weaponType === "knight";
 
     let hasShield = false;
     let shieldDef = eraId >= 8 ? 0.16 : eraId >= 6 ? 0.08 : 0.0;
     let blockChance = 0.0;
-    if (isTankSlot || isPlaneSlot) {
+    if (isTankSlot || isPlaneSlot || isRangedArcher || isTwoHandedPolearm) {
       hasShield = false;
       blockChance = 0.0;
+      if (isRangedArcher) shieldDef = 0.0;
+    } else if (isMounted) {
+      hasShield = weaponType === "knight" || gearStock.shieldStock > 0;
+      if (gearStock.shieldStock > 0 && (settlement.stockpile?.armor_shield || 0) > 0 && weaponType === "cavalry") {
+        gearStock.shieldStock--;
+        settlement.stockpile.armor_shield = (settlement.stockpile.armor_shield || 0) - 1;
+        soldier.inventory.armor_shield = (soldier.inventory.armor_shield || 0) + 1;
+      }
+      shieldDef = weaponType === "knight" ? 0.22 : (hasShield ? 0.12 : 0.08);
+      blockChance = weaponType === "knight" ? 0.18 : (hasShield ? 0.15 : 0.08);
     } else if (gearStock.shieldStock > 0) {
       gearStock.shieldStock--;
       settlement.stockpile.armor_shield = (settlement.stockpile.armor_shield || 0) - 1;
       soldier.inventory.armor_shield = (soldier.inventory.armor_shield || 0) + 1;
       hasShield = true;
       shieldDef = Math.max(shieldDef, 0.25);
-      blockChance = 0.35;
-    } else if (eraId <= 5 && (role === "defense" || hasWood)) {
+      blockChance = 0.38;
+      if (role === "defense" || idx % 3 === 1) preferShieldWarrior = true;
+    } else if (preferShieldWarrior || (eraId <= 5 && idx === 0 && (role === "defense" || hasWood))) {
       hasShield = true;
-      shieldDef = 0.15;
-      blockChance = 0.20;
+      shieldDef = preferShieldWarrior ? 0.26 : 0.15;
+      blockChance = preferShieldWarrior ? 0.45 : 0.20;
     }
 
     soldier.hasWeapon = weaponType !== "unarmed";
@@ -568,16 +720,25 @@ export class WarfareSystem {
       soldier.combatRole = "artillery";
     } else if (weaponType === "knight") {
       soldier.combatRole = "knight";
+    } else if (weaponType === "cavalry") {
+      soldier.combatRole = "cavalry";
+    } else if (weaponType === "pike") {
+      soldier.combatRole = "pikeman";
     } else if (weaponType === "exo_trooper") {
       soldier.combatRole = "exo_trooper";
     } else if (weaponType === "rifle") {
       soldier.combatRole = "rifleman";
     } else if (weaponType === "musket") {
       soldier.combatRole = "musketeer";
-    } else if (weaponType === "bow" || weaponType === "sling") {
+    } else if (isRangedArcher) {
       soldier.combatRole = "archer";
-    } else if (hasShield && (role === "defense" || idx % 3 === 1)) {
+    } else if (hasShield && (preferShieldWarrior || role === "defense" || idx % 3 === 1)) {
       soldier.combatRole = "shieldbearer";
+      unitMaxHealth = Math.max(unitMaxHealth, 122);
+      shieldDef = Math.max(shieldDef, 0.25);
+      blockChance = Math.max(blockChance, 0.44);
+      speedMultiplier = Math.min(speedMultiplier, 0.88);
+      weaponDamage = Math.min(weaponDamage, 25 + eraId * 2);
     } else {
       soldier.combatRole = "vanguard";
     }
@@ -602,7 +763,7 @@ export class WarfareSystem {
           ? `Mustered as ${soldier.combatRole} to defend ${settlement.name} vs ${oppName}`
           : `Marched as ${soldier.combatRole} against ${oppName}`,
         this.sim.clock?.tick ?? 0,
-        isFlying ? "✈️" : (weaponType === "tank" || weaponType === "knight") ? "🛡️" : "⚔️",
+        isFlying ? "✈️" : isMounted ? "🐎" : (weaponType === "tank" || soldier.combatRole === "shieldbearer") ? "🛡️" : isRangedArcher ? "🏹" : "⚔️",
         soldier.veteranCampaigns === 1
       );
     }
@@ -612,18 +773,24 @@ export class WarfareSystem {
     const hardening = 1 + Math.min(0.18, (soldier.veteranCampaigns ?? 1) > 1 ? ((soldier.veteranCampaigns ?? 1) - 1) * 0.06 : 0);
     let dmg = Math.round(weaponDamage * (0.85 + 0.2 * training) * hardening * (govMods.combatDamageMult || 1.0));
     if (isHolyWar) dmg = Math.round(dmg * 1.25);
-    let def = Math.min(0.70, (hasShield ? (0.18 + shieldDef) : (0.08 + shieldDef)) + Math.min(0.15, (training - 1) * 0.05) + ((soldier.veteranCampaigns ?? 1) - 1) * 0.02);
+    const baseRoleDef = isRangedArcher ? 0.05 : isTwoHandedPolearm ? 0.22 : (hasShield ? (0.18 + shieldDef) : (0.10 + shieldDef));
+    let def = Math.min(0.70, baseRoleDef + Math.min(0.14, (training - 1) * 0.05) + ((soldier.veteranCampaigns ?? 1) - 1) * 0.02);
     if (isTankSlot) {
       def = Math.min(0.74, (eraId >= 9 ? 0.65 : 0.60) + Math.min(0.08, (training - 1) * 0.03));
     } else if (isKnightSlot) {
-      def = Math.min(0.60, 0.42 + Math.min(0.08, (training - 1) * 0.03));
+      def = Math.min(0.60, 0.44 + Math.min(0.08, (training - 1) * 0.03));
+    } else if (weaponType === "cavalry") {
+      def = Math.min(0.45, 0.24 + (hasShield ? 0.06 : 0) + Math.min(0.06, (training - 1) * 0.03));
     } else if (isPlaneSlot) {
       def = Math.min(0.58, (eraId >= 9 ? 0.46 : 0.40) + Math.min(0.08, (training - 1) * 0.03));
+    } else if (soldier.combatRole === "shieldbearer") {
+      def = Math.min(0.56, Math.max(def, 0.38) + Math.min(0.06, (training - 1) * 0.03));
     }
 
     soldier.maxHealth = unitMaxHealth;
-    if (unitMaxHealth > 100) {
-      const hpRatio = Math.max(0.5, Math.min(1, (soldier.health ?? 100) / 100));
+    if (unitMaxHealth !== 100) {
+      const prevMax = soldier.combat?.maxHealth || 100;
+      const hpRatio = Math.max(0.5, Math.min(1, (soldier.health ?? 100) / prevMax));
       soldier.health = Math.round(unitMaxHealth * hpRatio);
       if (soldier.needs) soldier.needs.health = soldier.health;
     }
@@ -652,8 +819,10 @@ export class WarfareSystem {
     const gearStock = {
       swordStock: Math.floor(settlement.stockpile?.weapon_sword ?? 0),
       spearStock: Math.floor(settlement.stockpile?.weapon_spear ?? 0),
+      pikeStock: Math.floor(settlement.stockpile?.weapon_pike ?? 0),
       bowStock: Math.floor(settlement.stockpile?.weapon_bow ?? 0),
       shieldStock: Math.floor(settlement.stockpile?.armor_shield ?? 0),
+      horseStock: Math.floor(settlement.stockpile?.mount_horse ?? 0),
     };
     const startIdx = warband.soldiers.length;
     const newTotal = startIdx + additions.length;
@@ -799,8 +968,10 @@ export class WarfareSystem {
     const gearStock = {
       swordStock: Math.floor(settlement.stockpile?.weapon_sword ?? 0),
       spearStock: Math.floor(settlement.stockpile?.weapon_spear ?? 0),
+      pikeStock: Math.floor(settlement.stockpile?.weapon_pike ?? 0),
       bowStock: Math.floor(settlement.stockpile?.weapon_bow ?? 0),
       shieldStock: Math.floor(settlement.stockpile?.armor_shield ?? 0),
+      horseStock: Math.floor(settlement.stockpile?.mount_horse ?? 0),
     };
 
     recruited.forEach((soldier, idx) => {
@@ -1076,6 +1247,7 @@ export class WarfareSystem {
               soldier.combat.weaponType = "unarmed";
               soldier.combat.splashRadius = 0;
               soldier.combat.range = 1.8;
+              soldier.combat.blockChance = 0;
               soldier.combat.maxHealth = 100;
               soldier.combat.health = soldier.health;
             }
@@ -1096,7 +1268,7 @@ export class WarfareSystem {
 
             const sHome = this.sim.settlementSystem?.settlements.get(settlementId);
             if (sHome?.stockpile && soldier.inventory) {
-              for (const gearKey of ['weapon_sword', 'weapon_spear', 'weapon_bow', 'armor_shield']) {
+              for (const gearKey of ['weapon_sword', 'weapon_spear', 'weapon_pike', 'weapon_bow', 'armor_shield', 'mount_horse']) {
                 if (soldier.inventory[gearKey]) {
                   sHome.stockpile[gearKey] = (sHome.stockpile[gearKey] || 0) + soldier.inventory[gearKey];
                   delete soldier.inventory[gearKey];
@@ -2289,14 +2461,34 @@ export class WarfareSystem {
     const executeBonus = (defender.health ?? 100) < 45 ? 8 : 0;
     const critMul = isCrit ? 1.45 : 1.0;
 
-    // Damage formula
+    // Damage formula + tactical weapon matchup multipliers
+    const wType = attacker.combat.weaponType || "unarmed";
+    const dRole = defender.combatRole || "";
+    const dWeapon = defender.combat?.weaponType || "unarmed";
+    const defIsMounted = dRole === "cavalry" || dRole === "knight" || dWeapon === "cavalry" || dWeapon === "knight";
+    const defIsPike = dRole === "pikeman" || dWeapon === "pike";
+
+    let matchupMul = 1.0;
+    // Pikemen & spears counter mounted cavalry/knights cleanly
+    if (wType === "pike" && defIsMounted) {
+      matchupMul = 1.55;
+    } else if (wType === "spear" && defIsMounted) {
+      matchupMul = 1.25;
+    } else if (wType === "cavalry" || wType === "knight") {
+      // Cavalry charge deals heavy shock damage to unbraced targets & exposed archers, blunted by pike walls
+      if (defIsPike) matchupMul = 0.85;
+      else if (dRole === "archer" && !(defender.combat?.hasShield || defender.hasShield)) matchupMul = 1.45;
+      else matchupMul = 1.25;
+    } else if ((wType === "bow" || wType === "crossbow" || wType === "sling") && !(defender.combat?.hasShield || defender.hasShield) && dWeapon !== "tank") {
+      matchupMul = 1.15;
+    }
+
     const variance = this.sim.world.rng.next() * 4 - 2;
-    const rawDmg = (attacker.combat.damage * veteranBonus * rallyBonus + executeBonus + variance) * critMul;
+    const rawDmg = (attacker.combat.damage * veteranBonus * rallyBonus * matchupMul + executeBonus + variance) * critMul;
     const def = defender.combat.defense || 0;
     let finalDmg = Math.max(4, Math.round(rawDmg * (1 - def)));
 
-    // Shield deflection / block check (reduced block vs gunfire/artillery/tanks/airstrikes)
-    const wType = attacker.combat.weaponType || "unarmed";
+    // Shield deflection / block check (reduced block vs gunfire/artillery/tanks/airstrikes and heavy pike anti-cavalry thrusts)
     const isGunfire = wType === "musket" || wType === "rifle" || wType === "cannon" || wType === "artillery" || wType === "tank" || wType === "plane";
     // Melee ground weapons struggle to hit flying aircraft
     if ((attacker.combat.range ?? 1.9) < 3.0 && (defender.combatRole === "plane" || defender.combat?.isFlying)) {
@@ -2304,7 +2496,7 @@ export class WarfareSystem {
     }
     const hasShield = defender.combat?.hasShield || defender.hasShield;
     const rawBlock = defender.combat?.blockChance ?? (hasShield ? 0.25 : 0.0);
-    const blockChance = isGunfire ? rawBlock * 0.25 : rawBlock;
+    const blockChance = isGunfire ? rawBlock * 0.25 : (wType === "pike" && defIsMounted ? rawBlock * 0.5 : rawBlock);
     const blocked = hasShield && (this.sim.world.rng.next() < blockChance);
     if (blocked) {
       finalDmg = Math.max(2, Math.round(finalDmg * 0.5));
@@ -2326,13 +2518,13 @@ export class WarfareSystem {
 
     // Visual projectile / clash / artillery / tank / air strike effect
     let fxType = "clash";
-    if (wType === "catapult") fxType = "catapult_boulder";
+    if (wType === "catapult" || wType === "trebuchet") fxType = "catapult_boulder";
     else if (wType === "cannon" || wType === "artillery") fxType = "artillery_shell";
     else if (wType === "tank") fxType = "tank_shell";
-    else if (wType === "plane") fxType = "air_strafing";
-    else if (wType === "rifle") fxType = "tracer_fire";
+    else if (wType === "plane" || wType === "drone" || wType === "orbital_striker") fxType = "air_strafing";
+    else if (wType === "rifle" || wType === "exo_trooper") fxType = "tracer_fire";
     else if (wType === "musket") fxType = "musket_shot";
-    else if (wType === "bow") fxType = "arrow";
+    else if (wType === "bow" || wType === "crossbow" || wType === "sling") fxType = "arrow";
 
     if (!blocked) {
       this.combatEffects.push({
@@ -2343,7 +2535,7 @@ export class WarfareSystem {
         toX: defender.x,
         toY: defender.y,
         type: fxType,
-        duration: wType === "catapult" ? 20 : wType === "plane" ? 16 : 15
+        duration: (wType === "catapult" || wType === "trebuchet") ? 20 : wType === "plane" ? 16 : 15
       });
     }
 

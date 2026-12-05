@@ -1346,7 +1346,8 @@ function hasClearLineOfSight(x0, y0, x1, y1, world, agent, isFlyingUnit) {
   const H = world.height;
   const fort = world.simulation?.fortificationSystem;
   const hasWalls = Boolean(fort && fort.segments && fort.segments.size > 0);
-  const biome = !isFlyingUnit && !hasWalls && !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
+  const wallGrid = hasWalls ? fort._ensureWallGrid() : null;
+  const biome = !isFlyingUnit && !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
   const water = biome ? world.waterLevel : null;
   const bridge = biome ? world.bridgeTiles : null;
   const ice = biome && world._winterIceActive ? world.iceTiles : null;
@@ -1360,6 +1361,10 @@ function hasClearLineOfSight(x0, y0, x1, y1, world, agent, isFlyingUnit) {
       if (!(bridge && bridge[idx] === 1) && !(ice && ice[idx] === 1)) {
         const b = biome[idx];
         if (b === undefined || b === "mountain" || b === "water" || b === "deep_water" || water[idx] > 0.3) return false;
+      }
+      if (wallGrid) {
+        const wc = wallGrid[idx];
+        if (wc === 1 || (wc === 2 && fort.isBlockedForAgent(px, py, agent))) return false;
       }
     } else if (!canStepTile(px, py, world, agent, isFlyingUnit)) {
       return false;
@@ -1436,13 +1441,26 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
   _astarHeapF[0] = startH;
 
   let bestKey = startKey;
-  let bestDist = startH;
+  let bestDistSq = sdx * sdx + sdy * sdy;
   let expansions = 0;
   const maxExpansions = 260;
 
   const fort = world.simulation?.fortificationSystem;
   const hasWalls = Boolean(fort && fort.segments && fort.segments.size > 0);
-  const fastBiome = !hasWalls && !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
+  const wallGrid = hasWalls ? fort._ensureWallGrid() : null;
+  const gateBlockedBySet = wallGrid ? new Map() : null;
+  const isGateTileBlocked = (tileIdx, gx0, gy0) => {
+    const seg = fort.segments.get(tileIdx);
+    if (!seg || seg.state === "breach" || seg.hp <= 0) return false;
+    const sid = seg.settlementId;
+    let blocked = gateBlockedBySet.get(sid);
+    if (blocked === undefined) {
+      blocked = Boolean(fort.isHostileAgentToSettlement(agent, sid));
+      gateBlockedBySet.set(sid, blocked);
+    }
+    return blocked;
+  };
+  const fastBiome = !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
   const fastWater = fastBiome ? world.waterLevel : null;
   const fastBridge = fastBiome ? world.bridgeTiles : null;
   const fastIce = fastBiome && world._winterIceActive ? world.iceTiles : null;
@@ -1489,9 +1507,8 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
     const gdx = gx - cx;
     const gdy = gy - cy;
     const distSqToGoal = gdx * gdx + gdy * gdy;
-    const distToGoal = Math.sqrt(distSqToGoal);
-    if (distToGoal < bestDist) {
-      bestDist = distToGoal;
+    if (distSqToGoal < bestDistSq) {
+      bestDistSq = distSqToGoal;
       bestKey = ck;
     }
 
@@ -1506,6 +1523,10 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
         else {
           const cb = fastBiome[ck];
           curOk = cb !== undefined && cb !== "mountain" && cb !== "water" && cb !== "deep_water" && !(fastWater[ck] > 0.3);
+        }
+        if (curOk && wallGrid) {
+          const wc = wallGrid[ck];
+          if (wc === 1 || (wc === 2 && isGateTileBlocked(ck, cx, cy))) curOk = false;
         }
       } else {
         curOk = canStepTile(cx, cy, world, agent, false);
@@ -1534,6 +1555,10 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
           const b = fastBiome[nk];
           pass = b !== undefined && b !== "mountain" && b !== "water" && b !== "deep_water" && !(fastWater[nk] > 0.3);
         }
+        if (pass && wallGrid) {
+          const wc = wallGrid[nk];
+          if (wc === 1 || (wc === 2 && isGateTileBlocked(nk, nx, ny))) pass = false;
+        }
       } else {
         pass = canStepTile(nx, ny, world, agent, false);
       }
@@ -1545,13 +1570,75 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
 
       // Prevent corner-cutting through solid diagonals
       if (d >= 4) {
-        const pxOk = dx > 0
-          ? (cardPass0 !== -1 ? cardPass0 === 1 : canStepTile(cx + 1, cy, world, agent, false))
-          : (cardPass1 !== -1 ? cardPass1 === 1 : canStepTile(cx - 1, cy, world, agent, false));
+        let pxOk;
+        if (dx > 0) {
+          if (cardPass0 !== -1) pxOk = cardPass0 === 1;
+          else if (fastBiome && fastWater) {
+            const tx = cx + 1;
+            const tk = ck + 1;
+            if (tx >= W - 1) pxOk = false;
+            else if ((fastBridge && fastBridge[tk] === 1) || (fastIce && fastIce[tk] === 1)) pxOk = true;
+            else {
+              const b = fastBiome[tk];
+              pxOk = b !== undefined && b !== "mountain" && b !== "water" && b !== "deep_water" && !(fastWater[tk] > 0.3);
+            }
+            if (pxOk && wallGrid) {
+              const wc = wallGrid[tk];
+              if (wc === 1 || (wc === 2 && isGateTileBlocked(tk, tx, cy))) pxOk = false;
+            }
+          } else pxOk = canStepTile(cx + 1, cy, world, agent, false);
+        } else {
+          if (cardPass1 !== -1) pxOk = cardPass1 === 1;
+          else if (fastBiome && fastWater) {
+            const tx = cx - 1;
+            const tk = ck - 1;
+            if (tx < 1) pxOk = false;
+            else if ((fastBridge && fastBridge[tk] === 1) || (fastIce && fastIce[tk] === 1)) pxOk = true;
+            else {
+              const b = fastBiome[tk];
+              pxOk = b !== undefined && b !== "mountain" && b !== "water" && b !== "deep_water" && !(fastWater[tk] > 0.3);
+            }
+            if (pxOk && wallGrid) {
+              const wc = wallGrid[tk];
+              if (wc === 1 || (wc === 2 && isGateTileBlocked(tk, tx, cy))) pxOk = false;
+            }
+          } else pxOk = canStepTile(cx - 1, cy, world, agent, false);
+        }
         if (!pxOk) {
-          const pyOk = dy > 0
-            ? (cardPass2 !== -1 ? cardPass2 === 1 : canStepTile(cx, cy + 1, world, agent, false))
-            : (cardPass3 !== -1 ? cardPass3 === 1 : canStepTile(cx, cy - 1, world, agent, false));
+          let pyOk;
+          if (dy > 0) {
+            if (cardPass2 !== -1) pyOk = cardPass2 === 1;
+            else if (fastBiome && fastWater) {
+              const ty = cy + 1;
+              const tk = ck + W;
+              if (ty >= H - 1) pyOk = false;
+              else if ((fastBridge && fastBridge[tk] === 1) || (fastIce && fastIce[tk] === 1)) pyOk = true;
+              else {
+                const b = fastBiome[tk];
+                pyOk = b !== undefined && b !== "mountain" && b !== "water" && b !== "deep_water" && !(fastWater[tk] > 0.3);
+              }
+              if (pyOk && wallGrid) {
+                const wc = wallGrid[tk];
+                if (wc === 1 || (wc === 2 && isGateTileBlocked(tk, cx, ty))) pyOk = false;
+              }
+            } else pyOk = canStepTile(cx, cy + 1, world, agent, false);
+          } else {
+            if (cardPass3 !== -1) pyOk = cardPass3 === 1;
+            else if (fastBiome && fastWater) {
+              const ty = cy - 1;
+              const tk = ck - W;
+              if (ty < 1) pyOk = false;
+              else if ((fastBridge && fastBridge[tk] === 1) || (fastIce && fastIce[tk] === 1)) pyOk = true;
+              else {
+                const b = fastBiome[tk];
+                pyOk = b !== undefined && b !== "mountain" && b !== "water" && b !== "deep_water" && !(fastWater[tk] > 0.3);
+              }
+              if (pyOk && wallGrid) {
+                const wc = wallGrid[tk];
+                if (wc === 1 || (wc === 2 && isGateTileBlocked(tk, cx, ty))) pyOk = false;
+              }
+            } else pyOk = canStepTile(cx, cy - 1, world, agent, false);
+          }
           if (!pyOk) continue;
         }
       }
@@ -1584,7 +1671,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
     }
   }
 
-  if (bestKey === startKey || bestDist > startH - 0.5) return null;
+  if (bestKey === startKey || Math.sqrt(bestDistSq) > startH - 0.5) return null;
 
   const rev = [];
   let cur = bestKey;
@@ -1640,6 +1727,9 @@ export function moveToward(agent, target, world, speedBoost = 1) {
   } else if (isArmoredTank) {
     effectiveSpeed *= (agent.combat?.speedMultiplier || 1.35);
   } else {
+    if (agent.militaryDuty && agent.combat?.speedMultiplier && agent.combat.speedMultiplier !== 1) {
+      effectiveSpeed *= agent.combat.speedMultiplier;
+    }
     if (agent.lifeStage === "elder") {
       effectiveSpeed *= 0.75;
     }
@@ -1648,7 +1738,14 @@ export function moveToward(agent, target, world, speedBoost = 1) {
     }
     const ax = Math.floor(agent.x);
     const ay = Math.floor(agent.y);
-    if (world.isPavedRoad && world.isPavedRoad(ax, ay)) {
+    const roadTiles = world.roadTiles;
+    if (roadTiles && !Object.prototype.hasOwnProperty.call(world, "isPavedRoad") && !Object.prototype.hasOwnProperty.call(world, "isRoad")) {
+      if (ax >= 0 && ax < world.width && ay >= 0 && ay < world.height) {
+        const rt = roadTiles[ay * world.width + ax];
+        if (rt === 2) effectiveSpeed *= 1.85;
+        else if (rt > 0) effectiveSpeed *= 1.45;
+      }
+    } else if (world.isPavedRoad && world.isPavedRoad(ax, ay)) {
       effectiveSpeed *= 1.85;
     } else if (world.isRoad && world.isRoad(ax, ay)) {
       effectiveSpeed *= 1.45;

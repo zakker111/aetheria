@@ -8,8 +8,6 @@ export function render25DAnimal(r, a, screen, elev) {
   const zoom = r.camera.zoom;
   const s = Math.max(2, zoom * 0.42);
 
-  ctx.save();
-
   ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
   ctx.beginPath();
   ctx.ellipse(screen.x, screen.y + 1, s * 0.8, s * 0.32, 0, 0, Math.PI * 2);
@@ -36,7 +34,9 @@ export function render25DAnimal(r, a, screen, elev) {
   }
   const hop = isAnimalMoving ? Math.abs(Math.sin(a._animCycle || 0)) * -2.2 : Math.sin(a._animCycle || 0) * 0.5;
 
-  if ((a._facing || 1) === -1) {
+  const flipped = (a._facing || 1) === -1;
+  if (flipped) {
+    ctx.save();
     ctx.translate(screen.x, screen.y);
     ctx.scale(-1, 1);
     ctx.translate(-screen.x, -screen.y);
@@ -77,7 +77,9 @@ export function render25DAnimal(r, a, screen, elev) {
     ctx.fillRect(screen.x + s * 0.8, screen.y - s * 0.75 + hop, 2, 2);
   }
 
-  ctx.restore();
+  if (flipped) {
+    ctx.restore();
+  }
 }
 
 /**
@@ -91,8 +93,6 @@ export function render25DVessel(r, v, screen, elev) {
   const bob = Math.sin(now * 0.006 + (v.id || 0) * 1.7) * 1.6;
   const facing = v.facing || 1;
 
-  ctx.save();
-
   const wakePulse = 0.28 + 0.14 * Math.sin(now * 0.008 + (v.id || 0));
   ctx.strokeStyle = `rgba(186, 230, 253, ${wakePulse})`;
   ctx.lineWidth = 1.3;
@@ -101,6 +101,7 @@ export function render25DVessel(r, v, screen, elev) {
   ctx.stroke();
 
   if (facing === -1) {
+    ctx.save();
     ctx.translate(screen.x, screen.y);
     ctx.scale(-1, 1);
     ctx.translate(-screen.x, -screen.y);
@@ -202,7 +203,9 @@ export function render25DVessel(r, v, screen, elev) {
     ctx.fill();
   }
 
-  ctx.restore();
+  if (facing === -1) {
+    ctx.restore();
+  }
 }
 
 export function drawThoughtIcon(r, x, y, icon, facing = 1) {
@@ -230,8 +233,6 @@ export function render25DAgent(r, agent, screen, elev) {
   const zoom = r.camera.zoom;
   const now = r._frameNow;
   const s = Math.max(3, zoom * 0.48);
-
-  ctx.save();
 
   ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
   ctx.beginPath();
@@ -291,8 +292,8 @@ export function render25DAgent(r, agent, screen, elev) {
   if (combatRole === "tank") {
     const ts = Math.max(5, s * 1.45);
     const bob = isMoving ? Math.sin(now * 0.03 + (agent.id || 0)) * 0.8 : 0;
-    ctx.save();
     if (facing === -1) {
+      ctx.save();
       ctx.translate(screen.x, screen.y);
       ctx.scale(-1, 1);
       ctx.translate(-screen.x, -screen.y);
@@ -329,7 +330,7 @@ export function render25DAgent(r, agent, screen, elev) {
     ctx.fillStyle = "#1e293b";
     ctx.fillRect(screen.x + ts * 0.28, screen.y - ts * 0.97 + bob, ts * 0.92, Math.max(2.2, ts * 0.13));
 
-    ctx.restore();
+    if (facing === -1) ctx.restore();
 
     const curHealth = agent.combat?.health ?? agent.health ?? 220;
     const maxHealth = agent.combat?.maxHealth ?? agent.maxHealth ?? 220;
@@ -339,7 +340,6 @@ export function render25DAgent(r, agent, screen, elev) {
     ctx.fillRect(screen.x - barW / 2 - 1, screen.y - ts * 1.45 - 1, barW + 2, 4.5);
     ctx.fillStyle = hpRatio > 0.5 ? "#22c55e" : hpRatio > 0.25 ? "#f59e0b" : "#ef4444";
     ctx.fillRect(screen.x - barW / 2, screen.y - ts * 1.45, barW * hpRatio, 2.5);
-    ctx.restore();
     return;
   }
 
@@ -353,8 +353,8 @@ export function render25DAgent(r, agent, screen, elev) {
     ctx.ellipse(screen.x + ps * 0.2, screen.y + 2, ps * 0.85, ps * 0.32, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.save();
     if (facing === -1) {
+      ctx.save();
       ctx.translate(screen.x, airY);
       ctx.scale(-1, 1);
       ctx.translate(-screen.x, -airY);
@@ -440,7 +440,7 @@ export function render25DAgent(r, agent, screen, elev) {
       ctx.fill();
     }
 
-    ctx.restore();
+    if (facing === -1) ctx.restore();
 
     const curHealth = agent.combat?.health ?? agent.health ?? 145;
     const maxHealth = agent.combat?.maxHealth ?? agent.maxHealth ?? 145;
@@ -450,11 +450,11 @@ export function render25DAgent(r, agent, screen, elev) {
     ctx.fillRect(screen.x - barW / 2 - 1, airY - ps * 0.9 - 1, barW + 2, 4.5);
     ctx.fillStyle = hpRatio > 0.5 ? "#38bdf8" : hpRatio > 0.25 ? "#f59e0b" : "#ef4444";
     ctx.fillRect(screen.x - barW / 2, airY - ps * 0.9, barW * hpRatio, 2.5);
-    ctx.restore();
     return;
   }
 
   if (facing === -1) {
+    ctx.save();
     ctx.translate(screen.x, screen.y);
     ctx.scale(-1, 1);
     ctx.translate(-screen.x, -screen.y);
@@ -605,17 +605,51 @@ export function render25DAgent(r, agent, screen, elev) {
       ctx.arc(screen.x - s * 0.35, screen.y - s * 0.35, s * 0.2, 0, Math.PI * 2);
       ctx.arc(screen.x + s * 0.35, screen.y - s * 0.35, s * 0.2, 0, Math.PI * 2);
       ctx.fill();
-    } else if (wt === "knight") {
-      // Armored charger silhouette + lance
-      ctx.fillStyle = "#78350f";
+    } else if (wt === "knight" || wt === "cavalry") {
+      // Warhorse silhouette (chestnut for light/medium cavalry, dark barded charger for knights) + lance/sabre
+      const isHeavyKnight = wt === "knight";
+      ctx.fillStyle = isHeavyKnight ? "#475569" : "#92400e";
       ctx.beginPath();
-      ctx.ellipse(screen.x, screen.y - s * 0.45 + headBob, s * 0.72, s * 0.34, 0, 0, Math.PI * 2);
+      ctx.ellipse(screen.x, screen.y - s * 0.44 + headBob, s * (isHeavyKnight ? 0.74 : 0.68), s * 0.33, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#e2e8f0";
+      if (!isHeavyKnight) {
+        ctx.fillStyle = "#78350f";
+        ctx.beginPath();
+        ctx.arc(screen.x + s * 0.56, screen.y - s * 0.68 + headBob, s * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = isHeavyKnight ? "#e2e8f0" : "#cbd5e1";
+      ctx.lineWidth = isHeavyKnight ? 2.1 : 1.7;
+      ctx.beginPath();
+      ctx.moveTo(screen.x + s * 0.15, screen.y - s * 0.92 + headBob);
+      ctx.lineTo(screen.x + s * 1.15, screen.y - s * 1.34 + headBob);
+      ctx.stroke();
+    } else if (wt === "pike") {
+      // Extended long-hafted anti-cavalry pike + steel tip
+      ctx.strokeStyle = "#78350f";
       ctx.lineWidth = 2.0;
       ctx.beginPath();
-      ctx.moveTo(screen.x + s * 0.15, screen.y - s * 0.95 + headBob);
-      ctx.lineTo(screen.x + s * 1.15, screen.y - s * 1.32 + headBob);
+      ctx.moveTo(screen.x + s * 0.2, screen.y - s * 0.45);
+      ctx.lineTo(screen.x + s * 1.05, screen.y - s * 2.15);
+      ctx.stroke();
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(screen.x + s * 0.94, screen.y - s * 1.92);
+      ctx.lineTo(screen.x + s * 1.12, screen.y - s * 2.28);
+      ctx.stroke();
+    } else if (wt === "bow" || wt === "crossbow") {
+      ctx.strokeStyle = wt === "crossbow" ? "#334155" : "#92400e";
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      if (wt === "crossbow") {
+        ctx.moveTo(screen.x + s * 0.22, screen.y - s * 0.92 + headBob);
+        ctx.lineTo(screen.x + s * 0.88, screen.y - s * 1.05 + headBob);
+        ctx.moveTo(screen.x + s * 0.72, screen.y - s * 1.32 + headBob);
+        ctx.lineTo(screen.x + s * 0.72, screen.y - s * 0.78 + headBob);
+      } else {
+        ctx.arc(screen.x + s * 0.46, screen.y - s * 1.02 + headBob, s * 0.44, -Math.PI * 0.45, Math.PI * 0.45);
+      }
       ctx.stroke();
     } else if (wt === "cannon" || wt === "artillery") {
       ctx.fillStyle = "#1e293b";
@@ -651,19 +685,24 @@ export function render25DAgent(r, agent, screen, elev) {
       ctx.arc(screen.x + s * 0.42, screen.y - s * 1.15 + headBob, s * 0.28, 0, Math.PI * 1.5);
       ctx.stroke();
     } else {
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = wt === "axe" ? "#94a3b8" : "#cbd5e1";
+      ctx.lineWidth = wt === "spear" ? 1.6 : 1.9;
       ctx.beginPath();
       ctx.moveTo(screen.x + s * 0.35, screen.y - s * 0.7);
-      ctx.lineTo(screen.x + s * 0.7, screen.y - s * 1.5);
+      ctx.lineTo(screen.x + s * (wt === "spear" ? 0.82 : 0.7), screen.y - s * (wt === "spear" ? 1.72 : 1.5));
       ctx.stroke();
+      if (wt === "axe") {
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillRect(screen.x + s * 0.62, screen.y - s * 1.55, s * 0.26, s * 0.24);
+      }
       if (agent.hasShield) {
-        ctx.fillStyle = "#1e3a8a";
+        const isTower = agent.combatRole === "shieldbearer";
+        ctx.fillStyle = isTower ? "#1e40af" : "#1e3a8a";
         ctx.beginPath();
-        ctx.ellipse(screen.x - s * 0.45, screen.y - s * 0.95, s * 0.22, s * 0.42, 0, 0, Math.PI * 2);
+        ctx.ellipse(screen.x - s * 0.46, screen.y - s * 0.95, s * (isTower ? 0.30 : 0.22), s * (isTower ? 0.56 : 0.42), 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = "#f59e0b";
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = isTower ? "#fbbf24" : "#f59e0b";
+        ctx.lineWidth = isTower ? 1.4 : 1;
         ctx.stroke();
       }
     }
@@ -734,5 +773,7 @@ export function render25DAgent(r, agent, screen, elev) {
     drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "💤", facing);
   }
 
-  ctx.restore();
+  if (facing === -1) {
+    ctx.restore();
+  }
 }

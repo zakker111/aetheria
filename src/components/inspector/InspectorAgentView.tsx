@@ -279,29 +279,38 @@ export const InspectorAgentView: React.FC<InspectorAgentViewProps> = ({
               {(() => {
                 const rawRole = dossier?.combatRole || e.combatRole || 'Militia';
                 const roleMap: Record<string, string> = {
+                  commander: 'Commander',
                   tank: 'Battle Tank',
                   plane: 'Strike Aircraft',
                   artillery: 'Rocket Artillery',
+                  exo_trooper: 'Exo-Trooper',
+                  rifleman: 'Rifleman',
                   rifle: 'Rifleman',
+                  musketeer: 'Musketeer',
                   musket: 'Musketeer',
+                  pikeman: 'Pikeman',
                   halberdier: 'Halberdier',
                   crossbow: 'Crossbowman',
                   knight: 'Heavy Knight',
                   catapult: 'Siege Catapult',
-                  cavalry: 'Cavalry',
-                  archer: 'Archer',
-                  vanguard: 'Vanguard',
+                  cavalry: 'Horse Cavalry',
+                  archer: 'Bowman',
+                  shieldbearer: 'Shield Warrior',
+                  vanguard: 'Warrior',
                 };
                 const roleLabel = roleMap[String(rawRole)] || String(rawRole);
+                const wpnLabel = e.combat?.weaponType ? String(e.combat.weaponType).replace(/_/g, ' ') : null;
                 return (
                   <div>
                     🎖️ Campaigns: {dossier?.veteranCampaigns ?? e.veteranCampaigns ?? 0} · Role: <b>{roleLabel}</b>
+                    {wpnLabel && wpnLabel !== 'unarmed' ? ` · 🗡️ ${wpnLabel}` : ''}
                   </div>
                 );
               })()}
               {e.combat && isAlive && (
                 <div>
-                  ⚔️ Stats: DMG {Math.round(e.combat.damage || 10)} · Range {Number(e.combat.range || e.combat.attackRange || 1.5).toFixed(1)} · Speed {Number(e.combat.speedMultiplier || e.combat.speedMult || 1).toFixed(2)}x
+                  ⚔️ Stats: DMG {Math.round(e.combat.damage || 10)} · DEF {Math.round((e.combat.defense || 0) * 100)}% · RNG {Number(e.combat.range || e.combat.attackRange || 1.5).toFixed(1)} · SPD {Number(e.combat.speedMultiplier || e.combat.speedMult || 1).toFixed(2)}x
+                  {(e.combat.blockChance || 0) > 0 ? ` · 🛡️ Block ${Math.round(e.combat.blockChance * 100)}%` : ''}
                   {e.combat.isFlying ? ' · ✈️ Air Overflight' : e.combat.weaponType === 'tank' ? ' · 🛡️ Heavy Armor' : ''}
                 </div>
               )}

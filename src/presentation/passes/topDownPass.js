@@ -19,6 +19,45 @@ const TD_SMOKE_FILLS = Array.from({ length: SMOKE_STEPS }, (_, i) => {
   return `rgba(50, 45, 45, ${a.toFixed(3)})`;
 });
 
+const TD_TILE_PX = 4;
+
+function ensureTopDownTerrainCanvas(r, world) {
+  const w = world.width;
+  const h = world.height;
+  if (
+    r._topDownTerrainCanvas &&
+    r._topDownTerrainWorld === world &&
+    r._topDownTerrainSeed === world.seed &&
+    r._topDownTerrainW === w &&
+    r._topDownTerrainH === h
+  ) {
+    return r._topDownTerrainCanvas;
+  }
+  const off = document.createElement("canvas");
+  off.width = w * TD_TILE_PX;
+  off.height = h * TD_TILE_PX;
+  const oCtx = off.getContext("2d");
+  const biomes = world.biome;
+  const elevations = world.elevation;
+  for (let y = 0; y < h; y++) {
+    const rowBase = y * w;
+    const py = y * TD_TILE_PX;
+    for (let x = 0; x < w; x++) {
+      const idx = rowBase + x;
+      const biome = biomes ? biomes[idx] : "grassland";
+      const elev = elevations ? elevations[idx] : 50;
+      oCtx.fillStyle = getBiomeColor(r, biome, elev, 1.0);
+      oCtx.fillRect(x * TD_TILE_PX, py, TD_TILE_PX, TD_TILE_PX);
+    }
+  }
+  r._topDownTerrainCanvas = off;
+  r._topDownTerrainWorld = world;
+  r._topDownTerrainSeed = world.seed;
+  r._topDownTerrainW = w;
+  r._topDownTerrainH = h;
+  return off;
+}
+
 export function render2DScene(r) {
   const ctx = r.ctx;
   ctx.fillStyle = "#0f172a";
@@ -43,108 +82,150 @@ export function render2DScene(r) {
   const w = world.width;
   const biomes = world.biome;
   const elevations = world.elevation;
-  const iceTiles = world._winterIceActive ? world.iceTiles : null;
-  const bridges = world.bridgeTiles;
-  const roads = world.roadTiles;
-  const scorched = world.scorchedTiles;
-  const craters = world.craterTiles;
-  const rads = world.radiationTiles;
-  const fires = world.fireTiles;
+  const hasIce = Boolean(world._winterIceActive && world.iceTiles);
+  const hasBridges = world._bridgeActive === undefined ? Boolean(world.bridgeTiles) : Boolean(world._bridgeActive && world.bridgeTiles);
+  const hasRoads = world._roadActive === undefined ? Boolean(world.roadTiles) : Boolean(world._roadActive && world.roadTiles);
+  const hasScorch = world._scorchedActive === undefined ? Boolean(world.scorchedTiles) : Boolean(world._scorchedActive && world.scorchedTiles);
+  const hasCraters = world._craterActive === undefined ? Boolean(world.craterTiles) : Boolean(world._craterActive && world.craterTiles);
+  const hasRads = world._radiationActive === undefined ? Boolean(world.radiationTiles) : Boolean(world._radiationActive && world.radiationTiles);
+  const simFire = r.simulation?._fireActive;
+  const hasFires = simFire !== undefined
+    ? Boolean((simFire || world._fireActive) && world.fireTiles)
+    : (world._fireActive !== undefined ? Boolean(world._fireActive && world.fireTiles) : Boolean(world.fireTiles));
+
+  const iceTiles = hasIce ? world.iceTiles : null;
+  const bridges = hasBridges ? world.bridgeTiles : null;
+  const roads = hasRoads ? world.roadTiles : null;
+  const scorched = hasScorch ? world.scorchedTiles : null;
+  const craters = hasCraters ? world.craterTiles : null;
+  const rads = hasRads ? world.radiationTiles : null;
+  const fires = hasFires ? world.fireTiles : null;
+  const hasAnyOverlay = hasIce || hasBridges || hasRoads || hasScorch || hasCraters || hasRads || hasFires;
+
   const screenBuf = r._pTmp;
   const centerX = r.canvas.width * 0.5;
   const centerY = r.canvas.height * 0.5;
   const camX = r.camera.x;
   const camY = r.camera.y;
 
-  for (let y = startY; y < endY; y++) {
-    const rowBase = y * w;
-    const sy = centerY + (y - camY) * zoom;
-    for (let x = startX; x < endX; x++) {
-      const idx = rowBase + x;
-      const biome = biomes ? biomes[idx] : "grassland";
-      const elev = elevations ? elevations[idx] : 50;
-      const sx = centerX + (x - camX) * zoom;
+  const hasBrowserCanvas = typeof document !== "undefined";
+  if (hasBrowserCanvas) {
+    const terrainCanvas = ensureTopDownTerrainCanvas(r, world);
+    const prevSmoothing = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    const spanW = endX - startX;
+    const spanH = endY - startY;
+    if (spanW > 0 && spanH > 0) {
+      const dx = centerX + (startX - camX) * zoom;
+      const dy = centerY + (startY - camY) * zoom;
+      ctx.drawImage(
+        terrainCanvas,
+        startX * TD_TILE_PX,
+        startY * TD_TILE_PX,
+        spanW * TD_TILE_PX,
+        spanH * TD_TILE_PX,
+        dx,
+        dy,
+        spanW * zoom,
+        spanH * zoom
+      );
+    }
+    ctx.imageSmoothingEnabled = prevSmoothing;
+  }
 
-      ctx.fillStyle = getBiomeColor(r, biome, elev, 1.0);
-      ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
+  if (!hasBrowserCanvas || hasAnyOverlay) {
+    for (let y = startY; y < endY; y++) {
+      const rowBase = y * w;
+      const sy = centerY + (y - camY) * zoom;
+      for (let x = startX; x < endX; x++) {
+        const idx = rowBase + x;
+        const sx = centerX + (x - camX) * zoom;
 
-      if (iceTiles && iceTiles[idx] > 0) {
-        ctx.fillStyle = "rgba(186, 230, 253, 0.72)";
-        ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
-      }
-
-      if (bridges && bridges[idx]) {
-        ctx.fillStyle = "#854d0e";
-        ctx.fillRect(sx, sy, zoom, zoom);
-      } else if (roads && roads[idx]) {
-        if (roads[idx] >= 2) {
-          ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
-          ctx.fillRect(sx, sy, zoom, zoom);
-          ctx.fillStyle = "rgba(226, 232, 240, 0.45)";
-          ctx.fillRect(sx + zoom * 0.15, sy + zoom * 0.15, Math.max(1, zoom * 0.7), Math.max(1, zoom * 0.7));
-        } else {
-          ctx.fillStyle = "rgba(195, 180, 155, 0.7)";
-          ctx.fillRect(sx, sy, zoom, zoom);
+        if (!hasBrowserCanvas) {
+          const biome = biomes ? biomes[idx] : "grassland";
+          const elev = elevations ? elevations[idx] : 50;
+          ctx.fillStyle = getBiomeColor(r, biome, elev, 1.0);
+          ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
         }
-      }
 
-      if (scorched && scorched[idx] > 0) {
-        const sIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, ((scorched[idx] / 255) * (HAZARD_STEPS - 1)) | 0));
-        ctx.fillStyle = TD_SCORCH_FILLS[sIdx];
-        ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
-      }
-      if (craters && craters[idx] > 0) {
-        ctx.fillStyle = "rgba(15, 13, 12, 0.85)";
-        ctx.beginPath();
-        ctx.arc(sx + zoom * 0.5, sy + zoom * 0.5, Math.max(2, zoom * 0.42), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (rads && rads[idx] > 0) {
-        const radPulse = 0.75 + 0.25 * Math.sin(now * 0.006 + x + y);
-        const norm = Math.min(1, (rads[idx] / 255) * radPulse);
-        const rIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, (norm * (HAZARD_STEPS - 1)) | 0));
-        ctx.fillStyle = TD_RAD_FILLS[rIdx];
-        ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
-      }
+        if (iceTiles && iceTiles[idx] > 0) {
+          ctx.fillStyle = "rgba(186, 230, 253, 0.72)";
+          ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
+        }
 
-      if (fires && fires[idx] > 0) {
-        const flicker = 0.7 + 0.3 * Math.sin(now * 0.018 + x * 4.3 + y * 6.7);
-        const fs = Math.max(3, zoom * 0.85 * flicker);
-        const cx = sx + zoom * 0.5;
-        const cy = sy + zoom * 0.5;
+        if (bridges && bridges[idx]) {
+          ctx.fillStyle = "#854d0e";
+          ctx.fillRect(sx, sy, zoom, zoom);
+        } else if (roads && roads[idx]) {
+          if (roads[idx] >= 2) {
+            ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
+            ctx.fillRect(sx, sy, zoom, zoom);
+            ctx.fillStyle = "rgba(226, 232, 240, 0.45)";
+            ctx.fillRect(sx + zoom * 0.15, sy + zoom * 0.15, Math.max(1, zoom * 0.7), Math.max(1, zoom * 0.7));
+          } else {
+            ctx.fillStyle = "rgba(195, 180, 155, 0.7)";
+            ctx.fillRect(sx, sy, zoom, zoom);
+          }
+        }
 
-        ctx.fillStyle = "rgba(239, 68, 68, 0.32)";
-        ctx.beginPath();
-        ctx.arc(cx, cy, fs * 1.45, 0, Math.PI * 2);
-        ctx.fill();
+        if (scorched && scorched[idx] > 0) {
+          const sIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, ((scorched[idx] / 255) * (HAZARD_STEPS - 1)) | 0));
+          ctx.fillStyle = TD_SCORCH_FILLS[sIdx];
+          ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
+        }
+        if (craters && craters[idx] > 0) {
+          ctx.fillStyle = "rgba(15, 13, 12, 0.85)";
+          ctx.beginPath();
+          ctx.arc(sx + zoom * 0.5, sy + zoom * 0.5, Math.max(2, zoom * 0.42), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (rads && rads[idx] > 0) {
+          const radPulse = 0.75 + 0.25 * Math.sin(now * 0.006 + x + y);
+          const norm = Math.min(1, (rads[idx] / 255) * radPulse);
+          const rIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, (norm * (HAZARD_STEPS - 1)) | 0));
+          ctx.fillStyle = TD_RAD_FILLS[rIdx];
+          ctx.fillRect(sx, sy, zoom + 0.5, zoom + 0.5);
+        }
 
-        ctx.fillStyle = "rgba(30, 10, 5, 0.8)";
-        ctx.beginPath();
-        ctx.arc(cx, cy, fs * 0.45, 0, Math.PI * 2);
-        ctx.fill();
+        if (fires && fires[idx] > 0) {
+          const flicker = 0.7 + 0.3 * Math.sin(now * 0.018 + x * 4.3 + y * 6.7);
+          const fs = Math.max(3, zoom * 0.85 * flicker);
+          const cx = sx + zoom * 0.5;
+          const cy = sy + zoom * 0.5;
 
-        const fcy = cy - fs * 0.25;
-        ctx.fillStyle = "rgba(234, 88, 12, 0.82)";
-        ctx.beginPath();
-        ctx.arc(cx, fcy, fs * 0.7, 0, Math.PI * 2);
-        ctx.fill();
+          ctx.fillStyle = "rgba(239, 68, 68, 0.32)";
+          ctx.beginPath();
+          ctx.arc(cx, cy, fs * 1.45, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.fillStyle = "rgba(245, 158, 11, 0.9)";
-        ctx.beginPath();
-        ctx.arc(cx, fcy, fs * 0.45, 0, Math.PI * 2);
-        ctx.fill();
+          ctx.fillStyle = "rgba(30, 10, 5, 0.8)";
+          ctx.beginPath();
+          ctx.arc(cx, cy, fs * 0.45, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.fillStyle = "#fffbeb";
-        ctx.beginPath();
-        ctx.arc(cx, fcy, fs * 0.22, 0, Math.PI * 2);
-        ctx.fill();
+          const fcy = cy - fs * 0.25;
+          ctx.fillStyle = "rgba(234, 88, 12, 0.82)";
+          ctx.beginPath();
+          ctx.arc(cx, fcy, fs * 0.7, 0, Math.PI * 2);
+          ctx.fill();
 
-        const smokePhase = ((now * 0.003 + x * 0.7 + y * 1.3) % 1);
-        const smIdx = Math.min(SMOKE_STEPS - 1, Math.max(0, (smokePhase * SMOKE_STEPS) | 0));
-        ctx.fillStyle = TD_SMOKE_FILLS[smIdx];
-        ctx.beginPath();
-        ctx.arc(cx + Math.sin(now * 0.005 + x) * 2, cy - fs * 0.7 - smokePhase * 10, 2 + smokePhase * 4, 0, Math.PI * 2);
-        ctx.fill();
+          ctx.fillStyle = "rgba(245, 158, 11, 0.9)";
+          ctx.beginPath();
+          ctx.arc(cx, fcy, fs * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#fffbeb";
+          ctx.beginPath();
+          ctx.arc(cx, fcy, fs * 0.22, 0, Math.PI * 2);
+          ctx.fill();
+
+          const smokePhase = ((now * 0.003 + x * 0.7 + y * 1.3) % 1);
+          const smIdx = Math.min(SMOKE_STEPS - 1, Math.max(0, (smokePhase * SMOKE_STEPS) | 0));
+          ctx.fillStyle = TD_SMOKE_FILLS[smIdx];
+          ctx.beginPath();
+          ctx.arc(cx + Math.sin(now * 0.005 + x) * 2, cy - fs * 0.7 - smokePhase * 10, 2 + smokePhase * 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
   }

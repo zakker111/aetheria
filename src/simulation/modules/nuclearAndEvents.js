@@ -53,8 +53,16 @@ export function updateResources(sim) {
   const isRaining = weatherType === "rain" || weatherType === "storm";
   const envBoost = (isRaining ? 1.6 : 1.0) * seasonFertility;
 
-  for (const resource of sim.resources) {
-    resource.update(envBoost, sim.world);
+  const resList = sim.resources;
+  const world = sim.world;
+  for (let i = 0, len = resList.length; i < len; i++) {
+    const resource = resList[i];
+    if (resource.destroyed || resource.exhausted) continue;
+    if (!resource.depleted && resource.amount >= resource.maxAmount &&
+        (resource.resourceType !== "wood" || (resource.growthProgress >= 100 && resource.growthStage === "ancient"))) {
+      continue;
+    }
+    resource.update(envBoost, world);
   }
 
   if (sim.groundItems.length > 0) {
@@ -202,8 +210,11 @@ export function updateBuildings(sim) {
         const wmPower = building.settlementId != null ? (windmillPowerBySettlement.get(building.settlementId) || 0) : 0;
         const cropCap = (lvl >= 2 || wmPower > 0) ? 4 : 3;
         let nearFood = 0;
-        for (let r = 0; r < sim.resources.length; r++) {
-          const res = sim.resources[r];
+        const nearRes = sim.world._getScanBuckets
+          ? sim.world._getScanBuckets(Math.floor(building.x), Math.floor(building.y), 7).resources
+          : sim.resources;
+        for (let r = 0; r < nearRes.length; r++) {
+          const res = nearRes[r];
           if (!res.destroyed && !res.depleted && res.resourceType === "food" &&
               Math.abs(res.x - building.x) <= 4 && Math.abs(res.y - building.y) <= 4) {
             nearFood++;
@@ -244,7 +255,11 @@ export function updateBuildings(sim) {
     if (building.buildingType === "house" && tick % 40 === 0) {
       const restGain = 4 + (lvl - 1) * 2;
       const healGain = 2 + (lvl - 1);
-      for (const a of sim.agents) {
+      const nearAgents = sim.world.getNearbyAgents
+        ? sim.world.getNearbyAgents(building.x, building.y, 6)
+        : sim.agents;
+      for (let j = 0; j < nearAgents.length; j++) {
+        const a = nearAgents[j];
         if (!a || !a.alive) continue;
         if (building.settlementId != null && a.settlementId !== building.settlementId) continue;
         if (Math.abs(a.x - building.x) <= 3.5 && Math.abs(a.y - building.y) <= 3.5) {
@@ -263,12 +278,16 @@ export function updateBuildings(sim) {
     if (building.buildingType === "inn" && tick % 40 === 0 && building.settlementId != null) {
       const restBoost = 6 + (lvl - 1) * 3;
       const socialBoost = 10 + (lvl - 1) * 5;
-      for (const a of sim.agents) {
-        if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
-        if (Math.hypot(a.x - building.x, a.y - building.y) <= 12) {
-          if (a.needs) {
-            a.needs.rest = Math.min(100, (a.needs.rest ?? 60) + restBoost);
-            a.needs.social = Math.min(100, (a.needs.social ?? 60) + socialBoost);
+      const ids = settlement?.agentIds;
+      if (ids) {
+        for (const aid of ids) {
+          const a = sim._agentById(aid);
+          if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
+          if (Math.hypot(a.x - building.x, a.y - building.y) <= 12) {
+            if (a.needs) {
+              a.needs.rest = Math.min(100, (a.needs.rest ?? 60) + restBoost);
+              a.needs.social = Math.min(100, (a.needs.social ?? 60) + socialBoost);
+            }
           }
         }
       }
@@ -276,15 +295,19 @@ export function updateBuildings(sim) {
 
     if (building.buildingType === "apothecary" && tick % 30 === 0 && building.settlementId != null) {
       const healAmt = lvl >= 3 ? 18 : lvl === 2 ? 12 : 7;
-      for (const a of sim.agents) {
-        if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
-        if ((a.health ?? 100) >= 100 && !a.wounded) continue;
-        if (Math.hypot(a.x - building.x, a.y - building.y) <= 20) {
-          a.health = Math.min(100, (a.health ?? 100) + healAmt);
-          if (a.needs) a.needs.health = a.health;
-          if (a.combat) a.combat.health = a.health;
-          if (a.wounded && a.health >= 65) {
-            a.wounded = false;
+      const ids = settlement?.agentIds;
+      if (ids) {
+        for (const aid of ids) {
+          const a = sim._agentById(aid);
+          if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
+          if ((a.health ?? 100) >= 100 && !a.wounded) continue;
+          if (Math.hypot(a.x - building.x, a.y - building.y) <= 20) {
+            a.health = Math.min(100, (a.health ?? 100) + healAmt);
+            if (a.needs) a.needs.health = a.health;
+            if (a.combat) a.combat.health = a.health;
+            if (a.wounded && a.health >= 65) {
+              a.wounded = false;
+            }
           }
         }
       }
@@ -299,14 +322,18 @@ export function updateBuildings(sim) {
     }
 
     if (building.buildingType === "academy" && tick % 60 === 0 && building.settlementId != null) {
-      for (const a of sim.agents) {
-        if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
-        if (Math.hypot(a.x - building.x, a.y - building.y) <= 14) {
-          if (a.needs) {
-            a.needs.social = Math.min(100, (a.needs.social ?? 60) + 5 + lvl * 2);
-          }
-          if (a.skills && a.job === "scholar") {
-            a.skills.crafting = Math.min(10, (a.skills.crafting ?? 1) + 0.05 * lvl);
+      const ids = settlement?.agentIds;
+      if (ids) {
+        for (const aid of ids) {
+          const a = sim._agentById(aid);
+          if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
+          if (Math.hypot(a.x - building.x, a.y - building.y) <= 14) {
+            if (a.needs) {
+              a.needs.social = Math.min(100, (a.needs.social ?? 60) + 5 + lvl * 2);
+            }
+            if (a.skills && a.job === "scholar") {
+              a.skills.crafting = Math.min(10, (a.skills.crafting ?? 1) + 0.05 * lvl);
+            }
           }
         }
       }
@@ -322,10 +349,14 @@ export function updateBuildings(sim) {
     if (building.buildingType === "data_hub" && tick % 70 === 0 && settlement && !settlement.ruined) {
       settlement.stockpile = settlement.stockpile || { food: 0, wood: 0, ore: 0 };
       settlement.stockpile.food = (settlement.stockpile.food || 0) + (1 + lvl);
-      for (const a of sim.agents) {
-        if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
-        if (a.needs && Math.hypot(a.x - building.x, a.y - building.y) <= 18) {
-          a.needs.morale = Math.min(100, (a.needs.morale ?? 65) + 3 + lvl);
+      const ids = settlement.agentIds;
+      if (ids) {
+        for (const aid of ids) {
+          const a = sim._agentById(aid);
+          if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
+          if (a.needs && Math.hypot(a.x - building.x, a.y - building.y) <= 18) {
+            a.needs.morale = Math.min(100, (a.needs.morale ?? 65) + 3 + lvl);
+          }
         }
       }
     }
@@ -335,11 +366,15 @@ export function updateBuildings(sim) {
       settlement.stockpile = settlement.stockpile || { food: 0, wood: 0, ore: 0 };
       settlement.stockpile.food = (settlement.stockpile.food || 0) + yieldAmt;
       settlement.stockpile.ore = (settlement.stockpile.ore || 0) + yieldAmt;
-      for (const a of sim.agents) {
-        if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
-        if ((a.health ?? 100) < 100 && Math.hypot(a.x - building.x, a.y - building.y) <= 22) {
-          a.health = Math.min(100, (a.health ?? 100) + 6 + lvl * 2);
-          if (a.needs) a.needs.health = a.health;
+      const ids = settlement.agentIds;
+      if (ids) {
+        for (const aid of ids) {
+          const a = sim._agentById(aid);
+          if (!a || !a.alive || a.settlementId !== building.settlementId) continue;
+          if ((a.health ?? 100) < 100 && Math.hypot(a.x - building.x, a.y - building.y) <= 22) {
+            a.health = Math.min(100, (a.health ?? 100) + 6 + lvl * 2);
+            if (a.needs) a.needs.health = a.health;
+          }
         }
       }
     }
@@ -348,7 +383,7 @@ export function updateBuildings(sim) {
 
 export function detonateNuclearStrike(
   sim,
-  { x, y, attackerSettlementId = null, targetSettlementId = null, reason = "Strategic Nuclear Strike", isGodPower = false, isRetaliation = false } = {}
+  { x, y, attackerSettlementId = null, targetSettlementId = null, targetType = null, targetLabel = null, reason = "Strategic Nuclear Strike", isGodPower = false, isRetaliation = false } = {}
 ) {
   const tick = sim.clock?.tick ?? 0;
   const W = sim.world.width || 160;
@@ -443,6 +478,7 @@ export function detonateNuclearStrike(
   }
 
   let casualties = 0;
+  const casualtiesBySettlement = new Map();
   for (const a of sim.agents) {
     if (!a || !a.alive) continue;
     const d = Math.hypot(a.x - cx, a.y - cy);
@@ -460,6 +496,9 @@ export function detonateNuclearStrike(
       }
       sim._recordDeadDossier(a, "nuclear_blast");
       casualties++;
+      if (a.settlementId != null) {
+        casualtiesBySettlement.set(a.settlementId, (casualtiesBySettlement.get(a.settlementId) || 0) + 1);
+      }
     } else if (d <= shockRadius) {
       const dmg = Math.round((isNuclearAgeYield ? 80 : 65) - (d - vaporizeRadius) * 5);
       a.health = Math.max(0, (a.health ?? 100) - dmg);
@@ -476,6 +515,9 @@ export function detonateNuclearStrike(
         }
         sim._recordDeadDossier(a, "nuclear_blast");
         casualties++;
+        if (a.settlementId != null) {
+          casualtiesBySettlement.set(a.settlementId, (casualtiesBySettlement.get(a.settlementId) || 0) + 1);
+        }
       } else {
         if (typeof a.remember === "function") {
           a.remember("SURVIVED_NUKE", tick, { x: a.x, y: a.y, rep: -1 });
@@ -487,21 +529,34 @@ export function detonateNuclearStrike(
     }
   }
 
-  if (sim.diplomacySystem && attacker && target && casualties > 0) {
-    const war = sim.diplomacySystem.activeWars?.find((w) =>
-      w.active &&
-      ((w.attackerId === attacker.id && w.defenderId === target.id) ||
-       (w.defenderId === attacker.id && w.attackerId === target.id))
-    );
-    if (war) {
-      war.casualties = war.casualties || {};
-      war.casualties[target.id] = (war.casualties[target.id] || 0) + casualties;
-      war.weariness = war.weariness || {};
-      war.weariness[target.id] = (war.weariness[target.id] || 0) + Math.min(35, casualties * 3);
+  if (sim.diplomacySystem && attacker) {
+    for (const war of sim.diplomacySystem.activeWars || []) {
+      if (!war || !war.active) continue;
+      if (war.attackerId !== attacker.id && war.defenderId !== attacker.id) continue;
+      const oppId = war.attackerId === attacker.id ? war.defenderId : war.attackerId;
+      const oppLosses = casualtiesBySettlement.get(oppId) || (target && target.id === oppId ? casualties : 0);
+      if (!isGodPower && (target?.id === oppId || oppLosses > 0)) {
+        war.totalWar = true;
+        war.atomicEscalated = true;
+        if (war.casusBelli && !war.casusBelli.includes("Total War")) {
+          war.casusBelli = `${war.casusBelli} (Total War)`;
+        }
+      }
+      if (oppLosses > 0) {
+        war.casualties = war.casualties || {};
+        war.casualties[oppId] = (war.casualties[oppId] || 0) + oppLosses;
+        war.weariness = war.weariness || {};
+        war.weariness[oppId] = (war.weariness[oppId] || 0) + Math.min(35, oppLosses * 3);
+      }
     }
   }
 
-  const blastTitle = target ? `Atomic Ground Zero: ${target.name}` : "Atomic Ground Zero";
+  const blastTargetTag = targetType === "warband" && target
+    ? `${target.name} Warband`
+    : targetType === "houses" && target
+      ? `${target.name} Houses`
+      : target?.name || null;
+  const blastTitle = blastTargetTag ? `Atomic Ground Zero: ${blastTargetTag}` : "Atomic Ground Zero";
   sim.world.addSkullMonument(blastTitle, cx, cy, Math.max(1, casualties), "nuke", tick);
 
   if (sim.warfareSystem && Array.isArray(sim.warfareSystem.combatEffects)) {
@@ -549,16 +604,17 @@ export function detonateNuclearStrike(
     const actorNames = [];
     if (attacker) { actorIds.push(attacker.id); actorNames.push(attacker.name); }
     if (target) { actorIds.push(target.id); actorNames.push(target.name); }
+    const strikeAreaLabel = targetLabel || (target?.name || `(${cx}, ${cy})`);
     sim.diplomacySystem.recordDiplomaticEvent({
       tick,
       type: "nuke",
       outcome: isRetaliation ? "retaliated" : "detonated",
       title: isRetaliation
-        ? `☢️ MAD Nuclear Retaliation on ${target?.name || `(${cx}, ${cy})`}`
-        : target ? `Atomic Strike on ${target.name}` : `Nuclear Detonation (${cx}, ${cy})`,
+        ? `☢️ MAD Nuclear Retaliation on ${blastTargetTag || `(${cx}, ${cy})`}`
+        : blastTargetTag ? `Atomic Strike on ${blastTargetTag}` : `Nuclear Detonation (${cx}, ${cy})`,
       what: attacker
-        ? `${attacker.name} detonated a nuclear warhead over ${target?.name || `(${cx}, ${cy})`}, killing ${casualties} and ruining ${buildingsRuined} buildings.`
-        : `A nuclear detonation struck ${target?.name || `(${cx}, ${cy})`}, killing ${casualties} and ruining ${buildingsRuined} buildings.`,
+        ? `${attacker.name} detonated a nuclear warhead targeting ${strikeAreaLabel}, killing ${casualties} and ruining ${buildingsRuined} buildings.`
+        : `A nuclear detonation struck ${strikeAreaLabel}, killing ${casualties} and ruining ${buildingsRuined} buildings.`,
       why: reason,
       drivers: [
         `${casualties} blast casualties · ${buildingsRuined} structures ruined`,
@@ -579,6 +635,7 @@ export function detonateNuclearStrike(
     attackerName: attacker?.name || (isGodPower ? "Divine Wrath" : "Atomic Power"),
     targetId: target?.id ?? null,
     targetName: target?.name || "Frontier",
+    targetType: targetType || "settlement_center",
     reason,
     casualties,
     buildingsRuined,
@@ -592,11 +649,19 @@ export function detonateNuclearStrike(
     preStrikeTargetProg.totalStrikes = (preStrikeTargetProg.totalStrikes || 0) + 1;
     preStrikeTargetProg.lastStrikeTick = tick;
     preStrikeTargetProg.lastRetaliationTick = tick;
-    detonateNuclearStrike(sim, {
+    const retPlan = sim.diplomacySystem?.selectNuclearStrikeTarget?.(target, attacker) || {
       x: attacker.center.x,
       y: attacker.center.y,
+      targetType: "settlement_center",
+      label: attacker.name
+    };
+    detonateNuclearStrike(sim, {
+      x: retPlan.x,
+      y: retPlan.y,
       attackerSettlementId: target.id,
       targetSettlementId: attacker.id,
+      targetType: retPlan.targetType,
+      targetLabel: retPlan.label,
       reason: `Mutual Assured Destruction (MAD) automatic nuclear counter-strike after ${attacker.name} hit ${target.name}`,
       isGodPower: false,
       isRetaliation: true,

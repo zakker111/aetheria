@@ -589,22 +589,28 @@ export class Agent {
   static snapshotAction(action) {
     if (!action || typeof action !== "object") return action ?? null;
     const snap = {};
-    for (const key of Object.keys(action)) {
+    for (const key in action) {
+      if (!Object.prototype.hasOwnProperty.call(action, key)) continue;
       const v = action[key];
       if (v === null || typeof v !== "object") {
         snap[key] = v;
       } else if (Array.isArray(v)) {
-        snap[key] = v.map(item =>
-          item && typeof item === "object" && !Array.isArray(item) && typeof item.x === "number"
-            ? { x: item.x, y: item.y } : item);
+        const out = new Array(v.length);
+        for (let i = 0; i < v.length; i++) {
+          const item = v[i];
+          out[i] = item && typeof item === "object" && !Array.isArray(item) && typeof item.x === "number"
+            ? { x: item.x, y: item.y } : item;
+        }
+        snap[key] = out;
       } else if (typeof v.x === "number" && typeof v.y === "number") {
         // Entity or coordinate object: keep position + identity only.
-        snap[key] = { x: v.x, y: v.y };
-        if (v.id != null) snap[key].id = v.id;
-        if (v.type) snap[key].type = v.type;
-        if (v.resourceType) snap[key].resourceType = v.resourceType;
-        if (v.buildingType) snap[key].buildingType = v.buildingType;
-        if (v.species) snap[key].species = v.species;
+        const pos = { x: v.x, y: v.y };
+        if (v.id != null) pos.id = v.id;
+        if (v.type) pos.type = v.type;
+        if (v.resourceType) pos.resourceType = v.resourceType;
+        if (v.buildingType) pos.buildingType = v.buildingType;
+        if (v.species) pos.species = v.species;
+        snap[key] = pos;
       } else {
         snap[key] = JSON.parse(JSON.stringify(v));
       }
@@ -947,6 +953,7 @@ export class Agent {
     agent.veteranCampaigns = data.veteranCampaigns ?? 0;
     // Combat component: cooldown/target/attack-speed state must round-trip.
     agent.combat = data.combat ? { ...data.combat } : null;
+    agent.maxHealth = data.maxHealth ?? agent.combat?.maxHealth ?? 100;
     // Religion component: faith decays incrementally per tick — without this,
     // priests lose status/faith on load and demote/promote at wrong times.
     agent.religion = data.religion ? { ...data.religion } : null;

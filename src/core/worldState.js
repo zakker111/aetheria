@@ -48,6 +48,7 @@ export class WorldState {
     this._scorchedActive = false;
     // Blast crater layer: per-tile crater depth/rim intensity (0 = flat, 255 = deep crater)
     this.craterTiles = new Uint8Array(width * height);
+    this._craterActive = false;
     // Nuclear fallout layer: per-tile radiation intensity (0 = safe, 255 = lethal fallout)
     this.radiationTiles = new Uint8Array(width * height);
     this._radiationActive = false;
@@ -55,6 +56,8 @@ export class WorldState {
     this.skullMonuments = [];
     this.nextMonumentId = 1;
     this.bridgeTiles = new Uint8Array(width * height); // 1 = bridge deck (walkable over water)
+    this._bridgeActive = false;
+    this._roadActive = false;
     this.lakeTiles = new Uint8Array(width * height); // >0 = inland lake id (freezes in winter; rivers do not)
     this.iceTiles = new Uint8Array(width * height); // 1 = seasonal winter ice sheet on frozen lakes
     this._winterIceActive = false;
@@ -72,6 +75,7 @@ export class WorldState {
     // burned CPU rebuilding identical scans plus churned Map memory (GC).
     this._scanCache = new Map();
     this._scanBucketCache = new Map();
+    this._agentScanCache = new Map();
     this._scanEpoch = 0;
     this._blockCols = Math.ceil(width / 4);
     this._blockCounts = new Uint16Array(this._blockCols * Math.ceil(height / 4));
@@ -973,10 +977,16 @@ export class WorldState {
       ix >= 0 && iy >= 0 && ix < this.width && iy < this.height &&
       this.iceTiles[iy * this.width + ix] === 1
     );
-    if (!frozenIce && !this.isWalkable(x, y)) return false;
+    if (!frozenIce && !this.isWalkable(ix, iy)) return false;
     const fort = agent ? this.simulation?.fortificationSystem : null;
-    if (fort && fort.segments && fort.segments.size > 0 && fort.isBlockedForAgent(x, y, agent)) {
-      return false;
+    if (fort && fort.segments && fort.segments.size > 0) {
+      const wg = fort._wallGrid;
+      if (wg && fort._wallGridW === this.width && ix >= 0 && iy >= 0 && ix < this.width && iy < this.height) {
+        const code = wg[iy * this.width + ix];
+        if (code === 0) return true;
+        if (code === 1) return false;
+      }
+      if (fort.isBlockedForAgent(ix, iy, agent)) return false;
     }
     return true;
   }
@@ -1028,6 +1038,7 @@ export class WorldState {
   setBridge(x, y, on = true) {
     if (x < 0 || x >= this.width || y < 0 || y >= this.height) return false;
     this.bridgeTiles[y * this.width + x] = on ? 1 : 0;
+    if (on) this._bridgeActive = true;
     return true;
   }
 
@@ -1046,7 +1057,9 @@ export class WorldState {
     if (x < 0 || x >= this.width || y < 0 || y >= this.height) return false;
     const idx = y * this.width + x;
     if (!this.isWalkable(x, y)) return false;
-    this.roadTiles[idx] = typeof on === 'number' ? on : (on ? 1 : 0);
+    const val = typeof on === 'number' ? on : (on ? 1 : 0);
+    this.roadTiles[idx] = val;
+    if (val > 0) this._roadActive = true;
     return true;
   }
 
@@ -1065,10 +1078,17 @@ export class WorldState {
       this.scorchedTiles[idx] = Math.min(255, (this.scorchedTiles[idx] || 0) + 120);
       this._scorchedActive = true;
     }
-    if (this._fireMinX === undefined || fx < this._fireMinX) this._fireMinX = fx;
-    if (this._fireMaxX === undefined || fx > this._fireMaxX) this._fireMaxX = fx;
-    if (this._fireMinY === undefined || fy < this._fireMinY) this._fireMinY = fy;
-    if (this._fireMaxY === undefined || fy > this._fireMaxY) this._fireMaxY = fy;
+    if (this._fireMinX === undefined || this._fireMaxX === undefined || this._fireMaxX < this._fireMinX) {
+      this._fireMinX = fx;
+      this._fireMaxX = fx;
+      this._fireMinY = fy;
+      this._fireMaxY = fy;
+    } else {
+      if (fx < this._fireMinX) this._fireMinX = fx;
+      if (fx > this._fireMaxX) this._fireMaxX = fx;
+      if (fy < this._fireMinY) this._fireMinY = fy;
+      if (fy > this._fireMaxY) this._fireMaxY = fy;
+    }
     // Perf: wake the fire tick loop in Simulation.updateEnvironment()
     if (this.simulation) this.simulation._fireActive = true;
     return true;
@@ -1105,6 +1125,7 @@ export class WorldState {
         const falloff = r === 0 ? 1 : Math.max(0.35, 1 - (dist / (r + 0.6)));
         const val = Math.round(intensity * falloff);
         this.craterTiles[idx] = Math.min(255, Math.max(this.craterTiles[idx] || 0, val));
+        if (val > 0) this._craterActive = true;
         this.scorchTile(tx, ty, Math.round(val * 0.85));
       }
     }
@@ -1200,10 +1221,14 @@ export class WorldState {
     const maxForestMoisture = isDrought ? 0.92 : 0.78;
     const maxGrassMoisture = isDrought ? 0.65 : 0.40;
 
+    const scanMinX = this._fireMinX !== undefined ? Math.max(0, this._fireMinX) : 0;
+    const scanMaxX = this._fireMaxX !== undefined ? Math.min(w - 1, this._fireMaxX) : w - 1;
+    const scanMinY = this._fireMinY !== undefined ? Math.max(0, this._fireMinY) : 0;
+    const scanMaxY = this._fireMaxY !== undefined ? Math.min(h - 1, this._fireMaxY) : h - 1;
     let fMinX = w, fMaxX = -1, fMinY = h, fMaxY = -1;
-    for (let y = 0; y < h; y++) {
+    for (let y = scanMinY; y <= scanMaxY; y++) {
       const row = y * w;
-      for (let x = 0; x < w; x++) {
+      for (let x = scanMinX; x <= scanMaxX; x++) {
         const idx = row + x;
         const burn = ft[idx];
         if (burn <= 0) continue;
@@ -1682,10 +1707,76 @@ export class WorldState {
     return buckets;
   }
 
+  // Lightweight agent-only spatial scan: avoids allocating or sorting
+  // resource/building/animal buckets for callers that only inspect agents.
+  _getAgentScan(x, y, r) {
+    const key = ((y * this.width + x) << 6) | (r & 63);
+    let agents = this._agentScanCache.get(key);
+    if (agents !== undefined) return agents;
+
+    const cachedBucket = this._scanBucketCache.get(key);
+    if (cachedBucket !== undefined) {
+      this._agentScanCache.set(key, cachedBucket.agents);
+      return cachedBucket.agents;
+    }
+
+    agents = [];
+    const cachedFull = this._scanCache.get(key);
+    if (cachedFull !== undefined) {
+      for (let i = 0; i < cachedFull.length; i++) {
+        const e = cachedFull[i];
+        if (e.type === 'agent') agents.push(e);
+      }
+    } else {
+      const ir = Math.max(0, r | 0);
+      const minX = Math.max(0, x - ir), maxX = Math.min(this.width - 1, x + ir);
+      const minY = Math.max(0, y - ir), maxY = Math.min(this.height - 1, y + ir);
+      const rSq = r * r;
+      const w = this.width;
+      const grid = this.spatialGrid;
+      const bCounts = this._blockCounts;
+      const bCols = this._blockCols;
+      const minBy = minY >> 2, maxBy = maxY >> 2;
+      const minBx = minX >> 2, maxBx = maxX >> 2;
+
+      for (let by = minBy; by <= maxBy; by++) {
+        const bRowOffset = by * bCols;
+        const yStart = Math.max(minY, by << 2);
+        const yEnd = Math.min(maxY, (by << 2) + 3);
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          if (bCounts[bRowOffset + bx] === 0) continue;
+          const xStart = Math.max(minX, bx << 2);
+          const xEnd = Math.min(maxX, (bx << 2) + 3);
+          for (let cy = yStart; cy <= yEnd; cy++) {
+            const dy = cy - y;
+            const dySq = dy * dy;
+            const rowOffset = cy * w;
+            for (let cx = xStart; cx <= xEnd; cx++) {
+              const dx = cx - x;
+              if (dx * dx + dySq > rSq) continue;
+              const cell = grid[rowOffset + cx];
+              if (cell && cell.length > 0) {
+                for (let i = 0; i < cell.length; i++) {
+                  const e = cell[i];
+                  if (e.type === 'agent') agents.push(e);
+                }
+              }
+            }
+          }
+        }
+      }
+      if (agents.length > 1) agents.sort((a, b) => a.id - b.id);
+    }
+
+    this._agentScanCache.set(key, agents);
+    return agents;
+  }
+
   invalidateScanCache() {
     if (this._suppressInvalidate) return;
     if (this._scanCache.size > 0) this._scanCache.clear();
     if (this._scanBucketCache.size > 0) this._scanBucketCache.clear();
+    if (this._agentScanCache.size > 0) this._agentScanCache.clear();
   }
 
   // Helper methods for systems to query nearby entities without intermediate full-list allocations
@@ -1802,7 +1893,10 @@ export class WorldState {
     world.nextMonumentId = data.nextMonumentId || (world.skullMonuments.length + 1);
     world._radiationActive = world.radiationTiles.some(v => v > 0);
     world._scorchedActive = world.scorchedTiles.some(v => v > 0);
+    world._craterActive = world.craterTiles.some(v => v > 0);
+    world._roadActive = world.roadTiles.some(v => v > 0);
     world.bridgeTiles = new Uint8Array(data.bridgeTiles || new Uint8Array(data.width * data.height));
+    world._bridgeActive = world.bridgeTiles.some(v => v > 0);
     if (Array.isArray(data.lakeTiles)) {
       world.lakeTiles = new Uint8Array(data.lakeTiles);
     } else {

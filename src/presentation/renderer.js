@@ -83,6 +83,7 @@ export class CanvasRenderer {
 
     // Precomputed color lookups for 60fps rendering
     this._biomeColorCache = {};
+    this._frameAgeCache = new Map();
 
     // Memory pools for garbage-collection-free 60fps rendering
     this._renderList = [];
@@ -118,6 +119,15 @@ export class CanvasRenderer {
     this._frameDtMs = dt;
     this._frameDtSec = dt * 0.001;
     this._simSpeed = speed ?? 1;
+  }
+
+  getSettlementAgeId(settlementId) {
+    if (!settlementId) return 1;
+    let ageId = this._frameAgeCache.get(settlementId);
+    if (ageId !== undefined) return ageId;
+    ageId = this.simulation?.civilizationAgeSystem?.getSettlementAge?.(settlementId)?.ageId || 1;
+    this._frameAgeCache.set(settlementId, ageId);
+    return ageId;
   }
 
   getRenderItem(kind, entity, x, y, depth) {
@@ -635,6 +645,7 @@ export class CanvasRenderer {
       this._frameNow = Date.now();
     }
     this._currentSimTick = this.simulation?.clock?.tick ?? 0;
+    this._frameAgeCache.clear();
 
     if (this.followAgentId != null && this.simulation) {
       const ag = this.simulation._agentById

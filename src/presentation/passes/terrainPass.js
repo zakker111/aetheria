@@ -35,6 +35,61 @@ const RAD_FILLS = Array.from({ length: HAZARD_STEPS }, (_, i) => {
   return `rgba(132, 204, 22, ${a.toFixed(3)})`;
 });
 
+const SKY_PALETTES = [
+  { h: 0,  top: [2, 6, 23],    btm: [15, 23, 42] },   // Deep Midnight
+  { h: 6,  top: [49, 16, 63],  btm: [120, 53, 15] },  // Dawn Amber-Rose
+  { h: 12, top: [2, 132, 199], btm: [56, 189, 248] }, // Midday Cerulean
+  { h: 18, top: [30, 27, 75],  btm: [154, 52, 18] },  // Sunset Flame-Violet
+  { h: 24, top: [2, 6, 23],    btm: [15, 23, 42] }    // Midnight Wrap
+];
+
+const WATER_LUT_SIZE = 256;
+const WATER_TWO_PI = Math.PI * 2;
+const WATER_LUT_SCALE = WATER_LUT_SIZE / WATER_TWO_PI;
+const WATER_SIN_LUT = new Float32Array(WATER_LUT_SIZE);
+for (let i = 0; i < WATER_LUT_SIZE; i++) {
+  WATER_SIN_LUT[i] = Math.sin((i / WATER_LUT_SIZE) * WATER_TWO_PI);
+}
+
+const _frozenFillBuf = [];
+const _frozenStrokeBuf = [];
+const _oceanChannelFillBufs = Array.from({ length: SHIMMER_STEPS }, () => []);
+const _oceanStillFillBufs = Array.from({ length: SHIMMER_STEPS }, () => []);
+const _channelStrokeBufs = Array.from({ length: SHIMMER_STEPS }, () => []);
+const _stillStrokeBufs = Array.from({ length: SHIMMER_STEPS }, () => []);
+const _riverFillBufs = Array.from({ length: SHIMMER_STEPS }, () => []);
+const _riverStrokeBuf = [];
+
+function flushQuadBatch(ctx, buf, fillStyle) {
+  const len = buf.length;
+  if (len === 0) return;
+  ctx.fillStyle = fillStyle;
+  ctx.beginPath();
+  for (let i = 0; i < len; i += 8) {
+    ctx.moveTo(buf[i], buf[i + 1]);
+    ctx.lineTo(buf[i + 2], buf[i + 3]);
+    ctx.lineTo(buf[i + 4], buf[i + 5]);
+    ctx.lineTo(buf[i + 6], buf[i + 7]);
+    ctx.closePath();
+  }
+  ctx.fill();
+  buf.length = 0;
+}
+
+function flushLineBatch(ctx, buf, strokeStyle, lineWidth) {
+  const len = buf.length;
+  if (len === 0) return;
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  for (let i = 0; i < len; i += 4) {
+    ctx.moveTo(buf[i], buf[i + 1]);
+    ctx.lineTo(buf[i + 2], buf[i + 3]);
+  }
+  ctx.stroke();
+  buf.length = 0;
+}
+
 export function lerpColor(c1, c2, t) {
   const r = Math.round(c1[0] + (c2[0] - c1[0]) * t);
   const g = Math.round(c1[1] + (c2[1] - c1[1]) * t);
@@ -45,32 +100,30 @@ export function lerpColor(c1, c2, t) {
 export function renderSkyAndBackdrop(r) {
   const time = r.simulation?.clock?.getTime() || { hours: 12 };
   const h = time.hours;
+  const qH = Math.round(h * 20);
+  let skyCache = r._skyCache;
+  if (!skyCache || skyCache.qH !== qH) {
+    let k = 0;
+    while (k < SKY_PALETTES.length - 1 && h >= SKY_PALETTES[k + 1].h) {
+      k++;
+    }
+    const p1 = SKY_PALETTES[k];
+    const p2 = SKY_PALETTES[k + 1] || SKY_PALETTES[k];
+    const span = p2.h - p1.h;
+    const rawT = span > 0 ? (h - p1.h) / span : 0;
+    const t = rawT * rawT * (3 - 2 * rawT); // Smoothstep curve
 
-  // Four sky keyframe palettes across 24 hours (Midnight, Dawn, Noon, Dusk)
-  const palettes = [
-    { h: 0,  top: [2, 6, 23],    btm: [15, 23, 42] },   // Deep Midnight
-    { h: 6,  top: [49, 16, 63],  btm: [120, 53, 15] },  // Dawn Amber-Rose
-    { h: 12, top: [2, 132, 199], btm: [56, 189, 248] }, // Midday Cerulean
-    { h: 18, top: [30, 27, 75],  btm: [154, 52, 18] },  // Sunset Flame-Violet
-    { h: 24, top: [2, 6, 23],    btm: [15, 23, 42] }    // Midnight Wrap
-  ];
-
-  let k = 0;
-  while (k < palettes.length - 1 && h >= palettes[k + 1].h) {
-    k++;
+    skyCache = {
+      qH,
+      topColor: lerpColor(p1.top, p2.top, t),
+      btmColor: lerpColor(p1.btm, p2.btm, t),
+    };
+    r._skyCache = skyCache;
   }
-  const p1 = palettes[k];
-  const p2 = palettes[k + 1] || palettes[k];
-  const span = p2.h - p1.h;
-  const rawT = span > 0 ? (h - p1.h) / span : 0;
-  const t = rawT * rawT * (3 - 2 * rawT); // Smoothstep curve
-
-  const topColor = lerpColor(p1.top, p2.top, t);
-  const btmColor = lerpColor(p1.btm, p2.btm, t);
 
   const grad = r.ctx.createLinearGradient(0, 0, 0, r.canvas.height);
-  grad.addColorStop(0, topColor);
-  grad.addColorStop(1, btmColor);
+  grad.addColorStop(0, skyCache.topColor);
+  grad.addColorStop(1, skyCache.btmColor);
   r.ctx.fillStyle = grad;
   r.ctx.fillRect(0, 0, r.canvas.width, r.canvas.height);
 }
@@ -468,6 +521,7 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
   const tileW = zoom * 2.8;
   const halfW = tileW * 0.5;
   const halfH = halfW * r.camera.tilt;
+  const tileH = halfH * 2;
   const hFactor = zoom * r.camera.heightScale * 0.22;
   const camX = r.camera.x;
   const camY = r.camera.y;
@@ -475,9 +529,15 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
   const riverFlows = world.riverFlow;
   const iceTiles = world._winterIceActive ? world.iceTiles : null;
   const timePhase = now * 0.003;
+  const oceanDropElev = (14 - 20) * hFactor;
+  const drawFrozenStroke = zoom >= 4.5;
+  const drawWaterStroke = zoom >= 5;
+  const drawStillStroke = zoom >= 6;
 
   for (let y = minY; y <= maxY; y++) {
     const rowBase = y * w;
+    const dy0 = y - camY;
+    const yPhase = timePhase + y * 2.1;
     for (let x = minX; x <= maxX; x++) {
       const idx = rowBase + x;
       const isOceanLake = biomes ? biomes[idx] === "water" : false;
@@ -487,75 +547,79 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
 
       if (!isOceanLake && !hasRiver && !isFrozen) continue;
 
-      const elev = isOceanLake ? 14 : r.getTileElevation(x, y);
-      const dropElev = (elev - 20) * hFactor;
-      const dx0 = x - camX, dy0 = y - camY;
-      const dx1 = dx0 + 1, dy1 = dy0 + 1;
+      const dropElev = isOceanLake ? oceanDropElev : (r.getTileElevation(x, y) - 20) * hFactor;
+      const dx0 = x - camX;
 
       const pNx = centerX + (dx0 - dy0) * halfW;
       const pNy = centerY + (dx0 + dy0) * halfH - dropElev;
-      const pEx = centerX + (dx1 - dy0) * halfW;
-      const pEy = centerY + (dx1 + dy0) * halfH - dropElev;
-      const pSx = centerX + (dx1 - dy1) * halfW;
-      const pSy = centerY + (dx1 + dy1) * halfH - dropElev;
-      const pWx = centerX + (dx0 - dy1) * halfW;
-      const pWy = centerY + (dx0 + dy1) * halfH - dropElev;
+      const pEx = pNx + halfW;
+      const pEy = pNy + halfH;
+      const pSx = pNx;
+      const pSy = pNy + tileH;
+      const pWx = pNx - halfW;
+      const pWy = pEy;
 
       if (pEx < -16 || pWx > canvasW + 16 || pSy < -16 || pNy > canvasH + 16) {
         continue;
       }
 
-      ctx.beginPath();
-      ctx.moveTo(pNx, pNy);
-      ctx.lineTo(pEx, pEy);
-      ctx.lineTo(pSx, pSy);
-      ctx.lineTo(pWx, pWy);
-      ctx.closePath();
-
       if (isFrozen) {
-        ctx.fillStyle = "rgba(186, 230, 253, 0.78)";
-        ctx.fill();
-        if (zoom >= 4.5) {
-          ctx.strokeStyle = "rgba(240, 249, 255, 0.72)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo((pNx + pWx) * 0.5, (pNy + pWy) * 0.5);
-          ctx.lineTo((pEx + pSx) * 0.5, (pEy + pSy) * 0.5);
-          ctx.stroke();
+        _frozenFillBuf.push(pNx, pNy, pEx, pEy, pSx, pSy, pWx, pWy);
+        if (drawFrozenStroke) {
+          _frozenStrokeBuf.push((pNx + pWx) * 0.5, (pNy + pWy) * 0.5, (pEx + pSx) * 0.5, (pEy + pSy) * 0.5);
         }
         continue;
       }
 
-      const sinVal = Math.sin(timePhase + x * 1.5 + y * 2.1);
+      const phase = yPhase + x * 1.5;
+      const sinVal = WATER_SIN_LUT[((phase * WATER_LUT_SCALE) | 0) & 255];
       const shimmerNorm = 0.5 + 0.5 * sinVal;
       const sIdx = shimmerNorm >= 1 ? SHIMMER_STEPS - 1 : shimmerNorm <= 0 ? 0 : (shimmerNorm * SHIMMER_STEPS) | 0;
+
       if (isOceanLake) {
         const isFlowingChannel = riverFlow >= 0.45;
-        ctx.fillStyle = isFlowingChannel ? OCEAN_CHANNEL_FILLS[sIdx] : OCEAN_STILL_FILLS[sIdx];
-        ctx.fill();
+        const fBuf = isFlowingChannel ? _oceanChannelFillBufs[sIdx] : _oceanStillFillBufs[sIdx];
+        fBuf.push(pNx, pNy, pEx, pEy, pSx, pSy, pWx, pWy);
 
-        if (zoom >= 5 && (isFlowingChannel || (zoom >= 6 && sIdx >= 5))) {
-          ctx.strokeStyle = isFlowingChannel ? CHANNEL_STROKES[sIdx] : STILL_STROKES[sIdx];
-          ctx.lineWidth = isFlowingChannel ? Math.max(1, zoom * 0.1) : 1;
-          ctx.beginPath();
-          ctx.moveTo((pNx + pWx) * 0.5, (pNy + pWy) * 0.5);
-          ctx.lineTo((pEx + pSx) * 0.5, (pEy + pSy) * 0.5);
-          ctx.stroke();
+        if (drawWaterStroke) {
+          if (isFlowingChannel) {
+            _channelStrokeBufs[sIdx].push((pNx + pWx) * 0.5, (pNy + pWy) * 0.5, (pEx + pSx) * 0.5, (pEy + pSy) * 0.5);
+          } else if (drawStillStroke && sIdx >= 5) {
+            _stillStrokeBufs[sIdx].push((pNx + pWx) * 0.5, (pNy + pWy) * 0.5, (pEx + pSx) * 0.5, (pEy + pSy) * 0.5);
+          }
         }
       } else if (hasRiver) {
-        ctx.fillStyle = RIVER_FILLS[sIdx];
-        ctx.fill();
-
-        if (zoom >= 5) {
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
-          ctx.lineWidth = Math.max(1, zoom * 0.12);
-          ctx.beginPath();
-          ctx.moveTo((pNx + pSx) * 0.5 - 2, (pNy + pSy) * 0.5);
-          ctx.lineTo((pNx + pSx) * 0.5 + 2, (pNy + pSy) * 0.5);
-          ctx.stroke();
+        _riverFillBufs[sIdx].push(pNx, pNy, pEx, pEy, pSx, pSy, pWx, pWy);
+        if (drawWaterStroke) {
+          const mx = (pNx + pSx) * 0.5;
+          const my = (pNy + pSy) * 0.5;
+          _riverStrokeBuf.push(mx - 2, my, mx + 2, my);
         }
       }
     }
+  }
+
+  for (let i = 0; i < SHIMMER_STEPS; i++) {
+    flushQuadBatch(ctx, _oceanStillFillBufs[i], OCEAN_STILL_FILLS[i]);
+    flushQuadBatch(ctx, _oceanChannelFillBufs[i], OCEAN_CHANNEL_FILLS[i]);
+    flushQuadBatch(ctx, _riverFillBufs[i], RIVER_FILLS[i]);
+  }
+  flushQuadBatch(ctx, _frozenFillBuf, "rgba(186, 230, 253, 0.78)");
+
+  if (drawFrozenStroke) {
+    flushLineBatch(ctx, _frozenStrokeBuf, "rgba(240, 249, 255, 0.72)", 1);
+  }
+  if (drawWaterStroke) {
+    const channelLw = Math.max(1, zoom * 0.1);
+    for (let i = 0; i < SHIMMER_STEPS; i++) {
+      flushLineBatch(ctx, _channelStrokeBufs[i], CHANNEL_STROKES[i], channelLw);
+      if (drawStillStroke && i >= 5) {
+        flushLineBatch(ctx, _stillStrokeBufs[i], STILL_STROKES[i], 1);
+      } else {
+        _stillStrokeBufs[i].length = 0;
+      }
+    }
+    flushLineBatch(ctx, _riverStrokeBuf, "rgba(255, 255, 255, 0.4)", Math.max(1, zoom * 0.12));
   }
 }
 
@@ -565,25 +629,45 @@ export function render25DWaterAndRivers(r, minX, maxX, minY, maxY) {
 export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
   const world = r.world;
   if (!world) return;
-  const bridges = world.bridgeTiles;
-  const roads = world.roadTiles;
-  const fires = world.fireTiles;
-  const scorched = world.scorchedTiles;
-  const craters = world.craterTiles;
-  const rads = world.radiationTiles;
-  if (!bridges && !roads && !fires && !scorched && !craters && !rads) return;
+  const hasBridges = world._bridgeActive === undefined ? Boolean(world.bridgeTiles) : Boolean(world._bridgeActive && world.bridgeTiles);
+  const hasRoads = world._roadActive === undefined ? Boolean(world.roadTiles) : Boolean(world._roadActive && world.roadTiles);
+  const simFire = r.simulation?._fireActive;
+  const hasFires = simFire !== undefined
+    ? Boolean((simFire || world._fireActive) && world.fireTiles)
+    : (world._fireActive !== undefined ? Boolean(world._fireActive && world.fireTiles) : Boolean(world.fireTiles));
+  const hasScorch = world._scorchedActive === undefined ? Boolean(world.scorchedTiles) : Boolean(world._scorchedActive && world.scorchedTiles);
+  const hasCraters = world._craterActive === undefined ? Boolean(world.craterTiles) : Boolean(world._craterActive && world.craterTiles);
+  const hasRads = world._radiationActive === undefined ? Boolean(world.radiationTiles) : Boolean(world._radiationActive && world.radiationTiles);
+  if (!hasBridges && !hasRoads && !hasFires && !hasScorch && !hasCraters && !hasRads) return;
+
+  const bridges = hasBridges ? world.bridgeTiles : null;
+  const roads = hasRoads ? world.roadTiles : null;
+  const fires = hasFires ? world.fireTiles : null;
+  const scorched = hasScorch ? world.scorchedTiles : null;
+  const craters = hasCraters ? world.craterTiles : null;
+  const rads = hasRads ? world.radiationTiles : null;
 
   const ctx = r.ctx;
   const zoom = r.camera.zoom;
   const w = world.width;
   const now = r._frameNow;
-  const pN = r._pN, pE = r._pE, pS = r._pS, pW = r._pW, pTmp = r._pTmp;
   const footTraffic = world.footTraffic;
   const firePhase = now * 0.015;
   const radPhase = now * 0.006;
 
+  const centerX = r.canvas.width * 0.5;
+  const centerY = r.canvas.height * 0.5;
+  const tileW = zoom * 2.8;
+  const halfW = tileW * 0.5;
+  const halfH = halfW * r.camera.tilt;
+  const tileH = halfH * 2;
+  const hFactor = zoom * r.camera.heightScale * 0.22;
+  const camX = r.camera.x;
+  const camY = r.camera.y;
+
   for (let y = minY; y <= maxY; y++) {
     const rowBase = y * w;
+    const dy0 = y - camY;
     for (let x = minX; x <= maxX; x++) {
       const idx = rowBase + x;
       const isBridge = bridges ? bridges[idx] !== 0 : false;
@@ -596,71 +680,72 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
       if (!isBridge && !isRoad && fireVal <= 0 && scorchVal <= 0 && craterVal <= 0 && radVal <= 0) continue;
 
       const elev = r.getTileElevation(x, y);
+      const dx0 = x - camX;
+      const pNx = centerX + (dx0 - dy0) * halfW;
+      const pNy = centerY + (dx0 + dy0) * halfH - (elev - 20) * hFactor;
+      const pEx = pNx + halfW;
+      const pEy = pNy + halfH;
+      const pSx = pNx;
+      const pSy = pNy + tileH;
+      const pWx = pNx - halfW;
+      const pWy = pEy;
 
       if (scorchVal > 0) {
-        r.worldToScreenFast(x, y, elev, pN);
-        r.worldToScreenFast(x + 1, y, elev, pE);
-        r.worldToScreenFast(x + 1, y + 1, elev, pS);
-        r.worldToScreenFast(x, y + 1, elev, pW);
-
         const sIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, ((scorchVal / 255) * (HAZARD_STEPS - 1)) | 0));
         ctx.fillStyle = SCORCH_FILLS[sIdx];
         ctx.beginPath();
-        ctx.moveTo(pN.x, pN.y);
-        ctx.lineTo(pE.x, pE.y);
-        ctx.lineTo(pS.x, pS.y);
-        ctx.lineTo(pW.x, pW.y);
+        ctx.moveTo(pNx, pNy);
+        ctx.lineTo(pEx, pEy);
+        ctx.lineTo(pSx, pSy);
+        ctx.lineTo(pWx, pWy);
         ctx.closePath();
         ctx.fill();
       }
 
       if (craterVal > 0) {
-        r.worldToScreenFast(x + 0.5, y + 0.5, elev, pTmp);
+        const cx = pNx;
+        const cy = pEy;
         const intensity = craterVal >= 220 ? 1 : craterVal / 220;
         const rx = Math.max(3, zoom * 0.72 * (0.65 + 0.35 * intensity));
         const ry = rx * 0.52;
         ctx.fillStyle = "rgba(15, 13, 12, 0.85)";
         ctx.beginPath();
-        ctx.ellipse(pTmp.x, pTmp.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = "rgba(87, 83, 78, 0.75)";
         ctx.lineWidth = Math.max(1, zoom * 0.08);
         ctx.beginPath();
-        ctx.ellipse(pTmp.x, pTmp.y - 0.5, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, cy - 0.5, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
 
       if (radVal > 0) {
-        r.worldToScreenFast(x, y, elev, pN);
-        r.worldToScreenFast(x + 1, y, elev, pE);
-        r.worldToScreenFast(x + 1, y + 1, elev, pS);
-        r.worldToScreenFast(x, y + 1, elev, pW);
         const radStrength = radVal >= 255 ? 1 : radVal / 255;
         const pulse = 0.75 + 0.25 * Math.sin(radPhase + x * 0.9 + y * 1.1);
         const norm = Math.min(1, radStrength * pulse);
         const rIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, (norm * (HAZARD_STEPS - 1)) | 0));
         ctx.fillStyle = RAD_FILLS[rIdx];
         ctx.beginPath();
-        ctx.moveTo(pN.x, pN.y);
-        ctx.lineTo(pE.x, pE.y);
-        ctx.lineTo(pS.x, pS.y);
-        ctx.lineTo(pW.x, pW.y);
+        ctx.moveTo(pNx, pNy);
+        ctx.lineTo(pEx, pEy);
+        ctx.lineTo(pSx, pSy);
+        ctx.lineTo(pWx, pWy);
         ctx.closePath();
         ctx.fill();
       }
 
       if (isBridge) {
-        r.worldToScreenFast(x, y, elev + 2, pN);
-        r.worldToScreenFast(x + 1, y, elev + 2, pE);
-        r.worldToScreenFast(x + 1, y + 1, elev + 2, pS);
-        r.worldToScreenFast(x, y + 1, elev + 2, pW);
+        const lift = 2 * hFactor;
+        const bNy = pNy - lift;
+        const bEy = pEy - lift;
+        const bSy = pSy - lift;
 
         ctx.fillStyle = "#854d0e";
         ctx.beginPath();
-        ctx.moveTo(pN.x, pN.y);
-        ctx.lineTo(pE.x, pE.y);
-        ctx.lineTo(pS.x, pS.y);
-        ctx.lineTo(pW.x, pW.y);
+        ctx.moveTo(pNx, bNy);
+        ctx.lineTo(pEx, bEy);
+        ctx.lineTo(pSx, bSy);
+        ctx.lineTo(pWx, bEy);
         ctx.closePath();
         ctx.fill();
 
@@ -672,25 +757,25 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
           ctx.strokeStyle = "#a16207";
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.moveTo(pW.x, pW.y - 3);
-          ctx.lineTo(pS.x, pS.y - 3);
-          ctx.moveTo(pN.x, pN.y - 3);
-          ctx.lineTo(pE.x, pE.y - 3);
+          ctx.moveTo(pWx, bEy - 3);
+          ctx.lineTo(pSx, bSy - 3);
+          ctx.moveTo(pNx, bNy - 3);
+          ctx.lineTo(pEx, bEy - 3);
           ctx.stroke();
         }
       } else if (isRoad) {
         if (roadTier >= 2) {
-          r.worldToScreenFast(x + 0.08, y + 0.08, elev, pN);
-          r.worldToScreenFast(x + 0.92, y + 0.08, elev, pE);
-          r.worldToScreenFast(x + 0.92, y + 0.92, elev, pS);
-          r.worldToScreenFast(x + 0.08, y + 0.92, elev, pW);
+          const rNy = pNy + 0.16 * halfH;
+          const rSy = pNy + 1.84 * halfH;
+          const rEx = pNx + 0.84 * halfW;
+          const rWx = pNx - 0.84 * halfW;
 
           ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
           ctx.beginPath();
-          ctx.moveTo(pN.x, pN.y);
-          ctx.lineTo(pE.x, pE.y);
-          ctx.lineTo(pS.x, pS.y);
-          ctx.lineTo(pW.x, pW.y);
+          ctx.moveTo(pNx, rNy);
+          ctx.lineTo(rEx, pEy);
+          ctx.lineTo(pSx, rSy);
+          ctx.lineTo(rWx, pEy);
           ctx.closePath();
           ctx.fill();
 
@@ -700,29 +785,28 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
             ctx.stroke();
           }
         } else {
-          r.worldToScreenFast(x + 0.15, y + 0.15, elev, pN);
-          r.worldToScreenFast(x + 0.85, y + 0.15, elev, pE);
-          r.worldToScreenFast(x + 0.85, y + 0.85, elev, pS);
-          r.worldToScreenFast(x + 0.15, y + 0.85, elev, pW);
+          const rNy = pNy + 0.30 * halfH;
+          const rSy = pNy + 1.70 * halfH;
+          const rEx = pNx + 0.70 * halfW;
+          const rWx = pNx - 0.70 * halfW;
 
           const traffic = footTraffic ? footTraffic[idx] : 0;
           ctx.fillStyle = traffic >= 15 ? "rgba(180, 160, 130, 0.82)" : "rgba(195, 180, 155, 0.65)";
           ctx.beginPath();
-          ctx.moveTo(pN.x, pN.y);
-          ctx.lineTo(pE.x, pE.y);
-          ctx.lineTo(pS.x, pS.y);
-          ctx.lineTo(pW.x, pW.y);
+          ctx.moveTo(pNx, rNy);
+          ctx.lineTo(rEx, pEy);
+          ctx.lineTo(pSx, rSy);
+          ctx.lineTo(rWx, pEy);
           ctx.closePath();
           ctx.fill();
         }
       }
 
       if (fireVal > 0) {
-        r.worldToScreenFast(x + 0.5, y + 0.5, elev, pTmp);
         const flicker = 0.6 + 0.4 * Math.sin(firePhase + x * 3.1 + y * 4.7);
         const fs = Math.max(4, zoom * 0.9 * flicker);
-        const fx = pTmp.x;
-        const fy = pTmp.y;
+        const fx = pNx;
+        const fy = pEy;
 
         ctx.fillStyle = "rgba(40, 10, 0, 0.65)";
         ctx.beginPath();

@@ -145,9 +145,11 @@ export class AnimalSystem {
       let threat = null;
       let nearestAgent = null;
       let nearestAgentD = Infinity;
-      const nearby = world._getScanBuckets
-        ? world._getScanBuckets(Math.floor(a.x), Math.floor(a.y), 7).agents
-        : world._getScan(Math.floor(a.x), Math.floor(a.y), 7);
+      const nearby = world._getAgentScan
+        ? world._getAgentScan(Math.floor(a.x), Math.floor(a.y), 7)
+        : world._getScanBuckets
+          ? world._getScanBuckets(Math.floor(a.x), Math.floor(a.y), 7).agents
+          : world._getScan(Math.floor(a.x), Math.floor(a.y), 7);
       for (let j = 0; j < nearby.length; j++) {
         const ent = nearby[j];
         if (!ent || ent.type !== 'agent' || !ent.alive) continue;

@@ -608,10 +608,11 @@ export class DiplomacySystem {
       activeWarCount.set(w.defenderId, (activeWarCount.get(w.defenderId) || 0) + 1);
     }
 
-    // Modern & Nuclear Era Deterrence & Near-Last-Resort Atomic Escalation
+    // Modern & Nuclear Era Deterrence & Tactical/Strategic Atomic Escalation
     // Conventional mechanized war (tanks, planes, artillery) & diplomatic ultimatums
-    // always unfold first; autonomous nuclear launch happens only as an extreme last resort
-    // AND requires functioning nuclear launch infrastructure (plant + silo/factory).
+    // unfold during opening maneuvers; nuclear-armed cities then aim warheads at
+    // approaching enemy warbands or residential houses near the enemy settlement,
+    // escalating the war into Total War.
     if (this.sim.civilizationAgeSystem && typeof this.sim.detonateNuclearStrike === "function") {
       for (const s of settlements) {
         const prog = this.sim.civilizationAgeSystem.getNuclearProgram?.(s.id);
@@ -639,15 +640,30 @@ export class DiplomacySystem {
         const totalCas = (warWithEnemy.casualties?.[s.id] || 0) + (warWithEnemy.casualties?.[enemyId] || 0);
         const warAge = tick - (warWithEnemy.startTick ?? tick);
         const myWarNukes = warWithEnemy.nukeStrikes?.[s.id] || 0;
-        const besieged = Array.from(this.sim.warfareSystem?.warbands?.values() || []).some(
-          wb => wb.active && wb.settlementId === enemyId && (wb.state === "sieging" || wb.state === "breaching") && wb.targetSettlementId === s.id
-        );
 
-        // Do not waste warheads on tiny remnants or in the opening ~200 ticks of conventional war
+        let besieged = false;
+        let attackingBand = null;
+        if (this.sim.warfareSystem?.warbands && s.center) {
+          for (const wb of this.sim.warfareSystem.warbands.values()) {
+            if (!wb.active || wb.settlementId !== enemyId || wb.targetSettlementId !== s.id) continue;
+            if (wb.state === "sieging" || wb.state === "breaching") besieged = true;
+            if (!wb.embarked && wb.state !== "retreating" && (wb.soldiers?.length || 0) >= 3) {
+              const cmd = this.sim._agentById?.(wb.commanderId);
+              if (cmd && cmd.alive && Math.hypot(cmd.x - s.center.x, cmd.y - s.center.y) <= 44) {
+                attackingBand = wb;
+              }
+            }
+          }
+        }
+
+        // Do not waste warheads on tiny remnants or in the opening 180 ticks of conventional war
         if (enemyPop < 6 || myWarNukes >= 1 || warAge < 180) continue;
 
         // Step 1: Diplomatic Nuclear Crisis Warning / Ultimatum before launching
-        const direCrisis = (besieged && myPop <= 9) || (myScore <= -40 && myCas >= 8) || (prog.doctrine === "first_strike" && totalCas >= 14 && warAge >= 320);
+        const direCrisis = (besieged && myPop <= 10) ||
+          (myScore <= -34 && myCas >= 6) ||
+          (Boolean(attackingBand) && (Boolean(warWithEnemy.totalWar) || myScore <= -10 || myAge >= 8)) ||
+          (prog.doctrine === "first_strike" && totalCas >= 10 && warAge >= 220);
         if (direCrisis && !warWithEnemy.nuclearUltimatumIssued) {
           warWithEnemy.nuclearUltimatumIssued = true;
           warWithEnemy.nuclearUltimatumTick = tick;
@@ -655,31 +671,45 @@ export class DiplomacySystem {
             s.id,
             enemyId,
             "nuclear_stand_down",
-            `${s.name} warned ${enemy.name} of last-resort atomic retaliation unless hostilities cease`,
+            `${s.name} warned ${enemy.name} of atomic retaliation against attacking forces and residential districts unless hostilities cease`,
             tick
           );
           continue;
         }
 
-        // Step 2: True Near-Last-Resort Atomic Escalation (only after conventional arms & ultimatum fail)
-        if (warAge < 260) continue;
-        const ultimatumAged = warWithEnemy.nuclearUltimatumIssued && (tick - (warWithEnemy.nuclearUltimatumTick ?? tick)) >= 40;
-        const existentialCollapse = besieged && (myPop <= 6 || (myCas >= 10 && myPop <= 9)) && ultimatumAged;
-        const catastrophicDefeat = warAge >= 340 && myScore <= -56 && myCas >= 12 && myPop <= 8;
+        // Step 2: Tactical & Strategic Atomic Escalation (only after conventional arms & ultimatum fail)
+        if (warAge < 210) continue;
+        const ultimatumAged = warWithEnemy.nuclearUltimatumIssued && (tick - (warWithEnemy.nuclearUltimatumTick ?? tick)) >= 25;
+        const tacticalDefenseStrike = Boolean(attackingBand) && ultimatumAged && (Boolean(warWithEnemy.totalWar) || myScore <= -10 || myCas >= 4 || myAge >= 8);
+        const existentialCollapse = besieged && (myPop <= 7 || (myCas >= 9 && myPop <= 10)) && ultimatumAged;
+        const catastrophicDefeat = warAge >= 300 && myScore <= -48 && myCas >= 10 && myPop <= 9;
         const extremistLastResort = prog.doctrine === "first_strike" &&
-          Boolean(warWithEnemy.totalWar) &&
-          warAge >= 420 &&
-          totalCas >= 18 &&
-          myScore <= -30 &&
-          ultimatumAged &&
-          (tick - (warWithEnemy.nuclearUltimatumTick ?? tick)) >= 60;
+          (Boolean(warWithEnemy.totalWar) || myAge >= 8) &&
+          warAge >= 250 &&
+          totalCas >= 10 &&
+          myScore <= -15 &&
+          ultimatumAged;
 
-        if (existentialCollapse || catastrophicDefeat || extremistLastResort) {
-          const strikeWhy = existentialCollapse
-            ? `After its nuclear ultimatum went unheeded under capital siege (${myPop} survivors), ${s.name} fired a last-resort atomic strike.`
-            : catastrophicDefeat
-              ? `With conventional armies shattered after ${warAge} ticks (War Score ${myScore}, ${myCas} dead), ${s.name} resorted to atomic escalation.`
-              : `After ${totalCas} total casualties in a ${warAge}-tick Total War stalemate, ${s.name} broke the nuclear taboo as a final option.`;
+        if (tacticalDefenseStrike || existentialCollapse || catastrophicDefeat || extremistLastResort) {
+          const targetPlan = this.selectNuclearStrikeTarget(s, enemy) || {
+            x: enemy.center.x,
+            y: enemy.center.y,
+            targetType: "settlement_center",
+            label: enemy.name
+          };
+          const targetDesc = targetPlan.targetType === "warband"
+            ? `an approaching ${enemy.name} warband (${targetPlan.soldierCount} troops)`
+            : targetPlan.targetType === "houses"
+              ? `houses near ${enemy.name}`
+              : enemy.name;
+
+          const strikeWhy = tacticalDefenseStrike && targetPlan.targetType === "warband"
+            ? `With ${enemy.name}'s warband marching on the city after warnings went unheeded, ${s.name} launched a tactical nuclear strike on ${targetDesc}, escalating the war.`
+            : existentialCollapse
+              ? `After its nuclear ultimatum went unheeded under capital siege (${myPop} survivors), ${s.name} struck ${targetDesc} with atomic fire, escalating the war.`
+              : catastrophicDefeat
+                ? `With conventional armies shattered after ${warAge} ticks (War Score ${myScore}, ${myCas} dead), ${s.name} launched an atomic strike at ${targetDesc}.`
+                : `After ${totalCas} total casualties across ${warAge} ticks, ${s.name} escalated the war by targeting ${targetDesc} with an atomic strike.`;
 
           prog.warheads = Math.max(0, prog.warheads - 1);
           prog.totalStrikes = (prog.totalStrikes || 0) + 1;
@@ -687,12 +717,19 @@ export class DiplomacySystem {
           this.lastGlobalNukeTick = tick;
           warWithEnemy.nukeStrikes = warWithEnemy.nukeStrikes || {};
           warWithEnemy.nukeStrikes[s.id] = myWarNukes + 1;
+          warWithEnemy.totalWar = true;
+          warWithEnemy.atomicEscalated = true;
+          if (warWithEnemy.casusBelli && !warWithEnemy.casusBelli.includes("Total War")) {
+            warWithEnemy.casusBelli = `${warWithEnemy.casusBelli} (Total War)`;
+          }
 
           this.sim.detonateNuclearStrike({
-            x: enemy.center.x,
-            y: enemy.center.y,
+            x: targetPlan.x,
+            y: targetPlan.y,
             attackerSettlementId: s.id,
             targetSettlementId: enemy.id,
+            targetType: targetPlan.targetType,
+            targetLabel: targetPlan.label,
             reason: strikeWhy,
             isGodPower: false
           });
@@ -1449,7 +1486,10 @@ export class DiplomacySystem {
       if (!war || !war.active || war.mediatedAttempted) continue;
       const warAge = tick - (war.startTick ?? tick);
       const totalCas = (war.casualties?.[war.attackerId] || 0) + (war.casualties?.[war.defenderId] || 0);
-      if (warAge < 260 || totalCas < 10) continue;
+      const warScore = this.calculateWarScore(war);
+      const isLopsided = Math.abs(warScore) >= 24;
+      if (!isLopsided && (warAge < 260 || totalCas < 10)) continue;
+      if (isLopsided && (warAge < 140 || totalCas < 4)) continue;
 
       const mediator = settlements.find(m => {
         if (m.id === war.attackerId || m.id === war.defenderId || m.ruined) return false;
@@ -2116,6 +2156,249 @@ export class DiplomacySystem {
     this.emitDiplomacyEvent(s1, s2, "🕊️ Peace Treaty Signed", details);
   }
 
+  /**
+   * Select smart nuclear ground zero:
+   * 1. Enemy warbands actively trying to attack attackerSettlement (outside safe own-city margin).
+   * 2. Dense clusters of residential houses near the enemy settlement.
+   * 3. Fallback to enemy settlement center.
+   */
+  selectNuclearStrikeTarget(attackerSettlement, enemySettlement) {
+    if (!enemySettlement || !enemySettlement.center) return null;
+    const attCenter = attackerSettlement?.center || null;
+    const wf = this.sim?.warfareSystem;
+
+    // 1. Enemy warbands marching on, breaching, or besieging attackerSettlement
+    if (wf?.warbands && attackerSettlement) {
+      let bestBandTarget = null;
+      let bestBandScore = -Infinity;
+      for (const wb of wf.warbands.values()) {
+        if (!wb || !wb.active || wb.settlementId !== enemySettlement.id) continue;
+        if (wb.targetSettlementId !== attackerSettlement.id) continue;
+        if (wb.embarked || wb.state === "retreating" || !wb.soldiers?.length) continue;
+
+        let sx = 0;
+        let sy = 0;
+        let aliveCount = 0;
+        for (const sid of wb.soldiers) {
+          const a = this.sim._agentById?.(sid);
+          if (a && a.alive) {
+            sx += a.x;
+            sy += a.y;
+            aliveCount++;
+          }
+        }
+        if (aliveCount === 0) continue;
+        let tx = sx / aliveCount;
+        let ty = sy / aliveCount;
+
+        if (attCenter) {
+          const distHome = Math.hypot(tx - attCenter.x, ty - attCenter.y);
+          if (distHome > 52) continue;
+          // Keep blast safely clear of own downtown while catching encroaching attackers
+          if (distHome < 14.5) {
+            const dx = tx - attCenter.x;
+            const dy = ty - attCenter.y;
+            const norm = Math.hypot(dx, dy);
+            if (norm < 1 || distHome < 9.5) continue;
+            const shiftedX = attCenter.x + (dx / norm) * 14.5;
+            const shiftedY = attCenter.y + (dy / norm) * 14.5;
+            if (Math.hypot(shiftedX - tx, shiftedY - ty) > 5.5) continue;
+            tx = shiftedX;
+            ty = shiftedY;
+          }
+        }
+
+        const stateBonus = (wb.state === "breaching" || wb.state === "sieging") ? 28
+          : (wb.state === "marching" ? 20 : 12);
+        const proximityBonus = attCenter ? Math.max(0, 52 - Math.hypot(tx - attCenter.x, ty - attCenter.y)) : 10;
+        const score = aliveCount * 10 + stateBonus + proximityBonus;
+        if (score > bestBandScore || (score === bestBandScore && bestBandTarget && wb.id < bestBandTarget.warbandId)) {
+          bestBandScore = score;
+          bestBandTarget = {
+            x: tx,
+            y: ty,
+            targetType: "warband",
+            warbandId: wb.id,
+            soldierCount: aliveCount,
+            label: `${enemySettlement.name} attacking warband`,
+          };
+        }
+      }
+      if (bestBandTarget) return bestBandTarget;
+    }
+
+    // 2. Houses near the enemy settlement (clustered residential quarters)
+    const enemyBuildings = Array.isArray(this.sim?.buildings)
+      ? this.sim.buildings.filter(b => b && !b.isRuined && b.complete && b.settlementId === enemySettlement.id)
+      : [];
+    const enemyHouses = enemyBuildings.filter(b => b.buildingType === "house");
+    const candidates = enemyHouses.length > 0
+      ? enemyHouses
+      : enemyBuildings.filter(b => !b.isHeritage);
+
+    if (candidates.length > 0) {
+      let bestHouse = null;
+      let bestHouseScore = -Infinity;
+      for (const h of candidates) {
+        if (attCenter && Math.hypot(h.x - attCenter.x, h.y - attCenter.y) < 13) continue;
+        let clusterWeight = 0;
+        for (const other of enemyBuildings) {
+          const d = Math.hypot(other.x - h.x, other.y - h.y);
+          if (d <= 7.5) {
+            clusterWeight += (other.buildingType === "house" ? 12 : 6);
+          }
+        }
+        const distEnemyCenter = Math.hypot(h.x - enemySettlement.center.x, h.y - enemySettlement.center.y);
+        const nearRingBonus = distEnemyCenter <= 18
+          ? (22 - Math.abs(distEnemyCenter - 6) * 0.7)
+          : Math.max(0, 12 - distEnemyCenter * 0.3);
+        const housePriority = h.buildingType === "house" ? 15 : 0;
+        const score = clusterWeight + nearRingBonus + housePriority;
+        if (score > bestHouseScore || (score === bestHouseScore && bestHouse && h.id < bestHouse.id)) {
+          bestHouseScore = score;
+          bestHouse = h;
+        }
+      }
+      if (bestHouse) {
+        return {
+          x: bestHouse.x,
+          y: bestHouse.y,
+          targetType: bestHouse.buildingType === "house" ? "houses" : "district",
+          buildingId: bestHouse.id,
+          buildingType: bestHouse.buildingType,
+          label: bestHouse.buildingType === "house"
+            ? `houses near ${enemySettlement.name}`
+            : `${enemySettlement.name} urban district`,
+        };
+      }
+    }
+
+    return {
+      x: enemySettlement.center.x,
+      y: enemySettlement.center.y,
+      targetType: "settlement_center",
+      label: enemySettlement.name,
+    };
+  }
+
+  /**
+   * Detect clearly one-sided wars where the losing side's military is collapsed,
+   * heavily outmatched, under hopeless siege, or suffering lopsided routs,
+   * so it seeks peace & treaty terms instead of dragging out a long useless war.
+   */
+  evaluateOneSidedWarOutcome(war, s1, s2, tick) {
+    if (!war || !war.active || !s1 || !s2) return null;
+    const warAge = tick - (war.startTick ?? tick);
+    const era1 = this.sim.civilizationAgeSystem?.getSettlementAge?.(s1.id)?.ageId || 1;
+    const era2 = this.sim.civilizationAgeSystem?.getSettlementAge?.(s2.id)?.ageId || 1;
+    const isDevastating = Boolean(war.totalWar) || Math.max(era1, era2) >= 8;
+
+    const minAge = isDevastating ? 85 : 55;
+    if (warAge < minAge) return null;
+
+    const wf = this.sim.warfareSystem;
+    const warScore = this.calculateWarScore(war);
+
+    const inspectSide = (loser, winner) => {
+      const loserScore = war.attackerId === loser.id ? warScore : -warScore;
+      const loserCas = war.casualties?.[loser.id] || 0;
+      const winnerCas = war.casualties?.[winner.id] || 0;
+      const loserPop = loser.population || loser.agentIds?.size || 0;
+      const winnerPop = winner.population || winner.agentIds?.size || 0;
+      const loserStr = wf?.estimateSettlementMilitaryStrength?.(loser.id) || null;
+      const winnerStr = wf?.estimateSettlementMilitaryStrength?.(winner.id) || null;
+
+      const loserPower = loserStr ? Math.max(loserStr.offensePower, loserStr.defensePower) : (loserPop * 10);
+      const winnerPower = winnerStr ? Math.max(winnerStr.offensePower, winnerStr.defensePower) : (winnerPop * 10);
+      const powerRatio = winnerPower / Math.max(1, loserPower);
+
+      const loserFighters = loserStr ? (loserStr.reservePoolCount + loserStr.activeSoldiers) : loserPop;
+      const winnerFighters = winnerStr ? (winnerStr.reservePoolCount + winnerStr.activeSoldiers) : winnerPop;
+      const loserBell = loser.culture?.values?.belligerence ?? 0.35;
+
+      let underSiege = false;
+      if (wf?.warbands) {
+        for (const wb of wf.warbands.values()) {
+          if (wb.active && wb.settlementId === winner.id && wb.targetSettlementId === loser.id &&
+              (wb.state === "sieging" || wb.state === "breaching")) {
+            underSiege = true;
+            break;
+          }
+        }
+      }
+
+      const routMinCas = isDevastating ? 6 : 4;
+      const routMinDeficit = isDevastating ? -34 : -24;
+      const battlefieldRout = loserCas >= routMinCas &&
+        loserCas >= Math.max(3, Math.ceil(winnerCas * 2.2)) &&
+        loserScore <= routMinDeficit;
+
+      const collapseAge = isDevastating ? 120 : 80;
+      const armyCollapsed = (loserFighters <= 2 || (loserPop <= 4 && winnerPop >= 10)) &&
+        winnerFighters >= 5 &&
+        powerRatio >= 2.2 &&
+        (loserScore <= -8 || underSiege || warAge >= collapseAge);
+
+      const overwhelmAge = isDevastating ? 130 : 90;
+      const overwhelmRatio = loserBell >= 0.78 ? 3.2 : (isDevastating ? 2.8 : 2.4);
+      const overwhelmed = powerRatio >= overwhelmRatio &&
+        loserScore <= (isDevastating ? -18 : -12) &&
+        (loserCas >= 3 || underSiege || warAge >= overwhelmAge);
+
+      const besiegedCollapse = underSiege &&
+        loserScore <= -16 &&
+        powerRatio >= 1.55 &&
+        (loserPop <= 7 || (loserStr ? loserStr.activeDefenseSize === 0 : false));
+
+      const stalledOffense = loser.id === war.attackerId &&
+        warAge >= (isDevastating ? 130 : 95) &&
+        loserStr && loserStr.projectedAssaultSize < 4 && loserStr.activeAssaultSize === 0 &&
+        winnerFighters >= 5 && powerRatio >= 1.75 && loserScore <= 0;
+
+      if (!(battlefieldRout || armyCollapsed || overwhelmed || besiegedCollapse || stalledOffense)) {
+        return null;
+      }
+
+      const absScore = Math.abs(loserScore);
+      let suggestedTerms = null;
+      if (absScore < 18) {
+        if (war.casusBelli?.includes("Resource") || powerRatio >= 2.6 || loserPop <= 5) {
+          suggestedTerms = "Tributary Vassalage";
+        } else {
+          suggestedTerms = "Forced Demilitarization";
+        }
+      }
+
+      const reason = battlefieldRout
+        ? `${loser.name} sued for peace after suffering lopsided battlefield losses (${loserCas} vs ${winnerCas}, War Score ${warScore > 0 ? `+${warScore}` : warScore}).`
+        : armyCollapsed
+          ? `With its fighting strength shattered (${loserFighters} fighters left vs ${winnerFighters}), ${loser.name} sought peace terms with ${winner.name}.`
+          : besiegedCollapse
+            ? `Under siege with broken defenses against ${winner.name}, ${loser.name} capitulated to avoid total ruin.`
+            : stalledOffense
+              ? `Unable to field a viable offensive force after ${warAge} ticks, ${loser.name} abandoned the campaign and sought a treaty.`
+              : `Overmatched ${powerRatio.toFixed(1)}x in military strength, ${loser.name} sought an early treaty with ${winner.name}.`;
+
+      return {
+        loser,
+        winner,
+        victorId: winner.id,
+        suggestedTerms,
+        reason,
+        powerRatio,
+        loserCas,
+        winnerCas,
+      };
+    };
+
+    const opt1 = inspectSide(s1, s2);
+    const opt2 = inspectSide(s2, s1);
+    if (!opt1 && !opt2) return null;
+    if (opt1 && !opt2) return opt1;
+    if (opt2 && !opt1) return opt2;
+    return opt1.powerRatio >= opt2.powerRatio ? opt1 : opt2;
+  }
+
   checkWarWeariness(s1, s2, rel, tick) {
     const war = this.activeWars.find(w =>
       (w.attackerId === s1.id && w.defenderId === s2.id) || (w.attackerId === s2.id && w.defenderId === s1.id)
@@ -2132,6 +2415,31 @@ export class DiplomacySystem {
     }
 
     const warAge = tick - war.startTick;
+
+    // One-sided war check: losing side proactively seeks peace & treaty terms
+    const oneSided = this.evaluateOneSidedWarOutcome(war, s1, s2, tick);
+    if (oneSided) {
+      this.recordDiplomaticEvent({
+        tick,
+        type: "peace_overture",
+        outcome: "sought_peace",
+        title: `Peace Overture: ${oneSided.loser.name} Sues ${oneSided.winner.name}`,
+        what: `${oneSided.loser.name} recognized a clearly one-sided war and sought an immediate treaty with ${oneSided.winner.name}.`,
+        why: oneSided.reason,
+        drivers: [
+          `Military Balance ${oneSided.powerRatio.toFixed(1)}x favoring ${oneSided.winner.name}`,
+          `Casualties: ${oneSided.loser.name} ${oneSided.loserCas} · ${oneSided.winner.name} ${oneSided.winnerCas}`,
+          `Duration: ${warAge} ticks`
+        ],
+        actors: [oneSided.loser.id, oneSided.winner.id],
+        actorNames: [oneSided.loser.name, oneSided.winner.name],
+        x: oneSided.loser.center?.x ?? null,
+        y: oneSided.loser.center?.y ?? null
+      });
+      this.signPeace(s1.id, s2.id, oneSided.victorId, tick, oneSided.suggestedTerms, oneSided.reason);
+      return;
+    }
+
     const s1Weariness = war.weariness?.[s1.id] || 0;
     const s2Weariness = war.weariness?.[s2.id] || 0;
     const totalCasualties = (war.casualties[s1.id] || 0) + (war.casualties[s2.id] || 0);

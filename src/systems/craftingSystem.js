@@ -121,6 +121,19 @@ class CraftingSystem {
             requiresSkill: { smithing: 2 }
         });
 
+        this.addRecipe('ingot_plus_handle_to_pike', {
+            id: 'ingot_plus_handle_to_pike',
+            name: 'Forge Heavy Pike',
+            input: [
+                { type: 'iron_ingot', amount: 1 },
+                { type: 'tool_handle', amount: 2 }
+            ],
+            output: { type: 'weapon_pike', amount: 1 },
+            time: 75,
+            skill: 'smithing',
+            tool: 'anvil'
+        });
+
         this.addRecipe('plank_plus_ingot_to_shield', {
             id: 'plank_plus_ingot_to_shield',
             name: 'Craft Iron Shield',
@@ -582,7 +595,7 @@ class CraftingSystem {
         const gearOrder = [
             'forge_fusion_core', 'fab_microchips', 'refine_fuel', 'industrial_parts',
             'mill_gunpowder', 'forge_steel', 'smelt_bronze', 'clay_pottery',
-            'ingot_plus_handle_to_sword', 'ingot_plus_handle_to_spear',
+            'ingot_plus_handle_to_sword', 'ingot_plus_handle_to_pike', 'ingot_plus_handle_to_spear',
             'ingot_plus_handle_to_pickaxe', 'plank_plus_ingot_to_shield', 'plank_to_bow'
         ];
         for (const rid of gearOrder) {

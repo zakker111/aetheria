@@ -27,7 +27,9 @@ export function renderHUD(r) {
   const sim = r.simulation;
   if (!sim) return;
   const ctx = r.ctx;
-  const fires = r.world?.fireTiles ? r.world.countFires?.() || 0 : 0;
+  const fires = (r.world?.fireTiles && (sim._fireActive || r.world._fireActive || (sim.burningTileCount || 0) > 0))
+    ? (r.world.countFires?.() || 0)
+    : 0;
   let pop = 0;
   if (sim.agents) {
     for (let i = 0; i < sim.agents.length; i++) {
