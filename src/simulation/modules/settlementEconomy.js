@@ -164,6 +164,7 @@ export function updateEnvironment(sim) {
             b.health = 0;
             b.isRuined = true;
             b.ruinedAtTick = sim.clock.tick;
+            sim._invalidateBuildingCache?.();
             sim.world.scorchTile(Math.floor(b.x), Math.floor(b.y), 255);
             sim.eventBus.emit("building_destroyed", { building: b, cause: "fire" });
             // Memory: agents whose home burns remember the loss (ghost-quarter bias later).
@@ -712,7 +713,8 @@ export function updateEconomy(sim) {
             if (sim.clock.tick - (agent._lastJobAssignedTick ?? -9999) < 60) continue;
             const canEnlist = agent.lifeStage === "adult" &&
               agent.age >= 18 && agent.age <= 40 && (agent.personality?.brave ?? 0.5) > 0.6;
-            const maxSoldiers = Math.floor((adultCountBySettlement.get(homeSid) || 0) / 8);
+            const adultsHere = adultCountBySettlement.get(homeSid) || 0;
+            const maxSoldiers = adultsHere >= 5 ? Math.max(1, Math.floor(adultsHere / 8)) : 0;
             const curSoldiers = soldierCountBySettlement.get(homeSid) || 0;
             const enlistOffered = canEnlist && curSoldiers < maxSoldiers;
             const attempts = (sim._jobChangeCount.get(agent.id) || 0) + 1;
@@ -862,7 +864,8 @@ export function soldierEnlistOffer(sim, agent, homeSid) {
       if (a.job === "soldier" || a.militaryDuty) underArms++;
     }
   }
-  return underArms < Math.floor(adults / 8);
+  const maxSoldiers = adults >= 5 ? Math.max(1, Math.floor(adults / 8)) : 0;
+  return underArms < maxSoldiers;
 }
 
 export function updateCareerChanges(sim) {
@@ -1373,26 +1376,51 @@ export function processRefugeeMigration(sim) {
   }
 }
 
+const ZERO_BUILDING_BONUS = Object.freeze({ count: 0, maxLevel: 0, totalLevels: 0, power: 0 });
+
 export function getSettlementBuildingBonus(sim, settlementId, buildingType) {
-  let count = 0;
-  let maxLevel = 0;
-  let totalLevels = 0;
-  let power = 0;
-  if (settlementId == null || !Array.isArray(sim.buildings)) {
-    return { count, maxLevel, totalLevels, power };
+  if (settlementId == null || !Array.isArray(sim?.buildings)) {
+    return ZERO_BUILDING_BONUS;
   }
-  for (const b of sim.buildings) {
-    if (!b || b.isRuined || !b.complete) continue;
-    if (b.settlementId !== settlementId || b.buildingType !== buildingType) continue;
-    const lvl = b.level || 1;
-    count++;
-    if (lvl > maxLevel) maxLevel = lvl;
-    totalLevels += lvl;
-    power += typeof b.getLevelMultiplier === "function"
-      ? b.getLevelMultiplier()
-      : (1 + Math.max(0, lvl - 1) * 0.45);
+  const inTick = Boolean(sim?._inSimTick);
+  const tick = sim.clock?.tick ?? -1;
+  const seq = sim._bldgDirtySeq ?? 0;
+  const len = sim.buildings.length;
+  let index = sim._bldgBonusIndex;
+  if (!inTick || !index || sim._bldgIdxTick !== tick || sim._bldgIdxSeq !== seq || sim._bldgIdxLen !== len) {
+    if (!index) {
+      index = new Map();
+      sim._bldgBonusIndex = index;
+    } else {
+      index.clear();
+    }
+    const list = sim.buildings;
+    for (let i = 0; i < len; i++) {
+      const b = list[i];
+      if (!b || b.isRuined || !b.complete || b.settlementId == null || !b.buildingType) continue;
+      let byType = index.get(b.settlementId);
+      if (!byType) {
+        byType = new Map();
+        index.set(b.settlementId, byType);
+      }
+      let entry = byType.get(b.buildingType);
+      if (!entry) {
+        entry = { count: 0, maxLevel: 0, totalLevels: 0, power: 0 };
+        byType.set(b.buildingType, entry);
+      }
+      const lvl = b.level || 1;
+      entry.count++;
+      if (lvl > entry.maxLevel) entry.maxLevel = lvl;
+      entry.totalLevels += lvl;
+      entry.power += typeof b.getLevelMultiplier === "function"
+        ? b.getLevelMultiplier()
+        : (1 + Math.max(0, lvl - 1) * 0.45);
+    }
+    sim._bldgIdxTick = tick;
+    sim._bldgIdxSeq = seq;
+    sim._bldgIdxLen = len;
   }
-  return { count, maxLevel, totalLevels, power };
+  return index.get(settlementId)?.get(buildingType) || ZERO_BUILDING_BONUS;
 }
 
 export function getUpgradeRequirements(sim, building) {
@@ -1467,6 +1495,7 @@ export function upgradeBuilding(sim, buildingId, { byPlayer = false, tick = sim.
 
   const upgraded = typeof building.applyUpgrade === "function" ? building.applyUpgrade(tick) : false;
   if (!upgraded) return { ok: false, reason: "Upgrade failed" };
+  sim._invalidateBuildingCache?.();
 
   const dyn = building.settlementId != null ? sim.dynastySystem?.getSettlementDynasty?.(building.settlementId) : null;
   const monarch = dyn?.monarchId != null ? sim._agentById(dyn.monarchId) : null;
@@ -1570,6 +1599,7 @@ export function commissionSettlementBuilding(sim, settlementId, buildingType, { 
   sim.world.addToSpatialIndex(chosenX, chosenY, building);
   sim.world.entityRegistry?.set(building.id, building);
   sim._occStamp = -1;
+  sim._invalidateBuildingCache?.();
   if (!settlement.buildings) settlement.buildings = [];
   settlement.buildings.push(building);
 

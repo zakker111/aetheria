@@ -8,7 +8,19 @@ class CraftingSystem {
         this.simulation = simulation;
         this.recipes = new Map();
         this.workshops = new Map(); // Map<id, Workshop>
+        this._wantedInputTypes = new Set();
         this.initRecipes();
+    }
+
+    _rebuildRecipeCaches() {
+        const wanted = this._wantedInputTypes;
+        wanted.clear();
+        for (const r of this.recipes.values()) {
+            const inputs = Array.isArray(r.input) ? r.input : [r.input];
+            for (let i = 0; i < inputs.length; i++) {
+                wanted.add(inputs[i].type);
+            }
+        }
     }
 
     initRecipes() {
@@ -286,6 +298,10 @@ class CraftingSystem {
 
     addRecipe(id, recipe) {
         this.recipes.set(id, recipe);
+        const inputs = Array.isArray(recipe.input) ? recipe.input : [recipe.input];
+        for (let i = 0; i < inputs.length; i++) {
+            this._wantedInputTypes.add(inputs[i].type);
+        }
     }
 
     getRecipe(id) {
@@ -616,6 +632,9 @@ class CraftingSystem {
         // Keep workshops in sync with completed workshop buildings.
         this.syncFromBuildings(this.simulation);
 
+        const tickNow = this.simulation?.clock?.tick ?? 0;
+        const curSeason = this.simulation?.clock?.getSeason?.() || 'spring';
+
         this.workshops.forEach((workshop, id) => {
             // If no active task, try to start one
             if (!workshop.activeTask && workshop.queue.length > 0) {
@@ -664,8 +683,6 @@ class CraftingSystem {
                 const ownerSettlement = workshop.settlementId != null
                     ? this.simulation?.settlementSystem?.settlements?.get(workshop.settlementId)
                     : null;
-                const tickNow = this.simulation?.clock?.tick ?? 0;
-                const curSeason = this.simulation?.clock?.getSeason?.() || 'spring';
                 const winterHearthMult = (curSeason === 'winter' && (ownerSettlement?.winterHeatedUntil || 0) >= tickNow) ? 1.2 : 1.0;
                 const craftGuildMult = ownerSettlement?.culture?.traditions?.includes?.('craft_guilds') ? 1.15 : 1.0;
                 const goldenAgeMult = (ownerSettlement?.culture?.goldenAgeUntil || 0) >= tickNow ? 1.15 : 1.0;
@@ -685,7 +702,9 @@ class CraftingSystem {
             }
 
             // Keep the queue fed: craft whatever raw materials are in stock.
-            this.autoQueue(workshop);
+            if (workshop.storage.size > 0) {
+                this.autoQueue(workshop);
+            }
         });
     }
 
@@ -700,13 +719,13 @@ class CraftingSystem {
     // Total units of any recipe input currently held by an inventory.
     haulUnits(inventory) {
         if (!inventory) return 0;
-        const wanted = new Set();
-        for (const r of this.recipes.values()) {
-            for (const t of CraftingSystem.recipeInputTypes(r)) wanted.add(t);
-        }
+        const wanted = this._wantedInputTypes;
         let n = 0;
-        for (const [k, v] of Object.entries(inventory)) {
-            if (wanted.has(k) && typeof v === 'number' && v > 0) n += v;
+        for (const k in inventory) {
+            if (wanted.has(k)) {
+                const v = inventory[k];
+                if (typeof v === 'number' && v > 0) n += v;
+            }
         }
         return n;
     }
@@ -716,10 +735,7 @@ class CraftingSystem {
     deliverHaul(workshopId, agent) {
         const workshop = this.workshops.get(workshopId);
         if (!workshop || !agent || !agent.inventory) return 0;
-        const wanted = new Set();
-        for (const r of this.recipes.values()) {
-            for (const t of CraftingSystem.recipeInputTypes(r)) wanted.add(t);
-        }
+        const wanted = this._wantedInputTypes;
         let delivered = 0;
         for (const key of Object.keys(agent.inventory)) {
             if (!wanted.has(key)) continue;
@@ -931,6 +947,7 @@ class CraftingSystem {
     static deserialize(data, simulation) {
         const craftingSystem = new CraftingSystem(simulation);
         craftingSystem.recipes = new Map(data.recipes);
+        craftingSystem._rebuildRecipeCaches();
         craftingSystem.workshops = new Map();
         
         data.workshops.forEach(workshopData => {

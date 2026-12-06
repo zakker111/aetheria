@@ -1,6 +1,6 @@
 # 🌍 Aetheria — 2.5D Emergent Civilization & History Simulator
 
-[![Build & Tests](https://img.shields.io/badge/tests-34%2F34%20passing-brightgreen)](#-automated-test-suites)
+[![Build & Tests](https://img.shields.io/badge/tests-37%2F37%20passing-brightgreen)](#-automated-test-suites)
 [![React 19](https://img.shields.io/badge/React-19.3-blue)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.x-blue)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.x-purple)](https://vitejs.dev/)
@@ -54,6 +54,8 @@
 - **Disaster Relief Convoys & War Room Frontline Jump (Phase 20 · v1.21.0)**: Floods, earthquakes, and blizzards trigger humanitarian food/wood relief convoys and recovery settlers from friendly neighbors, Settlement Inspector shows active disaster-recovery status, and War Room adds direct frontline camera navigation.
 - **10-Epoch Human History, Governance Laws & Era Crises (Phase 21 · v1.22.0)**: Full 10-epoch progression (`Stone Age` → `Orbital & Space Age`) driven by Civic Growth + **Scholar Knowledge Points** with a toggleable `Scholar Focus` policy, 10 historical **Governments & 3-Slot Social Laws**, world-shaping **Era Crises** (`Great Plague`, `Famine`, `Succession Crisis`, `Blackout`, `Solar Flare`, etc.) with interactive countermeasures and TopBar alerts, Start Screen **Epoch 1–10 Bookmarks**, Chancellery **Epochs & Knowledge** and **State & Crises** tabs, Epoch 1–10 crafting chains (`clay_pottery` → `forge_fusion_core`), and automatic schema v1 → v2 legacy save migration.
 - **Frozen Lakes, Great-Structure Sabotage & City Chronicles (Phase 22 · v1.23.0)**: Inland **lakes freeze** in Winter/Blizzard into walkable ice while **rivers flow liquid** year-round; espionage operations can sabotage **Nuclear Silos, Deterrence Networks, Nuclear Plants, Wonders & Grand Monuments**; organic **City Growth** and 14 deterministic **Urban Events** drive rich town evolution; and every living or fallen town records an inspectable **Per-City History** showcased in the Chancellery **City Chronicles** ledger and Settlement Inspector.
+- **Weapon Classes, Formidable Armies, Lopsided Peace & Full-Engine Performance Sweep (Phase 23 · v1.24.0)**: Expanded tactical weaponry across **Bowmen/Archers, Pikemen, Cavalry/Knights, Shield Warriors, and Vanguard Warriors** with distinct damage, range, defense, speed, and counter multipliers; ensured kingdoms muster formidable attack warbands and garrison defenders while severely outmatched losers pursue honorable peace treaties; targeted **Nuclear Warheads** at clustered enemy housing districts and invading warbands to drive wartime escalation; and executed two deep full-engine performance sweeps across O(B) building/wonder/diplomacy/religion caches, Canvas 2D zoomed-out LOD & batched markers, and HUD snapshots while preserving 100% bit-exact determinism.
+- **Living World History, Named Wars, Multi-Gen Lineages, Great Figures & Game-Feel Polish (Phase 24 · v1.25.0)**: Added deterministic **Named Wars Archive** (`250` concluded wars with historical titles, years, nuclear tallies, and battle summaries), persistent `600`-entry **World Timeline Milestones**, dynamic **Multi-Generation Dynasty Pedigree Trees** (SVG lineage with zoom, consorts, usurpers, and Noble Dossier inspect), zero-RNG **Great Historical Figures** across 5 disciplines (*Monarch*, *General*, *Architect*, *Scholar*, *Prophet*), and an all-time **World Records** showcase inside Chancellery (`C`)—paired with cooldown-gated WebAudio event SFX, trauma camera shake, spatial-grid hover preview tooltips, and direct `Pause / 0.5x / 1x / 2x / 4x / 8x` speed controls.
 
 ### ⚓ Coastal, River & Bridge Engineering
 - **Great Lakes & Connected River Watersheds**: Procedural worlds carve expansive organic lakes (up to 28 tiles across) linked naturally high-to-low by meandering 2–4 tile wide rivers, flared lake inlets/outlets, highland feeder tributaries, and gentle riparian valley banks.
@@ -68,7 +70,7 @@
   - **Tier 0 (Focus)**: Full 60Hz cognitive steering and micro-movement for viewport-visible citizens.
   - **Tier 1 (Periphery)**: Sub-sampled updates every 3 ticks for nearby off-screen agents.
   - **Tier 2 (Macro)**: Lightweight demographic simulation every 12 ticks for distant wilderness wanderers.
-- **O(1) Spatial Partitioning**: Cell-based spatial hashing plus periodic ruined-building and depleted-resource pruning keeps older-age tick times well under **25ms per tick** (including 1,500+ agent stress tests).
+- **O(1) Spatial Partitioning & Cached Subsystems**: Cell-based spatial hashing, per-tick building/wonder/military/faith lookup caches, Canvas 2D zoomed-out architectural/resource LOD, and periodic ruined-building and depleted-resource pruning keep tick times fast and frame pacing smooth across large empires (including 1,500+ agent stress tests).
 
 ---
 
@@ -86,7 +88,7 @@
 | **Toggle Chronicle** | Click **Chronicle** in TopBar | Browse world history, declarations, and great deeds |
 | **Close Modal / Overlay** | `Escape` | Close open Chancellery or Guide modals |
 | **Pause / Resume** | `Spacebar` | Toggle simulation time pause |
-| **Speed Controls** | `0.5x`, `1x`, `2x`, `4x` buttons | Speed up or slow down the simulation clock |
+| **Speed Controls** | `⏸`, `0.5x`–`8x` buttons or `[` / `]` | Direct simulation clock pacing from Pause up to 8x blitz |
 | **Toggle 2.5D Mode** | Click `📐 2.5D View` button | Toggle between 2.5D Isometric and 2D Top-Down rendering |
 | **Cycle 3D Relief** | Click `⛰️ Relief` button | Cycle vertical elevation accentuation |
 
@@ -128,13 +130,13 @@ Open your browser and navigate to `http://localhost:3000`.
 
 ## 🧪 Automated Test Suites
 
-Aetheria maintains 34 comprehensive automated test suites enforcing 100% save/load determinism, the full 10-Epoch Human History progression, Scholar Knowledge, Governments & Laws, Era Crises, economic loops, living ecology, deeper structures, Lv 1–3 upgradable buildings, enduring heritage landmarks, continuous city expansion, historical agent lives, heirlooms, warfare rules, Atomic Deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and high-population performance:
+Aetheria maintains 37 comprehensive automated test suites enforcing 100% save/load determinism, the full 10-Epoch Human History progression, Scholar Knowledge, Governments & Laws, Era Crises, economic loops, living ecology, deeper structures, Lv 1–3 upgradable buildings, enduring heritage landmarks, continuous city expansion, historical agent lives, heirlooms, Named Wars, Milestone Timelines, Multi-Generation Lineages, Great Historical Figures, World Records, tactical weapon classes, formidable military mustering, lopsided peace treaties, Atomic Deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and high-population performance:
 
 ```bash
-# Run all 34 automated test suites (CI parity)
+# Run all 37 automated test suites (CI parity)
 npm test
 
-# Run fast verification & determinism tier (22 rapid suites)
+# Run fast verification & determinism tier (25 rapid suites)
 npm run test:fast
 
 # Run deep multi-thousand-tick endurance tier (12 suites)
@@ -186,6 +188,9 @@ npm run build
 | **Cultural Ledger & Wartime Refugee Sanctuary** | `tests/phase19_features.mjs` | Wartime third-party sanctuary resettlement, alliance/peace cooldown reset, and World Statistics cultural prestige & refugee flow telemetry |
 | **Disaster Relief Convoys & Recovery** | `tests/phase20_features.mjs` | Cataclysm impact tracking, allied food/wood disaster relief convoys, recovery settlers, inspector banners, and frontline HUD camera jump |
 | **10-Epoch History, Governance & Crises** | `tests/ten_epochs_history.mjs` | All 10 Epochs (Stone → Space), Scholar Knowledge dual-track progression, Governments & Social Laws, Era Crises & countermeasures, Epoch bookmarks, Epoch 9–10 units/buildings/recipes, and schema v1 → v2 save migration |
+| **Formidable Armies & Viability** | `tests/army_muster_viability.mjs` | Offensive/defensive force thresholds, balanced garrison mustering, and prevention of hopeless micro-skirmishes |
+| **Lopsided Peace, Nuclear Targeting & Weapons** | `tests/peace_nukes_weapons.mjs` | Lopsided war surrender/peace negotiation, nuclear targeting of enemy housing & attacking warbands, and tactical weapon class stats/counters |
+| **World History, Lineages & Great Figures** | `tests/phase24_history_and_feel.mjs` | Named Wars archive (>20 retained), persistent Milestones timeline & backfill, multi-gen lineage metadata, deterministic Great Figures & World Records, and determinism |
 
 ---
 
@@ -244,7 +249,7 @@ git push -u origin main
 │   │   ├── chronicleSystem.js  # Living historical chronicle and event logger
 │   │   └── religionSystem.js   # Beliefs, temples, missionaries, and inquisitions
 │   └── utils/             # Deterministic PRNG, math, spatial hashing & gzipped IndexedDB saveStorage.ts
-├── tests/                 # 34 automated regression & determinism test suites
+├── tests/                 # 37 automated regression & determinism test suites
 ├── index.html             # HTML5 entry point
 ├── package.json           # Scripts and dependencies
 └── vite.config.ts         # Vite bundler configuration (relative base for Pages)

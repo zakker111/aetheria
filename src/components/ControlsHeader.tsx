@@ -9,6 +9,7 @@ interface ControlsHeaderProps {
   onCycleHeight: () => void;
   onTogglePause: () => void;
   onCycleSpeed: () => void;
+  onSetSpeed?: (speed: number) => void;
   onCenterCamera: () => void;
   onNextBattle?: () => void;
   onSpawnResources: () => void;
@@ -25,6 +26,8 @@ interface ControlsHeaderProps {
   onToggleCivilization?: () => void;
   isMuted?: boolean;
   onToggleMute?: () => void;
+  shakeEnabled?: boolean;
+  onToggleShake?: () => void;
   warsCount?: number;
   treatiesCount?: number;
   scenario?: 'modern_nuclear' | 'warring';
@@ -35,6 +38,15 @@ interface ControlsHeaderProps {
 const baseBtn =
   'px-2.5 py-1 bg-slate-800 border border-slate-700 rounded-md text-slate-200 cursor-pointer text-[11.5px] font-medium min-h-[30px] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-slate-700';
 
+const SPEED_OPTIONS: Array<{ label: string; value: number; title: string }> = [
+  { label: '⏸', value: 0, title: 'Pause simulation (Space)' },
+  { label: '0.5x', value: 0.5, title: 'Half speed (0.5x)' },
+  { label: '1x', value: 1, title: 'Normal speed (1x)' },
+  { label: '2x', value: 2, title: 'Fast forward (2x)' },
+  { label: '4x', value: 4, title: 'Rapid history (4x)' },
+  { label: '8x', value: 8, title: 'Epoch blitz (8x)' },
+];
+
 export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
   is25D,
   heightScaleLabel,
@@ -44,6 +56,7 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
   onCycleHeight,
   onTogglePause,
   onCycleSpeed,
+  onSetSpeed,
   onCenterCamera,
   onNextBattle,
   onSpawnResources,
@@ -60,6 +73,8 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
   onToggleCivilization,
   isMuted = false,
   onToggleMute,
+  shakeEnabled = true,
+  onToggleShake,
   warsCount = 0,
   treatiesCount = 0,
   scenario = 'warring',
@@ -67,6 +82,7 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
   onReturnToMenu,
 }) => {
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const effectiveSpeed = isPaused ? 0 : speed;
 
   return (
     <div className="bg-slate-900/88 backdrop-blur-md border border-white/12 px-2.5 py-1.5 rounded-xl flex items-center justify-start md:justify-end gap-1.5 pointer-events-auto shadow-xl flex-wrap max-w-full">
@@ -86,13 +102,46 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
         ⛰️ {heightScaleLabel}
       </button>
 
-      <button className={baseBtn} onClick={onTogglePause}>
-        {isPaused ? '▶️ Play' : '⏸️ Pause'}
-      </button>
+      {onSetSpeed ? (
+        <div
+          className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800/95 p-0.5 gap-0.5 shrink-0"
+          role="group"
+          aria-label="Simulation speed"
+          title="Simulation Speed ([ / ] hotkeys, Space to Pause)"
+        >
+          {SPEED_OPTIONS.map((opt) => {
+            const active =
+              opt.value === 0 ? effectiveSpeed === 0 : Math.abs(effectiveSpeed - opt.value) < 0.01;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onSetSpeed(opt.value)}
+                title={opt.title}
+                className={`px-1.5 py-0.5 rounded text-[11px] font-semibold font-mono-tabular cursor-pointer transition-colors whitespace-nowrap shrink-0 min-h-[24px] ${
+                  active
+                    ? opt.value === 0
+                      ? 'bg-amber-500/25 text-amber-300 border border-amber-400/50'
+                      : 'bg-sky-500/28 text-sky-300 border border-sky-400/55'
+                    : 'text-slate-300 hover:bg-slate-700/80 border border-transparent'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <>
+          <button className={baseBtn} onClick={onTogglePause}>
+            {isPaused ? '▶️ Play' : '⏸️ Pause'}
+          </button>
 
-      <button className={baseBtn} onClick={onCycleSpeed}>
-        ⚡ Speed ({speed}x)
-      </button>
+          <button className={baseBtn} onClick={onCycleSpeed}>
+            ⚡ Speed ({speed}x)
+          </button>
+        </>
+      )}
 
       <button className={baseBtn} onClick={onCenterCamera} title="Center on civilization">
         🎯 Center
@@ -203,6 +252,18 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
           title={isMuted ? 'Sound Muted. Click to enable WebAudio SFX' : 'Sound Enabled. Click to mute'}
         >
           {isMuted ? '🔇 Muted' : '🔊 Sound'}
+        </button>
+      )}
+
+      {onToggleShake && (
+        <button
+          className={`${baseBtn} ${
+            shakeEnabled ? 'text-amber-300 border-amber-400/40' : 'text-slate-400 border-slate-700'
+          }`}
+          onClick={onToggleShake}
+          title={shakeEnabled ? 'Camera Impact Shake On. Click to disable' : 'Camera Impact Shake Off'}
+        >
+          {shakeEnabled ? '📳 Shake' : '📴 No Shake'}
         </button>
       )}
 

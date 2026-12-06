@@ -192,6 +192,7 @@ export function buildAgentDossier(sim, agent, overrides = {}) {
     buildingsBuilt: agent.buildingsBuilt || 0,
     builtStructures,
     heirloom: agent.heirloom ? { ...agent.heirloom } : null,
+    greatFigure: agent.greatFigure ? { ...agent.greatFigure } : null,
     x: agent.x,
     y: agent.y,
     traits: agent.personality ? { ...agent.personality } : {},
@@ -346,6 +347,7 @@ export function getHistoricalPeopleRoster(sim) {
         buildingsBuilt: a.buildingsBuilt || 0,
         legendaryWeapon: a.legendaryWeapon || null,
         heirloom: a.heirloom ? { ...a.heirloom } : null,
+        greatFigure: a.greatFigure ? { ...a.greatFigure } : null,
         biography: buildAgentBiography(sim, a, { alive: true, settlementName: sName, fullName }),
         x: a.x,
         y: a.y,
@@ -377,6 +379,7 @@ export function getHistoricalPeopleRoster(sim) {
         buildingsBuilt: d.buildingsBuilt || 0,
         legendaryWeapon: d.legendaryWeapon || null,
         heirloom: d.heirloom ? { ...d.heirloom } : null,
+        greatFigure: d.greatFigure ? { ...d.greatFigure } : null,
         biography: d.biography || buildAgentBiography(sim, d, { alive: false }),
         x: d.x ?? null,
         y: d.y ?? null,
@@ -524,5 +527,323 @@ export function getHistoricalPeopleRoster(sim) {
     )
     .slice(0, 24);
 
-  return { livingLegends, familyLines, fallenArchives };
+  const greatFiguresMap = new Map();
+  for (const a of livingAgents) {
+    if (!a.greatFigure) continue;
+    greatFiguresMap.set(a.id, {
+      id: a.id,
+      name: a.name,
+      fullName: formatAgentFullName(a),
+      alive: true,
+      age: Math.floor(a.age || 0),
+      settlementId: a.settlementId ?? null,
+      settlementName: settlementNameOf(a.settlementId),
+      ...a.greatFigure,
+      kills: a.kills || 0,
+      buildingsBuilt: a.buildingsBuilt || 0,
+      isMonarch: !!a.isMonarch,
+      x: a.x,
+      y: a.y
+    });
+  }
+  for (const d of fallenMap.values()) {
+    if (!d.greatFigure || greatFiguresMap.has(d.id)) continue;
+    greatFiguresMap.set(d.id, {
+      id: d.id,
+      name: d.name,
+      fullName: d.fullName || formatAgentFullName(d),
+      alive: false,
+      age: Math.floor(d.age || 0),
+      settlementId: d.settlementId ?? null,
+      settlementName: d.settlementName || "Wilds",
+      ...d.greatFigure,
+      kills: d.kills || 0,
+      buildingsBuilt: d.buildingsBuilt || 0,
+      isMonarch: !!d.isMonarch,
+      x: d.x ?? null,
+      y: d.y ?? null
+    });
+  }
+  const greatFigures = Array.from(greatFiguresMap.values())
+    .sort((a, b) => ((b.earnedTick || 0) - (a.earnedTick || 0)) || (a.id - b.id));
+
+  return { livingLegends, familyLines, fallenArchives, greatFigures };
+}
+
+/**
+ * Deterministic zero-RNG evaluator recognizing living Great Historical Figures across
+ * 5 disciplines: General, Architect, Scholar, Prophet, Monarch.
+ */
+export function evaluateGreatFigures(sim) {
+  if (!sim || !Array.isArray(sim.agents)) return [];
+  const tick = sim.clock?.tick ?? 0;
+  const year = Math.floor(tick / 400) + 1;
+  const newlyRecognized = [];
+
+  // Process in deterministic agent ID order
+  const living = sim.agents.filter((a) => a && a.alive && !a.greatFigure && !a.isExternalRaider);
+  living.sort((a, b) => a.id - b.id);
+
+  // Build quick lookup of completed landmark buildings per builder id
+  const landmarkByBuilder = new Map();
+  if (Array.isArray(sim.buildings)) {
+    for (const b of sim.buildings) {
+      if (!b || !b.complete || b.isRuined || b.builtByAgentId == null) continue;
+      const bt = b.buildingType || b.type || "";
+      const isLandmark = Boolean(b.isHeritage || String(bt).startsWith("monument_") || bt === "castle" || bt === "library" || bt === "academy");
+      if (isLandmark && !landmarkByBuilder.has(b.builtByAgentId)) {
+        landmarkByBuilder.set(b.builtByAgentId, b.customName || BUILDING_METADATA[bt]?.name || bt.replace(/_/g, " "));
+      }
+    }
+  }
+
+  for (const a of living) {
+    const s = a.settlementId != null ? sim.settlementSystem?.settlements?.get(a.settlementId) : null;
+    const sName = s?.name || "the Wilds";
+    const domAge = a.settlementId != null
+      ? sim.civilizationAgeSystem?.getSettlementAge?.(a.settlementId)?.age
+      : sim.civilizationAgeSystem?.getDominantAge?.();
+    const eraName = domAge?.name || "Stone Age";
+
+    let match = null;
+    const kills = a.kills || 0;
+    const battles = a.battlesFought || 0;
+    const built = a.buildingsBuilt || 0;
+    const landmarkName = landmarkByBuilder.get(a.id) || null;
+    const dynId = sim.dynastySystem?.agentDynastyMap?.get?.(a.id);
+    const dyn = dynId != null ? sim.dynastySystem?.dynasties?.get?.(dynId) : null;
+    const dynNode = dyn?.lineage?.find?.((n) => n.id === a.id);
+    const reignTicks = dynNode?.reignStart != null ? (tick - dynNode.reignStart) : 0;
+
+    if (a.isMonarch && (reignTicks >= 250 || (s?.stats?.battlesWon || 0) >= 1 || (a.age || 0) >= 48)) {
+      match = {
+        discipline: "Monarch",
+        title: `${dyn?.monarchTitle || "Sovereign"} ${a.name} the Great`,
+        greatWork: `Guided ${dyn?.name || sName} (${Math.max(1, Math.floor(reignTicks / 400) + 1)}y reign)`
+      };
+    } else if (kills >= 3 || (battles >= 4 && (a.veteranCampaigns || 0) >= 1) || Boolean(a.legendaryWeapon)) {
+      match = {
+        discipline: "General",
+        title: (kills >= 6 || a.legendaryWeapon) ? `Grand Marshal ${a.name}` : `War Captain ${a.name}`,
+        greatWork: a.legendaryWeapon
+          ? `Wielder of ${a.legendaryWeapon} (${kills} foes defeated)`
+          : `${kills} battlefield victories across ${Math.max(1, battles)} campaigns`
+      };
+    } else if (built >= 3 || landmarkName) {
+      match = {
+        discipline: "Architect",
+        title: landmarkName ? `Master Architect ${a.name}` : `Grand Builder ${a.name}`,
+        greatWork: landmarkName ? `Designed ${landmarkName}` : `Raised ${built} enduring civic landmarks`
+      };
+    } else if (a.job === "scholar" && ((a.skills?.crafting || 0) >= 2.2 || (a.age || 0) >= 34)) {
+      match = {
+        discipline: "Scholar",
+        title: `Grand Savant ${a.name}`,
+        greatWork: `Codex of ${sName} (${eraName})`
+      };
+    } else if ((a.job === "priest" || (a.religion?.faith || 0) >= 88) && (a.age || 0) >= 30 && (a.lifeHistory?.length || 0) >= 2) {
+      const beliefId = a.religion?.beliefId;
+      const creed = beliefId ? sim.religionSystem?.getCreed?.(beliefId) : null;
+      match = {
+        discipline: "Prophet",
+        title: `High Prophet ${a.name}`,
+        greatWork: `Revelations of ${creed?.name || `${sName} Faith`}`
+      };
+    }
+
+    if (!match) continue;
+
+    a.greatFigure = {
+      discipline: match.discipline,
+      title: match.title,
+      greatWork: match.greatWork,
+      earnedTick: tick,
+      earnedYear: year,
+      settlementId: a.settlementId ?? null,
+      settlementName: sName
+    };
+    if (typeof a.addLifeEvent === "function") {
+      a.addLifeEvent("GREAT_FIGURE", `Acclaimed ${match.discipline}: ${match.greatWork}`, tick, "⭐", true);
+    }
+    if (sim.eventBus) {
+      sim.eventBus.emit("GREAT_FIGURE_EMERGED", {
+        agentId: a.id,
+        name: formatAgentFullName(a),
+        discipline: match.discipline,
+        title: match.title,
+        greatWork: match.greatWork,
+        settlementId: a.settlementId ?? null,
+        settlementName: sName,
+        x: a.x,
+        y: a.y,
+        tick,
+        year
+      });
+    }
+    newlyRecognized.push({ id: a.id, ...a.greatFigure, name: formatAgentFullName(a) });
+  }
+
+  return newlyRecognized;
+}
+
+/**
+ * Computes read-only World Records hall-of-fame & historical summary metrics.
+ * Deterministic: zero RNG draws.
+ */
+export function getWorldHistoryAndRecords(sim) {
+  const tick = sim?.clock?.tick ?? 0;
+  const year = Math.floor(tick / 400) + 1;
+  const activeWars = sim?.diplomacySystem?.activeWars || [];
+  const warHistory = sim?.diplomacySystem?.warHistory || [];
+  const allWars = [...activeWars, ...warHistory];
+
+  let deadliestWar = null;
+  let deadliestCas = -1;
+  let bloodiestBattle = null;
+  let bloodiestCas = -1;
+
+  for (const w of allWars) {
+    if (!w) continue;
+    const totalDead = (w.casualties?.[w.attackerId] || 0) + (w.casualties?.[w.defenderId] || 0);
+    if (totalDead > deadliestCas) {
+      deadliestCas = totalDead;
+      deadliestWar = {
+        id: w.id,
+        title: w.title || `${w.attackerName}–${w.defenderName} War`,
+        casualties: totalDead,
+        startYear: w.startYear ?? (Math.floor((w.startTick || 0) / 400) + 1),
+        endYear: w.active ? null : (w.endYear ?? (Math.floor((w.endTick || w.startTick || 0) / 400) + 1)),
+        active: Boolean(w.active),
+        eraName: w.eraName || "Stone Age",
+        nuclearStrikesCount: w.nuclearStrikesCount || 0
+      };
+    }
+    for (const b of (w.battles || [])) {
+      if (!b) continue;
+      const bCas = b.casualties || 0;
+      if (bCas > bloodiestCas) {
+        bloodiestCas = bCas;
+        bloodiestBattle = {
+          name: b.name || "Battlefield Clash",
+          casualties: bCas,
+          warTitle: w.title || `${w.attackerName}–${w.defenderName} War`,
+          year: Math.floor((b.tick || 0) / 400) + 1,
+          x: b.x ?? null,
+          y: b.y ?? null
+        };
+      }
+    }
+  }
+
+  let longestReigningMonarch = null;
+  let longestReignTicks = -1;
+  let mostStoriedHouse = null;
+  let bestHouseScore = -1;
+
+  if (sim?.dynastySystem?.dynasties) {
+    for (const d of sim.dynastySystem.dynasties.values()) {
+      if (!d) continue;
+      const lineage = Array.isArray(d.lineage) ? d.lineage : [];
+      const hScore = lineage.length * 100 + Math.round(d.prestige || 0);
+      if (hScore > bestHouseScore) {
+        bestHouseScore = hScore;
+        mostStoriedHouse = {
+          id: d.id,
+          name: d.name,
+          settlementName: d.settlementName,
+          membersCount: lineage.length,
+          prestige: Math.round(d.prestige || 0),
+          sigil: d.coatOfArms?.symbol || "👑"
+        };
+      }
+      for (const n of lineage) {
+        if (!n || n.reignStart == null) continue;
+        const endT = n.reignEnd ?? (n.alive ? tick : (n.deathTick ?? tick));
+        const span = Math.max(0, endT - n.reignStart);
+        if (span > longestReignTicks) {
+          longestReignTicks = span;
+          longestReigningMonarch = {
+            id: n.id,
+            name: n.title || n.name,
+            dynastyName: d.name,
+            settlementName: d.settlementName,
+            reignTicks: span,
+            reignYears: Math.max(1, Math.round((span / 400) * 10) / 10),
+            alive: Boolean(n.alive)
+          };
+        }
+      }
+    }
+  }
+
+  let oldestMonument = null;
+  let oldestTick = Infinity;
+  if (Array.isArray(sim?.buildings)) {
+    for (const b of sim.buildings) {
+      if (!b || b.isRuined || !b.complete) continue;
+      const bt = b.buildingType || b.type || "";
+      if (!b.isHeritage && !String(bt).startsWith("monument_") && bt !== "castle") continue;
+      const btTick = b.builtTick ?? ((b.builtYear ? (b.builtYear - 1) * 400 : tick));
+      if (btTick < oldestTick) {
+        oldestTick = btTick;
+        const sName = b.settlementId != null ? (sim.settlementSystem?.settlements?.get(b.settlementId)?.name || "Wilds") : "Wilds";
+        oldestMonument = {
+          id: b.id,
+          name: b.customName || BUILDING_METADATA[bt]?.name || bt.replace(/_/g, " "),
+          settlementName: sName,
+          builtYear: b.builtYear ?? (Math.floor(btTick / 400) + 1),
+          x: b.x,
+          y: b.y
+        };
+      }
+    }
+  }
+
+  let largestMetropolis = null;
+  let maxPop = -1;
+  if (sim?.settlementSystem?.settlements) {
+    for (const s of sim.settlementSystem.settlements.values()) {
+      if (!s) continue;
+      const peak = Math.max(s.population || s.agentIds?.size || 0, s.stats?.peakPopulation || 0);
+      if (peak > maxPop) {
+        maxPop = peak;
+        largestMetropolis = {
+          id: s.id,
+          name: s.name,
+          tier: s.tier || "Village",
+          population: peak,
+          ruined: Boolean(s.ruined),
+          x: s.center?.x ?? null,
+          y: s.center?.y ?? null
+        };
+      }
+    }
+  }
+
+  const roster = getHistoricalPeopleRoster(sim);
+  const greatFigures = roster.greatFigures || [];
+  const greatestFigure = greatFigures.length > 0
+    ? greatFigures.reduce((best, f) => {
+        const fScore = (f.kills || 0) * 10 + (f.buildingsBuilt || 0) * 12 + (f.isMonarch ? 40 : 0) + (f.age || 0);
+        const bScore = (best.kills || 0) * 10 + (best.buildingsBuilt || 0) * 12 + (best.isMonarch ? 40 : 0) + (best.age || 0);
+        return fScore > bScore ? f : best;
+      }, greatFigures[0])
+    : null;
+
+  return {
+    tick,
+    year,
+    totalMilestones: sim?.chronicleSystem?.milestones?.length || 0,
+    totalWars: allWars.length,
+    records: {
+      deadliestWar,
+      bloodiestBattle,
+      longestReigningMonarch,
+      oldestMonument,
+      largestMetropolis,
+      mostStoriedHouse,
+      greatestFigure
+    },
+    greatFigures
+  };
 }

@@ -161,8 +161,13 @@ export function deserializeSimulation(SimulationClass, data) {
     sim.world.skullMonuments = Array.isArray(data.world.skullMonuments) ? data.world.skullMonuments.map((m) => ({ ...m })) : [];
     sim.world.nextMonumentId = data.world.nextMonumentId || (sim.world.skullMonuments.length + 1);
     sim.world._radiationActive = sim.world.radiationTiles.some((v) => v > 0);
+    sim.world._radMinX = undefined;
+    sim.world._radActiveCount = -1;
     sim.world._scorchedActive = sim.world.scorchedTiles.some((v) => v > 0);
+    sim.world._scorchMinX = undefined;
+    sim.world._fireMinX = undefined;
     sim.world.bridgeTiles = new Uint8Array(data.world.bridgeTiles || new Uint8Array(sim.world.width * sim.world.height));
+    sim.world._bridgeActive = sim.world.bridgeTiles.some((v) => v > 0);
     if (Array.isArray(data.world.lakeTiles)) {
       sim.world.lakeTiles = new Uint8Array(data.world.lakeTiles);
     } else {
@@ -177,6 +182,7 @@ export function deserializeSimulation(SimulationClass, data) {
     sim._fireActive = data.fireActive !== undefined ? data.fireActive : (sim.world.countFires() > 0);
     sim.burningTileCount = data.burningTileCount !== undefined ? data.burningTileCount : sim.world.countFires();
   }
+  sim._invalidateBuildingCache?.();
 
   for (const resourceData of data.resources) {
     const resource = Resource.deserialize(resourceData, sim.idGen);
@@ -286,6 +292,14 @@ export function deserializeSimulation(SimulationClass, data) {
     sim.warfareSystem.combatEffects = Array.isArray(data.warfare.combatEffects)
       ? data.warfare.combatEffects.map((e) => ({ ...e }))
       : [];
+    let hasExt = false;
+    for (const wb of sim.warfareSystem.warbands.values()) {
+      if (wb && wb.active && wb.state !== "destroyed" && wb.isExternalRaid) {
+        hasExt = true;
+        break;
+      }
+    }
+    sim.warfareSystem._hasExternalRaid = hasExt;
   }
 
   if (data.career && Array.isArray(data.career.jobChangeCount)) {

@@ -7,6 +7,21 @@ export function render25DFortification(r, seg, screen) {
   const ctx = r.ctx;
   const zoom = r.camera.zoom;
   const bs = Math.max(5, zoom * 0.96);
+
+  if (zoom < 6.5) {
+    if (seg.state === "breach" || seg.hp <= 0) {
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(screen.x - bs * 0.4, screen.y - bs * 0.22, bs * 0.8, bs * 0.22);
+      return;
+    }
+    const wH = seg.tierKey === "bastion" ? bs * 1.05 : seg.tierKey === "palisade" ? bs * 0.82 : bs * 0.9;
+    ctx.fillStyle = seg.kind === "gate" ? "#92400e" : seg.tierKey === "palisade" ? "#78350f" : seg.tierKey === "bastion" ? "#334155" : "#475569";
+    ctx.fillRect(screen.x - bs * 0.48, screen.y - wH, bs * 0.96, wH);
+    ctx.fillStyle = seg.tierKey === "palisade" ? "#92400e" : "#94a3b8";
+    ctx.fillRect(screen.x - bs * 0.48, screen.y - wH, bs * 0.96, bs * 0.18);
+    return;
+  }
+
   const now = r._frameNow;
 
   if (seg.state === "breach" || seg.hp <= 0) {
@@ -24,7 +39,7 @@ export function render25DFortification(r, seg, screen) {
     ctx.fillRect(screen.x + bs * 0.05, screen.y + bs * 0.02, bs * 0.14, bs * 0.1);
 
     const dustPhase = (now * 0.002 + (seg.id || 0) * 0.37) % 1;
-    ctx.fillStyle = `rgba(148, 163, 184, ${(0.35 * (1 - dustPhase)).toFixed(2)})`;
+    ctx.fillStyle = `rgba(148, 163, 184, ${(Math.round(0.35 * (1 - dustPhase) * 20) * 0.05).toFixed(2)})`;
     ctx.beginPath();
     ctx.arc(screen.x, screen.y - bs * 0.25 - dustPhase * 8, 2 + dustPhase * 3.5, 0, Math.PI * 2);
     ctx.fill();
@@ -399,16 +414,36 @@ export function render25DBuilding(r, b, screen, elev) {
   const type = b.buildingType || b.type || "house";
   const isMonument = Boolean(b.isHeritage || String(type).startsWith("monument_"));
   const bs = Math.max(6, zoom * (isMonument ? 1.55 : type === "castle" ? 1.4 : type === "tower" ? 1.0 : 0.9));
-  const now = r._frameNow;
+  const isRuined = Boolean(b.isRuined || (b.health !== undefined && b.health <= 0) || type === "ruin");
 
-  ctx.save();
+  if (zoom < 6.5) {
+    if (isRuined) {
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(screen.x - bs * 0.45, screen.y - bs * 0.32, bs * 0.9, bs * 0.32);
+      return;
+    }
+    const wallH = isMonument ? bs * 1.1 : type === "castle" || type === "tower" || type === "church" ? bs * 1.15 : bs * 0.72;
+    ctx.fillStyle = type === "farm" ? "#b45309" : type === "house" ? "#92400e" : type === "temple" || type === "academy" || type === "library" ? "#e2e8f0" : type === "factory" ? "#7c2d12" : type === "nuclear_plant" ? "#94a3b8" : type === "missile_silo" ? "#334155" : isMonument ? "#d97706" : "#64748b";
+    ctx.fillRect(screen.x - bs * 0.48, screen.y - wallH, bs * 0.96, wallH);
+    ctx.fillStyle = type === "farm" ? "#dc2626" : type === "house" ? "#d97706" : type === "temple" || type === "bank" ? "#f59e0b" : type === "church" || type === "workshop" ? "#475569" : type === "missile_silo" ? "#ef4444" : isMonument ? "#fde047" : "#94a3b8";
+    ctx.fillRect(screen.x - bs * 0.52, screen.y - wallH - bs * 0.22, bs * 1.04, bs * 0.24);
+    if (b.constructionProgress !== undefined && b.constructionProgress < 100) {
+      const p = b.constructionProgress / 100;
+      const barW = bs * 1.1;
+      ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+      ctx.fillRect(screen.x - barW / 2, screen.y - bs * 1.4, barW, 3);
+      ctx.fillStyle = "#22c55e";
+      ctx.fillRect(screen.x - barW / 2, screen.y - bs * 1.4, barW * p, 3);
+    }
+    return;
+  }
+
+  const now = r._frameNow;
 
   ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
   ctx.beginPath();
   ctx.ellipse(screen.x, screen.y + bs * 0.15, bs * 0.8, bs * 0.4, 0, 0, Math.PI * 2);
   ctx.fill();
-
-  const isRuined = Boolean(b.isRuined || (b.health !== undefined && b.health <= 0) || type === "ruin");
 
   if (isRuined) {
     const wallH = bs * 0.45;
@@ -447,13 +482,13 @@ export function render25DBuilding(r, b, screen, elev) {
 
     if (isFresh) {
       const emberFlicker = 0.5 + 0.5 * Math.sin(now * 0.01 + (b.id || 0));
-      ctx.fillStyle = `rgba(239, 68, 68, ${0.4 + emberFlicker * 0.5})`;
+      ctx.fillStyle = `rgba(239, 68, 68, ${(Math.round((0.4 + emberFlicker * 0.5) * 20) * 0.05).toFixed(2)})`;
       ctx.beginPath();
       ctx.arc(screen.x, screen.y - wallH * 0.1, Math.max(2, bs * 0.15), 0, Math.PI * 2);
       ctx.fill();
 
       const smokeOffset = ((now * 0.002 + (b.id || 0) * 0.3) % 1);
-      ctx.fillStyle = `rgba(100, 100, 100, ${0.35 * (1 - smokeOffset)})`;
+      ctx.fillStyle = `rgba(100, 100, 100, ${(Math.round(0.35 * (1 - smokeOffset) * 20) * 0.05).toFixed(2)})`;
       ctx.beginPath();
       ctx.arc(screen.x + Math.sin(now * 0.004) * 3, screen.y - wallH - smokeOffset * 14, 2 + smokeOffset * 5, 0, Math.PI * 2);
       ctx.fill();
@@ -469,7 +504,6 @@ export function render25DBuilding(r, b, screen, elev) {
       ctx.fill();
     }
 
-    ctx.restore();
     return;
   }
 
@@ -1252,13 +1286,14 @@ export function render25DBuilding(r, b, screen, elev) {
     ctx.closePath();
     ctx.fill();
 
-    const sunGrad = ctx.createRadialGradient(screen.x, apexY - bs * 0.2, 2, screen.x, apexY - bs * 0.2, bs * 0.7 + glow);
-    sunGrad.addColorStop(0, "rgba(253, 224, 71, 0.7)");
-    sunGrad.addColorStop(0.5, "rgba(245, 158, 11, 0.3)");
-    sunGrad.addColorStop(1, "rgba(245, 158, 11, 0)");
-    ctx.fillStyle = sunGrad;
+    const sunR = bs * 0.7 + glow;
+    ctx.fillStyle = "rgba(245, 158, 11, 0.22)";
     ctx.beginPath();
-    ctx.arc(screen.x, apexY - bs * 0.2, bs * 0.7 + glow, 0, Math.PI * 2);
+    ctx.arc(screen.x, apexY - bs * 0.2, sunR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(253, 224, 71, 0.55)";
+    ctx.beginPath();
+    ctx.arc(screen.x, apexY - bs * 0.2, sunR * 0.52, 0, Math.PI * 2);
     ctx.fill();
   } else if (type === "monument_colosseum") {
     const cW = bs * 1.5;
@@ -1345,17 +1380,18 @@ export function render25DBuilding(r, b, screen, elev) {
     ctx.fill();
 
     const orbPulse = Math.sin(now * 0.008) * 3;
-    const orbGrad = ctx.createRadialGradient(
-      screen.x, screen.y - oH - bs * 0.45 + orbPulse, 2,
-      screen.x, screen.y - oH - bs * 0.45 + orbPulse, bs * 0.4
-    );
-    orbGrad.addColorStop(0, "#ffffff");
-    orbGrad.addColorStop(0.3, "#38bdf8");
-    orbGrad.addColorStop(0.8, "rgba(56, 189, 248, 0.4)");
-    orbGrad.addColorStop(1, "rgba(56, 189, 248, 0)");
-    ctx.fillStyle = orbGrad;
+    const orbY = screen.y - oH - bs * 0.45 + orbPulse;
+    ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
     ctx.beginPath();
-    ctx.arc(screen.x, screen.y - oH - bs * 0.45 + orbPulse, bs * 0.4, 0, Math.PI * 2);
+    ctx.arc(screen.x, orbY, bs * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.arc(screen.x, orbY, bs * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(screen.x, orbY, Math.max(1.5, bs * 0.1), 0, Math.PI * 2);
     ctx.fill();
   } else if (type === "monument_citadel") {
     const cW = bs * 1.48;
@@ -1593,6 +1629,8 @@ export function render25DBuilding(r, b, screen, elev) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(badgeLabel, screen.x, badgeY - 1);
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
   } else if ((b.level || 1) >= 2 && zoom >= 9) {
     const lvl = b.level || 1;
     const badgeColor = lvl >= 3 ? "#fbbf24" : "#38bdf8";
@@ -1608,9 +1646,9 @@ export function render25DBuilding(r, b, screen, elev) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(label, screen.x, badgeY - 1);
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
   }
-
-  ctx.restore();
 }
 
 /**
@@ -1645,13 +1683,13 @@ export function render25DSettlementCenter(r, s, screen, elev) {
   ctx.ellipse(screen.x, screen.y, fireRadius * 0.85, fireRadius * 0.42, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const glowGrad = ctx.createRadialGradient(screen.x, screen.y, 2, screen.x, screen.y, rad * 1.8);
-  glowGrad.addColorStop(0, "rgba(251, 146, 60, 0.42)");
-  glowGrad.addColorStop(0.5, "rgba(234, 88, 12, 0.18)");
-  glowGrad.addColorStop(1, "rgba(234, 88, 12, 0)");
-  ctx.fillStyle = glowGrad;
+  ctx.fillStyle = "rgba(234, 88, 12, 0.16)";
   ctx.beginPath();
-  ctx.arc(screen.x, screen.y, rad * 1.8, 0, Math.PI * 2);
+  ctx.arc(screen.x, screen.y, rad * 1.65, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "rgba(251, 146, 60, 0.34)";
+  ctx.beginPath();
+  ctx.arc(screen.x, screen.y, rad * 0.9, 0, Math.PI * 2);
   ctx.fill();
 
   const flicker1 = Math.sin(now * 0.012 + (s.id || 0)) * (fireRadius * 0.15);

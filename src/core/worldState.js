@@ -76,9 +76,14 @@ export class WorldState {
     this._scanCache = new Map();
     this._scanBucketCache = new Map();
     this._agentScanCache = new Map();
+    this._resourceScanCache = new Map();
     this._scanEpoch = 0;
     this._blockCols = Math.ceil(width / 4);
-    this._blockCounts = new Uint16Array(this._blockCols * Math.ceil(height / 4));
+    const numBlocks = this._blockCols * Math.ceil(height / 4);
+    this._blockCounts = new Uint16Array(numBlocks);
+    this._agentBlockCounts = new Uint16Array(numBlocks);
+    this._resBlockCounts = new Uint16Array(numBlocks);
+    this._radActiveCount = -1;
     // Sim clock is wired by Simulation after construction; used only to bound
     // cache growth across ticks (stale-by-epoch entries are pruned, never read).
     this.clock = null;
@@ -959,7 +964,7 @@ export class WorldState {
   isWalkable(x, y) {
     if (x < 0 || x >= this.width || y < 0 || y >= this.height) return false;
     const idx = y * this.width + x;
-    if (this.bridgeTiles && this.bridgeTiles[idx] === 1) return true;
+    if (this._bridgeActive && this.bridgeTiles && this.bridgeTiles[idx] === 1) return true;
     const b = this.biome[idx];
     if (b === undefined) return false;
     if (b === 'mountain' || b === 'water' || b === 'deep_water') return false;
@@ -1077,6 +1082,15 @@ export class WorldState {
     if (this.scorchedTiles) {
       this.scorchedTiles[idx] = Math.min(255, (this.scorchedTiles[idx] || 0) + 120);
       this._scorchedActive = true;
+      if (this._scorchMinX === undefined || this._scorchMaxX < this._scorchMinX) {
+        this._scorchMinX = fx; this._scorchMaxX = fx;
+        this._scorchMinY = fy; this._scorchMaxY = fy;
+      } else {
+        if (fx < this._scorchMinX) this._scorchMinX = fx;
+        if (fx > this._scorchMaxX) this._scorchMaxX = fx;
+        if (fy < this._scorchMinY) this._scorchMinY = fy;
+        if (fy > this._scorchMaxY) this._scorchMaxY = fy;
+      }
     }
     if (this._fireMinX === undefined || this._fireMaxX === undefined || this._fireMaxX < this._fireMinX) {
       this._fireMinX = fx;
@@ -1101,10 +1115,22 @@ export class WorldState {
 
   scorchTile(x, y, amount = 100) {
     if (x < 0 || x >= this.width || y < 0 || y >= this.height) return;
-    const idx = y * this.width + x;
+    const fx = x | 0, fy = y | 0;
+    const idx = fy * this.width + fx;
     if (this.scorchedTiles) {
       this.scorchedTiles[idx] = Math.min(255, (this.scorchedTiles[idx] || 0) + amount);
-      if (this.scorchedTiles[idx] > 0) this._scorchedActive = true;
+      if (this.scorchedTiles[idx] > 0) {
+        this._scorchedActive = true;
+        if (this._scorchMinX === undefined || this._scorchMaxX < this._scorchMinX) {
+          this._scorchMinX = fx; this._scorchMaxX = fx;
+          this._scorchMinY = fy; this._scorchMaxY = fy;
+        } else {
+          if (fx < this._scorchMinX) this._scorchMinX = fx;
+          if (fx > this._scorchMaxX) this._scorchMaxX = fx;
+          if (fy < this._scorchMinY) this._scorchMinY = fy;
+          if (fy > this._scorchMaxY) this._scorchMaxY = fy;
+        }
+      }
     }
   }
 
@@ -1147,9 +1173,21 @@ export class WorldState {
         const falloff = Math.max(0.25, 1 - (dist / (r + 0.5)));
         const val = Math.round(intensity * falloff);
         this.radiationTiles[idx] = Math.min(255, Math.max(this.radiationTiles[idx] || 0, val));
+        if (val > 0) {
+          if (this._radMinX === undefined || this._radMaxX < this._radMinX) {
+            this._radMinX = tx; this._radMaxX = tx;
+            this._radMinY = ty; this._radMaxY = ty;
+          } else {
+            if (tx < this._radMinX) this._radMinX = tx;
+            if (tx > this._radMaxX) this._radMaxX = tx;
+            if (ty < this._radMinY) this._radMinY = ty;
+            if (ty > this._radMaxY) this._radMaxY = ty;
+          }
+        }
       }
     }
     this._radiationActive = true;
+    this._radActiveCount = -1;
   }
 
   addSkullMonument(name, x, y, casualties = 1, kind = 'battle', tick = 0) {
@@ -1302,6 +1340,10 @@ export class WorldState {
       }
     }
     const newBurnDuration = isDrought ? 22 : 16;
+    let sMinX = this._scorchMinX !== undefined ? this._scorchMinX : w;
+    let sMaxX = this._scorchMaxX !== undefined ? this._scorchMaxX : -1;
+    let sMinY = this._scorchMinY !== undefined ? this._scorchMinY : h;
+    let sMaxY = this._scorchMaxY !== undefined ? this._scorchMaxY : -1;
     for (let i = 0; i < candCount && burning < MAX_BURNING; i++) {
       const nidx = cand[i];
       if (ft[nidx] <= 0) {
@@ -1312,7 +1354,13 @@ export class WorldState {
         if (nx > fMaxX) fMaxX = nx;
         if (ny < fMinY) fMinY = ny;
         if (ny > fMaxY) fMaxY = ny;
-        if (st) st[nidx] = Math.min(255, (st[nidx] || 0) + 90);
+        if (st) {
+          st[nidx] = Math.min(255, (st[nidx] || 0) + 90);
+          if (nx < sMinX) sMinX = nx;
+          if (nx > sMaxX) sMaxX = nx;
+          if (ny < sMinY) sMinY = ny;
+          if (ny > sMaxY) sMaxY = ny;
+        }
         burning++;
       }
     }
@@ -1320,7 +1368,13 @@ export class WorldState {
     this._fireMaxX = fMaxX;
     this._fireMinY = fMinY;
     this._fireMaxY = fMaxY;
-    if (burning > 0 && st) this._scorchedActive = true;
+    if (burning > 0 && st) {
+      this._scorchedActive = true;
+      this._scorchMinX = Math.min(sMinX, fMinX);
+      this._scorchMaxX = Math.max(sMaxX, fMaxX);
+      this._scorchMinY = Math.min(sMinY, fMinY);
+      this._scorchMaxY = Math.max(sMaxY, fMaxY);
+    }
     return burning;
   }
 
@@ -1330,7 +1384,7 @@ export class WorldState {
    */
   updateScorchRecovery(tick) {
     const st = this.scorchedTiles;
-    if (!st) {
+    if (!st || !this._scorchedActive) {
       this._scorchedActive = false;
       return 0;
     }
@@ -1340,21 +1394,45 @@ export class WorldState {
     const interval = isWet ? 8 : isDrought ? 24 : 12;
     if ((tick % interval) !== 0) return -1;
 
+    const w = this.width, h = this.height;
     const ft = this.fireTiles;
     const rt = this.radiationTiles;
     const step = isWet ? 3 : 1;
+    const scanMinX = this._scorchMinX !== undefined ? Math.max(0, this._scorchMinX) : 0;
+    const scanMaxX = this._scorchMaxX !== undefined ? Math.min(w - 1, this._scorchMaxX) : w - 1;
+    const scanMinY = this._scorchMinY !== undefined ? Math.max(0, this._scorchMinY) : 0;
+    const scanMaxY = this._scorchMaxY !== undefined ? Math.min(h - 1, this._scorchMaxY) : h - 1;
+    let nMinX = w, nMaxX = -1, nMinY = h, nMaxY = -1;
     let active = 0;
-    for (let i = 0; i < st.length; i++) {
-      const val = st[i];
-      if (val <= 0) continue;
-      if ((ft && ft[i] > 0) || (rt && rt[i] > 40)) {
-        active++;
-        continue;
+    for (let y = scanMinY; y <= scanMaxY; y++) {
+      const row = y * w;
+      for (let x = scanMinX; x <= scanMaxX; x++) {
+        const i = row + x;
+        const val = st[i];
+        if (val <= 0) continue;
+        if ((ft && ft[i] > 0) || (rt && rt[i] > 40)) {
+          active++;
+          if (x < nMinX) nMinX = x;
+          if (x > nMaxX) nMaxX = x;
+          if (y < nMinY) nMinY = y;
+          if (y > nMaxY) nMaxY = y;
+          continue;
+        }
+        const next = Math.max(0, val - step);
+        st[i] = next;
+        if (next > 0) {
+          active++;
+          if (x < nMinX) nMinX = x;
+          if (x > nMaxX) nMaxX = x;
+          if (y < nMinY) nMinY = y;
+          if (y > nMaxY) nMaxY = y;
+        }
       }
-      const next = Math.max(0, val - step);
-      st[i] = next;
-      if (next > 0) active++;
     }
+    this._scorchMinX = nMinX;
+    this._scorchMaxX = nMaxX;
+    this._scorchMinY = nMinY;
+    this._scorchMaxY = nMaxY;
     this._scorchedActive = active > 0;
     return active;
   }
@@ -1383,20 +1461,49 @@ export class WorldState {
    * Advance nuclear fallout decay deterministically. Returns active irradiated tile count.
    */
   updateRadiation(tick) {
-    if (!this.radiationTiles) return 0;
+    if (!this.radiationTiles || !this._radiationActive) {
+      this._radActiveCount = 0;
+      return 0;
+    }
     const weather = this.simulation?.weatherSystem?.currentWeather?.type || this.simulation?.weatherSystem?.currentWeather || 'clear';
     const isWet = weather === 'rain' || weather === 'storm';
     const decayNow = isWet ? (tick % 2 === 0) : (tick % 4 === 0);
+    if (!decayNow && this._radActiveCount >= 0) {
+      return this._radActiveCount;
+    }
+    const w = this.width, h = this.height;
     const rt = this.radiationTiles;
+    const scanMinX = this._radMinX !== undefined ? Math.max(0, this._radMinX) : 0;
+    const scanMaxX = this._radMaxX !== undefined ? Math.min(w - 1, this._radMaxX) : w - 1;
+    const scanMinY = this._radMinY !== undefined ? Math.max(0, this._radMinY) : 0;
+    const scanMaxY = this._radMaxY !== undefined ? Math.min(h - 1, this._radMaxY) : h - 1;
+    let rMinX = w, rMaxX = -1, rMinY = h, rMaxY = -1;
     let active = 0;
-    for (let i = 0; i < rt.length; i++) {
-      if (rt[i] > 0) {
-        if (decayNow) {
-          rt[i] = Math.max(0, rt[i] - 1);
+    for (let y = scanMinY; y <= scanMaxY; y++) {
+      const row = y * w;
+      for (let x = scanMinX; x <= scanMaxX; x++) {
+        const i = row + x;
+        let v = rt[i];
+        if (v > 0) {
+          if (decayNow) {
+            v = v - 1;
+            rt[i] = v;
+          }
+          if (v > 0) {
+            active++;
+            if (x < rMinX) rMinX = x;
+            if (x > rMaxX) rMaxX = x;
+            if (y < rMinY) rMinY = y;
+            if (y > rMaxY) rMaxY = y;
+          }
         }
-        if (rt[i] > 0) active++;
       }
     }
+    this._radMinX = rMinX;
+    this._radMaxX = rMaxX;
+    this._radMinY = rMinY;
+    this._radMaxY = rMaxY;
+    this._radActiveCount = active;
     this._radiationActive = active > 0;
     return active;
   }
@@ -1474,10 +1581,13 @@ export class WorldState {
     }
     cell.push(entity);
     cell._sorted = false;
-    this._blockCounts[(fy >> 2) * this._blockCols + (fx >> 2)]++;
+    const bIdx = (fy >> 2) * this._blockCols + (fx >> 2);
+    this._blockCounts[bIdx]++;
     // Track registration cell so updateMovedAgents() can relocate the entry
     // without scanning. Must stay in sync with every add/remove path.
     if (entity) {
+      if (entity.type === 'agent') this._agentBlockCounts[bIdx]++;
+      else if (entity.type === 'resource') this._resBlockCounts[bIdx]++;
       entity._sx = fx;
       entity._sy = fy;
     }
@@ -1501,6 +1611,10 @@ export class WorldState {
       cell._sorted = false; // conservative: removal invalidates stamped order
       const bIdx = (fy >> 2) * this._blockCols + (fx >> 2);
       if (this._blockCounts[bIdx] > 0) this._blockCounts[bIdx]--;
+      if (entity) {
+        if (entity.type === 'agent' && this._agentBlockCounts[bIdx] > 0) this._agentBlockCounts[bIdx]--;
+        else if (entity.type === 'resource' && this._resBlockCounts[bIdx] > 0) this._resBlockCounts[bIdx]--;
+      }
     }
     if (cell.length === 0) {
       this.spatialGrid[key] = undefined;
@@ -1543,6 +1657,8 @@ export class WorldState {
     this.spatialIndex.clear();
     this.spatialGrid.fill(undefined);
     this._blockCounts.fill(0);
+    this._agentBlockCounts.fill(0);
+    this._resBlockCounts.fill(0);
     for (const agent of agents) {
       if (agent.alive !== false) this.addToSpatialIndex(Math.floor(agent.x), Math.floor(agent.y), agent);
     }
@@ -1734,7 +1850,7 @@ export class WorldState {
       const rSq = r * r;
       const w = this.width;
       const grid = this.spatialGrid;
-      const bCounts = this._blockCounts;
+      const aCounts = this._agentBlockCounts;
       const bCols = this._blockCols;
       const minBy = minY >> 2, maxBy = maxY >> 2;
       const minBx = minX >> 2, maxBx = maxX >> 2;
@@ -1744,7 +1860,7 @@ export class WorldState {
         const yStart = Math.max(minY, by << 2);
         const yEnd = Math.min(maxY, (by << 2) + 3);
         for (let bx = minBx; bx <= maxBx; bx++) {
-          if (bCounts[bRowOffset + bx] === 0) continue;
+          if (aCounts[bRowOffset + bx] === 0) continue;
           const xStart = Math.max(minX, bx << 2);
           const xEnd = Math.min(maxX, (bx << 2) + 3);
           for (let cy = yStart; cy <= yEnd; cy++) {
@@ -1772,11 +1888,75 @@ export class WorldState {
     return agents;
   }
 
+  _getResourceScan(x, y, r) {
+    const key = ((y * this.width + x) << 6) | (r & 63);
+    let resources = this._resourceScanCache.get(key);
+    if (resources !== undefined) return resources;
+
+    const cachedBucket = this._scanBucketCache.get(key);
+    if (cachedBucket !== undefined) {
+      this._resourceScanCache.set(key, cachedBucket.resources);
+      return cachedBucket.resources;
+    }
+
+    resources = [];
+    const cachedFull = this._scanCache.get(key);
+    if (cachedFull !== undefined) {
+      for (let i = 0; i < cachedFull.length; i++) {
+        const e = cachedFull[i];
+        if (e.type === 'resource') resources.push(e);
+      }
+    } else {
+      const ir = Math.max(0, r | 0);
+      const minX = Math.max(0, x - ir), maxX = Math.min(this.width - 1, x + ir);
+      const minY = Math.max(0, y - ir), maxY = Math.min(this.height - 1, y + ir);
+      const rSq = r * r;
+      const w = this.width;
+      const grid = this.spatialGrid;
+      const rCounts = this._resBlockCounts;
+      const bCols = this._blockCols;
+      const minBy = minY >> 2, maxBy = maxY >> 2;
+      const minBx = minX >> 2, maxBx = maxX >> 2;
+
+      for (let by = minBy; by <= maxBy; by++) {
+        const bRowOffset = by * bCols;
+        const yStart = Math.max(minY, by << 2);
+        const yEnd = Math.min(maxY, (by << 2) + 3);
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          if (rCounts[bRowOffset + bx] === 0) continue;
+          const xStart = Math.max(minX, bx << 2);
+          const xEnd = Math.min(maxX, (bx << 2) + 3);
+          for (let cy = yStart; cy <= yEnd; cy++) {
+            const dy = cy - y;
+            const dySq = dy * dy;
+            const rowOffset = cy * w;
+            for (let cx = xStart; cx <= xEnd; cx++) {
+              const dx = cx - x;
+              if (dx * dx + dySq > rSq) continue;
+              const cell = grid[rowOffset + cx];
+              if (cell && cell.length > 0) {
+                for (let i = 0; i < cell.length; i++) {
+                  const e = cell[i];
+                  if (e.type === 'resource') resources.push(e);
+                }
+              }
+            }
+          }
+        }
+      }
+      if (resources.length > 1) resources.sort(_cmpEntityId);
+    }
+
+    this._resourceScanCache.set(key, resources);
+    return resources;
+  }
+
   invalidateScanCache() {
     if (this._suppressInvalidate) return;
     if (this._scanCache.size > 0) this._scanCache.clear();
     if (this._scanBucketCache.size > 0) this._scanBucketCache.clear();
     if (this._agentScanCache.size > 0) this._agentScanCache.clear();
+    if (this._resourceScanCache.size > 0) this._resourceScanCache.clear();
   }
 
   // Helper methods for systems to query nearby entities without intermediate full-list allocations
@@ -1788,7 +1968,7 @@ export class WorldState {
     const rSq = r * r;
     const w = this.width;
     const grid = this.spatialGrid;
-    const bCounts = this._blockCounts;
+    const bCounts = wantAgent ? this._agentBlockCounts : this._blockCounts;
     const bCols = this._blockCols;
     const minBy = minY >> 2, maxBy = maxY >> 2;
     const minBx = minX >> 2, maxBx = maxX >> 2;
@@ -1892,7 +2072,10 @@ export class WorldState {
     world.skullMonuments = Array.isArray(data.skullMonuments) ? data.skullMonuments.map(m => ({ ...m })) : [];
     world.nextMonumentId = data.nextMonumentId || (world.skullMonuments.length + 1);
     world._radiationActive = world.radiationTiles.some(v => v > 0);
+    world._radMinX = undefined;
+    world._radActiveCount = -1;
     world._scorchedActive = world.scorchedTiles.some(v => v > 0);
+    world._scorchMinX = undefined;
     world._craterActive = world.craterTiles.some(v => v > 0);
     world._roadActive = world.roadTiles.some(v => v > 0);
     world.bridgeTiles = new Uint8Array(data.bridgeTiles || new Uint8Array(data.width * data.height));

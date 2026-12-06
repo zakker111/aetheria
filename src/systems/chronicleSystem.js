@@ -3,12 +3,24 @@
 // destruction, great deeds) and records timestamped entries with in-world
 // dates derived from the simulation clock. Deterministic: no RNG usage.
 
-const MAX_ENTRIES = 400; // ring buffer cap keeps saves bounded
+const MAX_ENTRIES = 400; // ring buffer cap keeps rolling feed fast
+const MAX_MILESTONES = 600; // long-term world timeline archive across centuries
+const MILESTONE_KINDS = new Set([
+  'founding',
+  'era',
+  'wonder',
+  'plague',
+  'famine',
+  'ruin',
+  'dynasty',
+  'figure'
+]);
 
 export class ChronicleSystem {
   constructor(sim = null) {
     this.sim = sim;
     this.entries = [];
+    this.milestones = [];
     this._nextEntryId = 1;
     this._wireEvents();
   }
@@ -24,26 +36,66 @@ export class ChronicleSystem {
 
   add(kind, text, extra = {}) {
     const tick = this.sim?.clock?.tick ?? 0;
+    const year = Math.floor(tick / 400) + 1;
     const domAge = this.sim?.civilizationAgeSystem?.getDominantAge?.();
+    const { milestone: explicitMilestone, ...restExtra } = extra || {};
     const entry = {
       id: this._nextEntryId++,
       tick,
+      year,
       date: this.formatDate(tick),
-      kind,          // founding | war | plague | famine | fire | death | wonder | ruin | peace | era | espionage
-      eraId: extra.eraId ?? domAge?.id ?? 1,
-      eraName: extra.eraName ?? domAge?.name ?? 'Stone Age',
+      kind,          // founding | war | plague | famine | fire | death | wonder | ruin | peace | era | espionage | dynasty | figure
+      eraId: restExtra.eraId ?? domAge?.id ?? 1,
+      eraName: restExtra.eraName ?? domAge?.name ?? 'Stone Age',
       text,
-      ...extra
+      ...restExtra
     };
     this.entries.push(entry);
     if (this.entries.length > MAX_ENTRIES) {
       this.entries.splice(0, this.entries.length - MAX_ENTRIES);
+    }
+
+    const isMilestone = explicitMilestone === true || (explicitMilestone !== false && MILESTONE_KINDS.has(kind));
+    if (isMilestone) {
+      this.milestones.push({ ...entry, milestone: true });
+      if (this.milestones.length > MAX_MILESTONES) {
+        this.milestones.splice(0, this.milestones.length - MAX_MILESTONES);
+      }
     }
     return entry;
   }
 
   addEntry(kind, text, extra = {}) {
     return this.add(kind, text, extra);
+  }
+
+  getTimeline({ eraId = null, category = null, settlementId = null, limit = 250 } = {}) {
+    const source = this.milestones.length > 0 ? this.milestones : this.entries;
+    const filtered = source.filter((m) => {
+      if (eraId != null && (m.eraId ?? 1) !== eraId) return false;
+      if (category && category !== 'all') {
+        if (category === 'war') {
+          if (m.kind !== 'war' && m.kind !== 'peace') return false;
+        } else if (category === 'crisis') {
+          if (m.kind !== 'plague' && m.kind !== 'famine' && m.kind !== 'ruin' && m.kind !== 'fire') return false;
+        } else if (category === 'culture') {
+          if (m.kind !== 'wonder' && m.kind !== 'figure' && m.kind !== 'founding') return false;
+        } else if (m.kind !== category) {
+          return false;
+        }
+      }
+      if (settlementId != null) {
+        const matchesSet = m.settlementId === settlementId ||
+          m.attackerId === settlementId ||
+          m.defenderId === settlementId ||
+          (Array.isArray(m.settlementIds) && m.settlementIds.includes(settlementId));
+        if (!matchesSet) return false;
+      }
+      return true;
+    });
+    const list = filtered.slice(-limit).reverse();
+    this._refreshFrontLines(list);
+    return list;
   }
 
   getByEra(eraId = null) {
@@ -187,17 +239,26 @@ export class ChronicleSystem {
       // click-to-jump; they refresh from the live war record at read time.
       if (/war/i.test(title)) {
         const w = this._findWarBetween(d.settlementA_id, d.settlementB_id);
-        this.add('war', `⚔️ ${a} declared war on ${b} — "${title}".`, {
+        const warLabel = w?.title ? `${w.title} — ` : '';
+        this.add('war', `⚔️ ${warLabel}${a} declared war on ${b} ("${title}").`, {
           icon: '⚔️', kind2: 'war',
+          milestone: true,
+          warId: w?.id ?? null,
+          warTitle: w?.title ?? null,
           attackerId: d.settlementA_id, defenderId: d.settlementB_id,
           frontLine: w?.frontLine ? { ...w.frontLine } : null
         });
-        this._cityHistory(d.settlementA_id, { category: 'war', icon: '⚔️', title: `Declared War on ${b}`, detail: title });
-        this._cityHistory(d.settlementB_id, { category: 'war', icon: '⚔️', title: `Attacked by ${a}`, detail: title });
+        this._cityHistory(d.settlementA_id, { category: 'war', icon: '⚔️', title: w?.title || `Declared War on ${b}`, detail: title });
+        this._cityHistory(d.settlementB_id, { category: 'war', icon: '⚔️', title: w?.title || `Attacked by ${a}`, detail: title });
       } else if (/peace|treaty/i.test(title)) {
+        const w = this._findWarBetween(d.settlementA_id, d.settlementB_id);
         const clean = title.replace(/[^\p{L}\p{P}\p{N}\s]/gu, '').trim() || 'a treaty';
-        this.add('peace', `🕊️ ${a} and ${b} made peace: ${clean}.`, {
+        const warSuffix = w?.title ? ` concluding ${w.title}` : '';
+        this.add('peace', `🕊️ ${a} and ${b} made peace${warSuffix}: ${clean}.`, {
           icon: '🕊️', kind2: 'peace',
+          milestone: true,
+          warId: w?.id ?? null,
+          warTitle: w?.title ?? null,
           settlementIds: [d.settlementA_id, d.settlementB_id]
         });
         this._cityHistory(d.settlementA_id, { category: 'war', icon: '🕊️', title: `Peace with ${b}`, detail: clean });
@@ -206,16 +267,17 @@ export class ChronicleSystem {
         const clean = title.replace(/[^\p{L}\p{P}\p{N}\s]/gu, '').trim() || 'an alliance';
         this.add('peace', `🤝 ${a} and ${b} became allies: ${clean}.`, {
           icon: '🤝', kind2: 'peace',
+          milestone: true,
           settlementIds: [d.settlementA_id, d.settlementB_id]
         });
         this._cityHistory(d.settlementA_id, { category: 'civic', icon: '🤝', title: `Alliance with ${b}`, detail: clean });
         this._cityHistory(d.settlementB_id, { category: 'civic', icon: '🤝', title: `Alliance with ${a}`, detail: clean });
       } else {
-        this.add('era', `${title}: ${a} ↔ ${b}.`, { icon: '📜' });
+        this.add('era', `${title}: ${a} ↔ ${b}.`, { icon: '📜', milestone: false });
       }
     });
     bus.on('WARBAND_MOBILIZED', (d) => {
-      this.add('war', `${d.settlementName || 'A town'} mobilized a warband of ${d.size || '?'} (${d.role || 'attack'}).`);
+      this.add('war', `${d.settlementName || 'A town'} mobilized a warband of ${d.size || '?'} (${d.role || 'attack'}).`, { milestone: false });
       this._cityHistory(d.settlementId, {
         category: 'war',
         icon: '⚔️',
@@ -278,8 +340,9 @@ export class ChronicleSystem {
       });
     });
     bus.on('CROWN_USURPED', (d) => {
-      this.add('era', `👑 Usurpation! ${d.usurperName || 'A claimant'} seized the throne of ${d.settlementName || 'the realm'} (${d.dynastyName || 'Royal House'}).`, {
+      this.add('dynasty', `👑 Usurpation! ${d.usurperName || 'A claimant'} seized the throne of ${d.settlementName || 'the realm'} (${d.dynastyName || 'Royal House'}).`, {
         icon: '👑',
+        milestone: true,
         agentId: d.usurperId ?? null,
         settlementId: d.settlementId
       });
@@ -288,6 +351,58 @@ export class ChronicleSystem {
         icon: '👑',
         title: `Crown Usurped by ${d.usurperName || 'Claimant'}`,
         detail: `${d.dynastyName || 'Royal House'} changed hands in ${d.settlementName || 'the capital'}.`,
+      });
+    });
+    bus.on('DYNASTY_FOUNDED', (d) => {
+      if (!d) return;
+      this.add('dynasty', `👑 ${d.dynastyName || 'A royal house'} was founded in ${d.settlementName || 'the realm'} by ${d.founderName || 'a sovereign'}.`, {
+        icon: '👑',
+        milestone: true,
+        agentId: d.founderId ?? null,
+        settlementId: d.settlementId ?? null
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'civic',
+        icon: '👑',
+        title: `Founded ${d.dynastyName || 'Royal House'}`,
+        detail: `${d.founderName || 'Founder'} established a hereditary dynasty.`,
+      });
+    });
+    bus.on('CORONATION', (d) => {
+      if (!d) return;
+      this.add('dynasty', `👑 ${d.monarchTitle || 'Sovereign'} ${d.monarchName || 'a ruler'} ascended the throne of ${d.settlementName || 'the realm'} (${d.dynastyName || 'Royal House'}).`, {
+        icon: '👑',
+        milestone: true,
+        agentId: d.monarchId ?? null,
+        settlementId: d.settlementId ?? null
+      });
+    });
+    bus.on('ROYAL_MARRIAGE', (d) => {
+      if (!d) return;
+      this.add('dynasty', `💍 Royal Union: ${d.dynastyA || 'House A'} wed ${d.dynastyB || 'House B'}, binding both crowns in kinship.`, {
+        icon: '💍',
+        milestone: true,
+        settlementIds: [d.settlementAId, d.settlementBId].filter((id) => id != null)
+      });
+    });
+    bus.on('GREAT_FIGURE_EMERGED', (d) => {
+      if (!d) return;
+      this.add('figure', `⭐ Great ${d.discipline || 'Figure'}: ${d.name || 'A legend'} of ${d.settlementName || 'the realm'} achieved renown (${d.greatWork || d.title || 'Immortal Deed'}).`, {
+        icon: '⭐',
+        milestone: true,
+        agentId: d.agentId ?? null,
+        settlementId: d.settlementId ?? null,
+        discipline: d.discipline ?? null,
+        x: d.x,
+        y: d.y
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'culture',
+        icon: '⭐',
+        title: `Great ${d.discipline || 'Figure'}: ${d.name}`,
+        detail: d.greatWork || d.title || 'Immortalized in world archives.',
+        x: d.x,
+        y: d.y,
       });
     });
     bus.on('REBELLION_CRUSHED', (d) => {
@@ -492,8 +607,10 @@ export class ChronicleSystem {
       const att = d.attackerName || (d.isGodPower ? 'Divine Wrath' : 'An atomic power');
       const tgt = d.targetName || `(${Math.round(d.x || 0)}, ${Math.round(d.y || 0)})`;
       const why = d.reason ? ` Why: ${d.reason}.` : '';
-      this.add('ruin', `☢️ NUCLEAR STRIKE! ${att} detonated an atomic warhead on ${tgt} (${d.deaths || 0} dead, ${d.buildingsRuined || 0} ruined).${why}`, {
+      this.add('ruin', `☢️ NUCLEAR STRIKE! ${att} detonated an atomic warhead on ${tgt} (${d.deaths || d.casualties || 0} dead, ${d.buildingsRuined || 0} ruined).${why}`, {
         icon: '☢️',
+        milestone: true,
+        settlementId: d.targetId ?? d.attackerId ?? null,
         x: d.x,
         y: d.y
       });
@@ -740,7 +857,8 @@ export class ChronicleSystem {
   serialize() {
     return {
       nextEntryId: this._nextEntryId,
-      entries: this.entries.map(e => ({ ...e }))
+      entries: this.entries.map(e => ({ ...e })),
+      milestones: this.milestones.map(m => ({ ...m }))
     };
   }
 
@@ -748,6 +866,22 @@ export class ChronicleSystem {
     const system = new ChronicleSystem(sim);
     if (data) {
       system.entries = Array.isArray(data.entries) ? data.entries.slice(-MAX_ENTRIES) : [];
+      if (Array.isArray(data.milestones)) {
+        system.milestones = data.milestones.slice(-MAX_MILESTONES).map((m) => ({
+          ...m,
+          year: m.year ?? (Math.floor((m.tick ?? 0) / 400) + 1)
+        }));
+      } else {
+        // Backfill legacy saves seamlessly from entries
+        system.milestones = system.entries
+          .filter((e) => e && MILESTONE_KINDS.has(e.kind))
+          .slice(-MAX_MILESTONES)
+          .map((e) => ({
+            ...e,
+            year: e.year ?? (Math.floor((e.tick ?? 0) / 400) + 1),
+            milestone: true
+          }));
+      }
       system._nextEntryId = data.nextEntryId || (system.entries.length + 1);
     }
     return system;

@@ -36,7 +36,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
 }) => {
   const [archiveEraFilter, setArchiveEraFilter] = useState<number | null>(null);
   const [peopleSearch, setPeopleSearch] = useState('');
-  const [peopleFilter, setPeopleFilter] = useState<'all' | 'legends' | 'builders' | 'heirlooms'>('all');
+  const [peopleFilter, setPeopleFilter] = useState<'all' | 'great_figures' | 'legends' | 'builders' | 'heirlooms'>('all');
   const [peopleSettlementFilter, setPeopleSettlementFilter] = useState<string>('all');
   const [selectedHouseSurname, setSelectedHouseSurname] = useState<string | null>(null);
   const [editingAgentId, setEditingAgentId] = useState<number | null>(null);
@@ -80,10 +80,11 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
     return sName === peopleSettlementFilter;
   };
   const matchesRole = (p: any) => {
+    if (peopleFilter === 'great_figures') return Boolean(p.greatFigure);
     if (peopleFilter === 'legends')
-      return Boolean(p.isMonarch || (p.kills || 0) >= 1 || p.legendaryWeapon || p.epithet);
+      return Boolean(p.isMonarch || (p.kills || 0) >= 1 || p.legendaryWeapon || p.epithet || p.greatFigure);
     if (peopleFilter === 'builders')
-      return Boolean((p.buildingsBuilt || 0) >= 1 || p.job === 'builder' || /builder/i.test(p.jobTitle || ''));
+      return Boolean((p.buildingsBuilt || 0) >= 1 || p.job === 'builder' || /builder/i.test(p.jobTitle || '') || p.greatFigure?.discipline === 'Architect');
     if (peopleFilter === 'heirlooms') return Boolean(p.heirloom || p.legendaryWeapon);
     return true;
   };
@@ -218,6 +219,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
             {(
               [
                 { id: 'all', label: 'All People' },
+                { id: 'great_figures', label: '⭐ Great Figures' },
                 { id: 'legends', label: '👑 Monarchs & Heroes' },
                 { id: 'builders', label: '🔨 Master Builders' },
                 { id: 'heirlooms', label: '💍 Heirloom Bearers' },
@@ -446,6 +448,11 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
                       ⚔️ {h.kills || 0} Kills · 🔨 {h.buildingsBuilt || 0} Built
                       {h.lifeHistoryCount ? ` · 📜 ${h.lifeHistoryCount} Milestones` : ''}
                     </div>
+                    {h.greatFigure && (
+                      <div className="text-[11px] text-amber-300 font-semibold">
+                        ⭐ Great {h.greatFigure.discipline}: {h.greatFigure.greatWork} (Y{h.greatFigure.earnedYear})
+                      </div>
+                    )}
                     {(h.heirloom || h.legendaryWeapon) && (
                       <div className="text-[11px] text-amber-400 font-semibold">
                         {h.heirloom
@@ -701,6 +708,11 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
                       {h.settlementName} · {h.kills || 0} Kills · {h.buildingsBuilt || 0} Built ·
                       Died Age {h.age} ({String(h.deathCause || h.cause || 'natural').replace(/_/g, ' ')}{h.deathDetail ? ` — ${h.deathDetail}` : ''})
                     </div>
+                    {h.greatFigure && (
+                      <div className="text-[11px] text-amber-300 font-semibold">
+                        ⭐ Great {h.greatFigure.discipline}: {h.greatFigure.greatWork} (Y{h.greatFigure.earnedYear})
+                      </div>
+                    )}
                     {(h.heirloom || h.legendaryWeapon) && (
                       <div className="text-[11px] text-amber-500">
                         {h.heirloom ? `💍 Carried "${h.heirloom.name}"` : `🗡️ Wielded ${h.legendaryWeapon}`}

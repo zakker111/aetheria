@@ -127,8 +127,12 @@ export class DynastySystem {
     if (this.sim?.eventBus) {
       this.sim.eventBus.emit("DYNASTY_FOUNDED", {
         dynastyId,
+        dynastyName: houseName,
         houseName,
+        founderId: founder.id,
+        founderName: founder.name,
         monarchName: founder.name,
+        settlementId: settlement.id,
         settlementName: settlement.name
       });
     }
@@ -374,6 +378,14 @@ export class DynastySystem {
    */
   handleMonarchDeath(dynasty, oldMonarch, cause) {
     const tick = this.sim?.clock?.tick || 0;
+    const oldNode = oldMonarch?.id != null ? dynasty.lineage.find(n => n.id === oldMonarch.id) : null;
+    if (oldNode) {
+      oldNode.alive = false;
+      if (oldNode.deathTick == null) oldNode.deathTick = tick;
+      if (!oldNode.causeOfDeath) oldNode.causeOfDeath = cause || "natural causes";
+      if (oldNode.reignStart != null && oldNode.reignEnd == null) oldNode.reignEnd = tick;
+    }
+
     let successor = null;
     let disputed = false;
 
@@ -443,13 +455,19 @@ export class DynastySystem {
       // Update or add lineage node
       let node = dynasty.lineage.find(n => n.id === successor.id);
       if (!node) {
+        const sParents = Array.isArray(successor.parents) ? successor.parents.filter(Boolean) : [];
+        let derivedGen = oldNode ? oldNode.generation + 1 : 2;
+        for (const pid of sParents) {
+          const pNode = dynasty.lineage.find(n => n.id === pid);
+          if (pNode) derivedGen = Math.max(derivedGen, pNode.generation + 1);
+        }
         node = {
           id: successor.id,
           name: successor.name,
           gender: successor.gender || "male",
-          generation: 2,
-          parents: [],
-          spouseId: null,
+          generation: successor.generation || derivedGen,
+          parents: sParents,
+          spouseId: successor.partnerId ?? null,
           birthTick: successor.birthTick ?? 0,
           deathTick: null,
           alive: true,
@@ -467,6 +485,11 @@ export class DynastySystem {
         node.reignStart = tick;
         node.title = `${title} ${successor.name}`;
       }
+
+      // Sync consort if successor already wed
+      dynasty.consortId = null;
+      dynasty.consortName = null;
+      this.linkSpouseAndChildren(dynasty, successor);
 
       // Succession legitimacy fluctuation & disputed-death crisis escalation
       const delta = disputed ? -18 : (dynasty.successionLaw === "elective" ? 2 : 5);
@@ -490,10 +513,14 @@ export class DynastySystem {
         this.sim.eventBus.emit("CORONATION", {
           dynastyId: dynasty.id,
           dynastyName: dynasty.name,
+          monarchId: successor.id,
+          monarchName: successor.name,
+          monarchTitle: title,
           newMonarchId: successor.id,
           newMonarchName: successor.name,
           title,
           settlementId: dynasty.settlementId,
+          settlementName: settlement?.name || dynasty.settlementName,
           disputed
         });
       }
@@ -660,20 +687,22 @@ export class DynastySystem {
           id: claimant.id,
           name: claimant.name,
           gender: claimant.gender || "male",
-          generation: 2,
-          parents: [],
-          spouseId: null,
+          generation: oldNode ? Math.max(2, oldNode.generation) : 2,
+          parents: Array.isArray(claimant.parents) ? claimant.parents.filter(Boolean) : [],
+          spouseId: claimant.partnerId ?? null,
           birthTick: claimant.birthTick ?? 0,
           deathTick: null,
           alive: true,
           causeOfDeath: null,
           reignStart: tick,
           reignEnd: null,
+          isUsurper: true,
           title: `${title} ${claimant.name} (Usurper)`
         };
         dynasty.lineage.push(cNode);
       } else {
         cNode.reignStart = tick;
+        cNode.isUsurper = true;
         cNode.title = `${title} ${claimant.name} (Usurper)`;
       }
 
@@ -803,8 +832,12 @@ export class DynastySystem {
 
     if (this.sim?.eventBus) {
       this.sim.eventBus.emit("ROYAL_MARRIAGE", {
+        dynastyA: dynA.name,
+        dynastyB: dynB.name,
         dynastyAName: dynA.name,
         dynastyBName: dynB.name,
+        settlementAId: dynA.settlementId,
+        settlementBId: dynB.settlementId,
         agentAName: agentA.name,
         agentBName: agentB.name
       });

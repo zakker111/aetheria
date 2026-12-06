@@ -122,6 +122,18 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
                 key={w.id || idx}
                 className="p-4 rounded-xl bg-slate-800/70 border border-red-500/30 flex flex-col gap-3.5"
               >
+                {/* Named War Header */}
+                <div className="flex flex-wrap justify-between items-center gap-2 border-b border-white/8 pb-2">
+                  <div className="font-bold text-sm text-amber-200 truncate">
+                    ⚔️ {w.title || `${w.attackerName}–${w.defenderName} War`}
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-tabular whitespace-nowrap">
+                    Year {w.startYear ?? Math.floor((w.startTick || 0) / 400) + 1} ·{' '}
+                    {w.eraName || 'Stone Age'}
+                    {(w.nuclearStrikesCount || 0) > 0 ? ` · ☢️ ${w.nuclearStrikesCount} Strikes` : ''}
+                  </div>
+                </div>
+
                 {/* Attacker vs Defender Header */}
                 <div className="flex flex-wrap justify-between items-center gap-2">
                   <div className="flex items-center gap-2.5">
@@ -314,17 +326,25 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
           {warHistory.length > 0 ? (
             warHistory.map((h, idx) => {
               const victor = settlements.find((s) => s.id === h.winnerId);
+              const startYr = h.startYear ?? Math.floor((h.startTick || 0) / 400) + 1;
+              const endYr = h.endYear ?? Math.floor((h.endTick || h.startTick || 0) / 400) + 1;
+              const dead = (h.casualties?.[h.attackerId] || 0) + (h.casualties?.[h.defenderId] || 0);
+              const battlesCount = h.battlesSummary?.totalBattles ?? h.battles?.length ?? 0;
               return (
                 <div
                   key={h.id || idx}
                   className="p-3 rounded-lg bg-slate-800/60 border border-white/8"
                 >
-                  <div className="flex justify-between text-[11px] text-slate-400 font-mono-tabular">
-                    <span>Concluded War</span>
-                    <span>Day {Math.floor((h.endTick || 0) / 24) + 1}</span>
+                  <div className="flex justify-between gap-2 text-[11px] text-slate-400 font-mono-tabular">
+                    <span>{h.eraName || 'Historic Conflict'}</span>
+                    <span>Y{startYr}–Y{endYr}</span>
                   </div>
-                  <div className="font-semibold text-[13px] text-slate-50 mt-1">
-                    {h.attackerName} vs {h.defenderName}
+                  <div className="font-bold text-[13px] text-amber-200 mt-1">
+                    {h.title || `${h.attackerName}–${h.defenderName} War`}
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-0.5 font-mono-tabular">
+                    {h.attackerName} vs {h.defenderName} · {dead} Dead · {battlesCount} Battles
+                    {(h.nuclearStrikesCount || 0) > 0 ? ` · ☢️ ${h.nuclearStrikesCount}` : ''}
                   </div>
                   <div className="text-[11px] text-emerald-400 font-semibold mt-0.5">
                     Victor: {victor ? victor.name : 'White Peace'}

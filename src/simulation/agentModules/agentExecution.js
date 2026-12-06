@@ -244,6 +244,7 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
           const wasComplete = action.target.complete === true;
           action.target.isComplete = true;
           action.target.complete = true;
+          simulation?._invalidateBuildingCache?.();
           if (!wasComplete) {
             const tickNow = tickOf(simulation);
             const builtYear = Math.floor(tickNow / 400) + 1;
@@ -1449,17 +1450,6 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
   const hasWalls = Boolean(fort && fort.segments && fort.segments.size > 0);
   const wallGrid = hasWalls ? fort._ensureWallGrid() : null;
   const gateBlockedBySet = wallGrid ? new Map() : null;
-  const isGateTileBlocked = (tileIdx, gx0, gy0) => {
-    const seg = fort.segments.get(tileIdx);
-    if (!seg || seg.state === "breach" || seg.hp <= 0) return false;
-    const sid = seg.settlementId;
-    let blocked = gateBlockedBySet.get(sid);
-    if (blocked === undefined) {
-      blocked = Boolean(fort.isHostileAgentToSettlement(agent, sid));
-      gateBlockedBySet.set(sid, blocked);
-    }
-    return blocked;
-  };
   const fastBiome = !Object.prototype.hasOwnProperty.call(world, "isWalkable") ? world.biome : null;
   const fastWater = fastBiome ? world.waterLevel : null;
   const fastBridge = fastBiome ? world.bridgeTiles : null;
@@ -1526,7 +1516,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
         }
         if (curOk && wallGrid) {
           const wc = wallGrid[ck];
-          if (wc === 1 || (wc === 2 && isGateTileBlocked(ck, cx, cy))) curOk = false;
+          if (wc === 1 || (wc === 2 && _isGateTileBlocked(fort, ck, agent, gateBlockedBySet))) curOk = false;
         }
       } else {
         curOk = canStepTile(cx, cy, world, agent, false);
@@ -1557,7 +1547,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
         }
         if (pass && wallGrid) {
           const wc = wallGrid[nk];
-          if (wc === 1 || (wc === 2 && isGateTileBlocked(nk, nx, ny))) pass = false;
+          if (wc === 1 || (wc === 2 && _isGateTileBlocked(fort, nk, agent, gateBlockedBySet))) pass = false;
         }
       } else {
         pass = canStepTile(nx, ny, world, agent, false);
@@ -1584,7 +1574,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
             }
             if (pxOk && wallGrid) {
               const wc = wallGrid[tk];
-              if (wc === 1 || (wc === 2 && isGateTileBlocked(tk, tx, cy))) pxOk = false;
+              if (wc === 1 || (wc === 2 && _isGateTileBlocked(fort, tk, agent, gateBlockedBySet))) pxOk = false;
             }
           } else pxOk = canStepTile(cx + 1, cy, world, agent, false);
         } else {
@@ -1600,7 +1590,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
             }
             if (pxOk && wallGrid) {
               const wc = wallGrid[tk];
-              if (wc === 1 || (wc === 2 && isGateTileBlocked(tk, tx, cy))) pxOk = false;
+              if (wc === 1 || (wc === 2 && _isGateTileBlocked(fort, tk, agent, gateBlockedBySet))) pxOk = false;
             }
           } else pxOk = canStepTile(cx - 1, cy, world, agent, false);
         }
@@ -1619,7 +1609,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
               }
               if (pyOk && wallGrid) {
                 const wc = wallGrid[tk];
-                if (wc === 1 || (wc === 2 && isGateTileBlocked(tk, cx, ty))) pyOk = false;
+                if (wc === 1 || (wc === 2 && _isGateTileBlocked(fort, tk, agent, gateBlockedBySet))) pyOk = false;
               }
             } else pyOk = canStepTile(cx, cy + 1, world, agent, false);
           } else {
@@ -1635,7 +1625,7 @@ function findLocalAStarPath(startX, startY, goalX, goalY, world, agent) {
               }
               if (pyOk && wallGrid) {
                 const wc = wallGrid[tk];
-                if (wc === 1 || (wc === 2 && isGateTileBlocked(tk, cx, ty))) pyOk = false;
+                if (wc === 1 || (wc === 2 && _isGateTileBlocked(fort, tk, agent, gateBlockedBySet))) pyOk = false;
               }
             } else pyOk = canStepTile(cx, cy - 1, world, agent, false);
           }
@@ -1714,6 +1704,40 @@ function recordBlockedTarget(agent, target, world) {
     list.push({ key, untilTick: tickNow + 45 });
     if (list.length > 8) list.shift();
   }
+}
+
+function _isGateTileBlocked(fort, tileIdx, agent, gateBlockedBySet) {
+  const seg = fort.segments.get(tileIdx);
+  if (!seg || seg.state === "breach" || seg.hp <= 0) return false;
+  const sid = seg.settlementId;
+  let blocked = gateBlockedBySet.get(sid);
+  if (blocked === undefined) {
+    blocked = Boolean(fort.isHostileAgentToSettlement(agent, sid));
+    gateBlockedBySet.set(sid, blocked);
+  }
+  return blocked;
+}
+
+function _commitMoveStep(agent, nx, ny, tx, ty, W, beforeTileKey, world, isFlyingUnit) {
+  if (!isFlyingUnit && world.footTraffic) {
+    const wIdx = ty * W + tx;
+    const heat = (world.footTraffic[wIdx] || 0) + 1;
+    world.footTraffic[wIdx] = heat;
+    if (heat >= 24 && !world.isRoad(tx, ty)) {
+      world.setRoad(tx, ty, true);
+    }
+  }
+  const afterKey = ty * W + tx;
+  if (afterKey !== beforeTileKey && afterKey === agent._prevTileKey) {
+    agent._oscillateCount = (agent._oscillateCount || 0) + 1;
+  } else if (afterKey !== beforeTileKey) {
+    agent._oscillateCount = 0;
+  }
+  agent._prevTileKey = beforeTileKey;
+  agent._lastTileKey = afterKey;
+  agent.x = nx;
+  agent.y = ny;
+  agent.stuckTicks = 0;
 }
 
 export function moveToward(agent, target, world, speedBoost = 1) {
@@ -1801,30 +1825,8 @@ export function moveToward(agent, target, world, speedBoost = 1) {
   const W = world.width;
   const beforeTileKey = Math.floor(agent.y) * W + Math.floor(agent.x);
 
-  const commitStep = (nx, ny, tx, ty) => {
-    if (!isFlyingUnit && world.footTraffic) {
-      const wIdx = ty * W + tx;
-      const heat = (world.footTraffic[wIdx] || 0) + 1;
-      world.footTraffic[wIdx] = heat;
-      if (heat >= 24 && !world.isRoad(tx, ty)) {
-        world.setRoad(tx, ty, true);
-      }
-    }
-    const afterKey = ty * W + tx;
-    if (afterKey !== beforeTileKey && afterKey === agent._prevTileKey) {
-      agent._oscillateCount = (agent._oscillateCount || 0) + 1;
-    } else if (afterKey !== beforeTileKey) {
-      agent._oscillateCount = 0;
-    }
-    agent._prevTileKey = beforeTileKey;
-    agent._lastTileKey = afterKey;
-    agent.x = nx;
-    agent.y = ny;
-    agent.stuckTicks = 0;
-  };
-
   if (canStepTile(newTileX, newTileY, world, agent, isFlyingUnit)) {
-    commitStep(newX, newY, newTileX, newTileY);
+    _commitMoveStep(agent, newX, newY, newTileX, newTileY, W, beforeTileKey, world, isFlyingUnit);
     if (!isFlyingUnit && (agent._oscillateCount || 0) >= 4) {
       recordBlockedTarget(agent, target, world);
       agent.path = null;
@@ -1852,7 +1854,7 @@ export function moveToward(agent, target, world, speedBoost = 1) {
         const wtx = Math.floor(wx);
         const wty = Math.floor(wy);
         if (canStepTile(wtx, wty, world, agent, false)) {
-          commitStep(wx, wy, wtx, wty);
+          _commitMoveStep(agent, wx, wy, wtx, wty, W, beforeTileKey, world, false);
           return;
         }
       }
@@ -1875,7 +1877,7 @@ export function moveToward(agent, target, world, speedBoost = 1) {
         const tx = Math.floor(cx);
         const ty = Math.floor(cy);
         if (canStepTile(tx, ty, world, agent, isFlyingUnit)) {
-          commitStep(cx, cy, tx, ty);
+          _commitMoveStep(agent, cx, cy, tx, ty, W, beforeTileKey, world, isFlyingUnit);
           moved = true;
         }
       }
@@ -1889,7 +1891,7 @@ export function moveToward(agent, target, world, speedBoost = 1) {
     let tx = Math.floor(cx);
     let ty = Math.floor(cy);
     if (canStepTile(tx, ty, world, agent, isFlyingUnit)) {
-      commitStep(cx, cy, tx, ty);
+      _commitMoveStep(agent, cx, cy, tx, ty, W, beforeTileKey, world, isFlyingUnit);
       moved = true;
     } else {
       cx = Math.max(1, Math.min(maxW, agent.x + dy * perpScale));
@@ -1897,7 +1899,7 @@ export function moveToward(agent, target, world, speedBoost = 1) {
       tx = Math.floor(cx);
       ty = Math.floor(cy);
       if (canStepTile(tx, ty, world, agent, isFlyingUnit)) {
-        commitStep(cx, cy, tx, ty);
+        _commitMoveStep(agent, cx, cy, tx, ty, W, beforeTileKey, world, isFlyingUnit);
         moved = true;
       } else {
         cx = Math.max(1, Math.min(maxW, agent.x + Math.sign(world.width * 0.5 - agent.x) * step * 0.6));
@@ -1905,7 +1907,7 @@ export function moveToward(agent, target, world, speedBoost = 1) {
         tx = Math.floor(cx);
         ty = Math.floor(cy);
         if (canStepTile(tx, ty, world, agent, isFlyingUnit)) {
-          commitStep(cx, cy, tx, ty);
+          _commitMoveStep(agent, cx, cy, tx, ty, W, beforeTileKey, world, isFlyingUnit);
           moved = true;
         }
       }

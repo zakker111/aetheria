@@ -14,6 +14,16 @@ export interface WorldClickEvent {
   y: number;
 }
 
+export interface HoverPreviewData {
+  kind: 'agent' | 'warband' | 'building' | 'settlement' | 'resource' | 'vessel';
+  title: string;
+  subtitle?: string;
+  meta?: string;
+  badgeColor?: string;
+  screenX: number;
+  screenY: number;
+}
+
 type Listener<T> = (payload: T) => void;
 
 export const EMPTY_HUD_SNAPSHOT: WorldHudSnapshot = {
@@ -41,7 +51,9 @@ export const EMPTY_HUD_SNAPSHOT: WorldHudSnapshot = {
 };
 
 let currentHudSnapshot: WorldHudSnapshot = EMPTY_HUD_SNAPSHOT;
+let currentHoverPreview: HoverPreviewData | null = null;
 const hudListeners = new Set<() => void>();
+const hoverPreviewListeners = new Set<() => void>();
 const godEffectListeners = new Set<Listener<GodEffectEvent>>();
 const notificationListeners = new Set<Listener<string>>();
 const inspectListeners = new Set<Listener<InspectedEntityData | null>>();
@@ -56,6 +68,12 @@ export function publishWorldHudSnapshot(next: WorldHudSnapshot): void {
 
 export function resetWorldHudSnapshot(): void {
   currentHudSnapshot = EMPTY_HUD_SNAPSHOT;
+  if (currentHoverPreview !== null) {
+    currentHoverPreview = null;
+    for (const listener of hoverPreviewListeners) {
+      listener();
+    }
+  }
   for (const listener of hudListeners) {
     listener();
   }
@@ -96,6 +114,29 @@ export function useWorldHudSelector<T>(
   }, [selector, isEqual]);
 
   return useSyncExternalStore(subscribeWorldHudSnapshot, getSelected, getSelected);
+}
+
+export function emitHoverPreview(preview: HoverPreviewData | null): void {
+  if (preview === null && currentHoverPreview === null) return;
+  currentHoverPreview = preview;
+  for (const listener of hoverPreviewListeners) {
+    listener();
+  }
+}
+
+export function getHoverPreview(): HoverPreviewData | null {
+  return currentHoverPreview;
+}
+
+export function subscribeHoverPreview(listener: () => void): () => void {
+  hoverPreviewListeners.add(listener);
+  return () => {
+    hoverPreviewListeners.delete(listener);
+  };
+}
+
+export function useHoverPreview(): HoverPreviewData | null {
+  return useSyncExternalStore(subscribeHoverPreview, getHoverPreview, getHoverPreview);
 }
 
 export function emitGodEffect(effect: GodEffectEvent): void {

@@ -6,7 +6,9 @@ interface DynastiesTabProps {
   settlements: any[];
   onRenameSettlement?: (settlementId: number, newName: string) => void;
   onRenameAgent?: (agentId: number, newName: string) => void;
+  onSelectAgent?: (agentId: number) => void;
   onPanTo?: (x: number, y: number) => void;
+  onClose?: () => void;
   onRefresh: () => void;
 }
 
@@ -16,7 +18,9 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
   settlements,
   onRenameSettlement,
   onRenameAgent,
+  onSelectAgent,
   onPanTo,
+  onClose,
   onRefresh,
 }) => {
   const [selectedDynastyId, setSelectedDynastyId] = useState<number | null>(null);
@@ -24,6 +28,7 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
   const [marriageTargetDynastyId, setMarriageTargetDynastyId] = useState<number | null>(null);
   const [editKind, setEditKind] = useState<'monarch' | 'settlement' | null>(null);
   const [draftName, setDraftName] = useState('');
+  const [treeZoom, setTreeZoom] = useState<number>(1);
 
   const currentDynasty = selectedDynastyId
     ? dynasties.find((d) => d.id === selectedDynastyId) || dynasties[0]
@@ -59,6 +64,75 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
     onRefresh();
   };
 
+  // Multi-generation pedigree layout calculation
+  const pedigree = (() => {
+    const raw = Array.isArray(currentDynasty?.lineage) ? currentDynasty.lineage : [];
+    const uniqueById = new Map<number, any>();
+    for (const n of raw) {
+      if (n && n.id != null) uniqueById.set(n.id, n);
+    }
+    const nodes = Array.from(uniqueById.values());
+    if (nodes.length === 0) {
+      return { nodes: [], posMap: new Map<number, any>(), svgWidth: 760, svgHeight: 380, maxGen: 1 };
+    }
+
+    const byGen = new Map<number, any[]>();
+    let maxGen = 1;
+    for (const n of nodes) {
+      const g = Math.max(1, n.generation || 1);
+      if (g > maxGen) maxGen = g;
+      if (!byGen.has(g)) byGen.set(g, []);
+      byGen.get(g)!.push(n);
+    }
+
+    const genKeys = Array.from(byGen.keys()).sort((a, b) => a - b);
+    let maxRowLen = 1;
+    for (const gk of genKeys) {
+      const row = byGen.get(gk)!;
+      row.sort((a, b) => {
+        const aMon = a.id === currentDynasty.monarchId ? 0 : (a.reignStart != null ? 1 : 2);
+        const bMon = b.id === currentDynasty.monarchId ? 0 : (b.reignStart != null ? 1 : 2);
+        return (aMon - bMon) || ((a.birthTick || 0) - (b.birthTick || 0)) || (a.id - b.id);
+      });
+      if (row.length > maxRowLen) maxRowLen = row.length;
+    }
+
+    const cardW = 152;
+    const cardH = 68;
+    const gapX = 28;
+    const rowStepY = 114;
+    const padX = 40;
+    const padY = 34;
+    const svgWidth = Math.max(760, maxRowLen * (cardW + gapX) + padX * 2);
+    const svgHeight = Math.max(380, genKeys.length * rowStepY + padY * 2);
+
+    const posMap = new Map<number, { x: number; y: number; cx: number; cy: number; node: any }>();
+    genKeys.forEach((gk, rowIdx) => {
+      const row = byGen.get(gk)!;
+      const rowTotalW = row.length * cardW + Math.max(0, row.length - 1) * gapX;
+      const startX = (svgWidth - rowTotalW) / 2;
+      const y = padY + rowIdx * rowStepY;
+      row.forEach((node, colIdx) => {
+        const x = startX + colIdx * (cardW + gapX);
+        posMap.set(node.id, {
+          x,
+          y,
+          cx: x + cardW / 2,
+          cy: y + cardH / 2,
+          node,
+        });
+      });
+    });
+
+    return { nodes, posMap, svgWidth, svgHeight, maxGen, cardW, cardH };
+  })();
+
+  const activeNode =
+    (selectedNodeId != null ? pedigree.posMap.get(selectedNodeId)?.node : null) ||
+    (currentDynasty?.monarchId != null ? pedigree.posMap.get(currentDynasty.monarchId)?.node : null) ||
+    pedigree.nodes[0] ||
+    null;
+
   return (
     <div className="flex flex-col lg:flex-row w-full h-full overflow-y-auto lg:overflow-hidden">
       {/* Left Sidebar: House Selector & Monarch Dossier */}
@@ -87,7 +161,9 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
                     <span className="text-xl shrink-0">{dyn.coatOfArms?.symbol || '👑'}</span>
                     <div className="min-w-0">
                       <div className="font-semibold text-[13px] truncate">{dyn.name}</div>
-                      <div className="text-[11px] text-slate-400 truncate">{dyn.settlementName}</div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {dyn.settlementName} · {(dyn.lineage || []).length} Nobles
+                      </div>
                     </div>
                   </div>
                   <span className="text-[11px] text-sky-400 font-semibold font-mono-tabular shrink-0 ml-2">
@@ -325,93 +401,147 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Inter-Dynastic Royal Unions */}
+            {Array.isArray(currentDynasty.marriages) && currentDynasty.marriages.length > 0 && (
+              <div className="border-t border-white/8 pt-2.5 flex flex-col gap-1">
+                <div className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">
+                  💍 Royal Unions ({currentDynasty.marriages.length})
+                </div>
+                {currentDynasty.marriages.slice(-4).map((m: any, i: number) => (
+                  <div key={`rm_${i}`} className="text-[11px] text-slate-300 font-mono-tabular">
+                    {m.agentAName} &amp; {m.agentBName} · Y{Math.floor((m.tick || 0) / 400) + 1}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Right Zone: Interactive SVG Lineage Family Tree */}
-      <div className="flex-1 p-4 md:p-6 lg:overflow-auto flex flex-col bg-slate-950/75">
-        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+      {/* Right Zone: Multi-Generation Interactive SVG Lineage Pedigree */}
+      <div className="flex-1 p-4 md:p-6 lg:overflow-auto flex flex-col bg-slate-950/75 min-w-0">
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-3">
           <div>
             <h2 className="m-0 text-base font-bold text-slate-50">
-              Royal Lineage &amp; Bloodline Tree — {currentDynasty?.name}
+              Royal Lineage &amp; Family Tree — {currentDynasty?.name} ({pedigree.nodes.length}{' '}
+              Nobles · {pedigree.maxGen} Gen)
             </h2>
             <div className="text-xs text-slate-400">
-              Click any noble to inspect title, age, succession position, or pan to map.
+              Click any generation node to inspect reign span, bloodline links, or cause of passing.
             </div>
           </div>
-          {currentSettlement && (
-            <div className="flex items-center gap-2 flex-wrap">
-              {editKind === 'settlement' ? (
-                <div className="flex items-center gap-1">
-                  <input
-                    type="text"
-                    value={draftName}
-                    maxLength={40}
-                    autoFocus
-                    onChange={(ev) => setDraftName(ev.target.value)}
-                    onKeyDown={(ev) => {
-                      if (ev.key === 'Enter' && draftName.trim()) {
-                        onRenameSettlement?.(currentSettlement.id, draftName.trim());
-                        setEditKind(null);
-                        onRefresh();
-                      } else if (ev.key === 'Escape') {
-                        setEditKind(null);
-                      }
-                    }}
-                    className="w-36 px-2 py-1 rounded bg-slate-900 border border-sky-400/60 text-slate-50 text-xs outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (draftName.trim()) {
-                        onRenameSettlement?.(currentSettlement.id, draftName.trim());
-                        onRefresh();
-                      }
-                      setEditKind(null);
-                    }}
-                    className="px-2 py-1 rounded bg-sky-400 text-slate-950 text-xs font-bold border-0 cursor-pointer"
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditKind(null)}
-                    className="px-2 py-1 rounded bg-slate-700 text-slate-200 text-xs border-0 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                onRenameSettlement && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftName(currentSettlement.name || '');
-                      setEditKind('settlement');
-                    }}
-                    className="py-1.5 px-2.5 bg-slate-800 border border-white/15 text-slate-200 rounded-md text-xs font-semibold cursor-pointer hover:bg-slate-700 whitespace-nowrap"
-                  >
-                    ✏️ Rename {currentSettlement.name}
-                  </button>
-                )
-              )}
-              {onPanTo && (
-                <button
-                  onClick={() => onPanTo(currentSettlement.center.x, currentSettlement.center.y)}
-                  className="py-1.5 px-3 bg-sky-400/15 border border-sky-400/40 text-sky-400 rounded-md text-xs font-semibold cursor-pointer hover:bg-sky-400/25 whitespace-nowrap"
-                >
-                  📍 Pan to Capital ({currentSettlement.name})
-                </button>
-              )}
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Zoom Controls */}
+            <div className="flex items-center gap-1 bg-slate-900 border border-white/10 rounded-md p-0.5">
+              <button
+                type="button"
+                onClick={() => setTreeZoom((z) => Math.max(0.65, Math.round((z - 0.15) * 100) / 100))}
+                className="px-2 py-1 text-xs text-slate-300 hover:text-white bg-transparent border-0 cursor-pointer whitespace-nowrap shrink-0"
+                title="Zoom Out"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => setTreeZoom(1)}
+                className="px-2 py-1 text-[11px] font-mono-tabular text-slate-200 bg-transparent border-0 cursor-pointer whitespace-nowrap shrink-0"
+                title="Reset Zoom"
+              >
+                {Math.round(treeZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setTreeZoom((z) => Math.min(1.5, Math.round((z + 0.15) * 100) / 100))}
+                className="px-2 py-1 text-xs text-slate-300 hover:text-white bg-transparent border-0 cursor-pointer whitespace-nowrap shrink-0"
+                title="Zoom In"
+              >
+                +
+              </button>
             </div>
-          )}
+
+            {currentSettlement && (
+              <>
+                {editKind === 'settlement' ? (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={draftName}
+                      maxLength={40}
+                      autoFocus
+                      onChange={(ev) => setDraftName(ev.target.value)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' && draftName.trim()) {
+                          onRenameSettlement?.(currentSettlement.id, draftName.trim());
+                          setEditKind(null);
+                          onRefresh();
+                        } else if (ev.key === 'Escape') {
+                          setEditKind(null);
+                        }
+                      }}
+                      className="w-36 px-2 py-1 rounded bg-slate-900 border border-sky-400/60 text-slate-50 text-xs outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (draftName.trim()) {
+                          onRenameSettlement?.(currentSettlement.id, draftName.trim());
+                          onRefresh();
+                        }
+                        setEditKind(null);
+                      }}
+                      className="px-2 py-1 rounded bg-sky-400 text-slate-950 text-xs font-bold border-0 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditKind(null)}
+                      className="px-2 py-1 rounded bg-slate-700 text-slate-200 text-xs border-0 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  onRenameSettlement && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftName(currentSettlement.name || '');
+                        setEditKind('settlement');
+                      }}
+                      className="py-1.5 px-2.5 bg-slate-800 border border-white/15 text-slate-200 rounded-md text-xs font-semibold cursor-pointer hover:bg-slate-700 whitespace-nowrap shrink-0"
+                    >
+                      ✏️ Rename {currentSettlement.name}
+                    </button>
+                  )
+                )}
+                {onPanTo && (
+                  <button
+                    onClick={() => {
+                      onPanTo(currentSettlement.center.x, currentSettlement.center.y);
+                      onClose?.();
+                    }}
+                    className="py-1.5 px-3 bg-sky-400/15 border border-sky-400/40 text-sky-400 rounded-md text-xs font-semibold cursor-pointer hover:bg-sky-400/25 whitespace-nowrap shrink-0"
+                  >
+                    📍 Pan to Capital ({currentSettlement.name})
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Interactive SVG Tree Canvas */}
-        <div className="flex-1 min-h-[380px] lg:min-h-[480px] border border-white/8 rounded-xl bg-slate-900/60 relative overflow-auto flex items-center justify-center p-2">
-          {currentDynasty?.lineage && currentDynasty.lineage.length > 0 ? (
-            <svg width="780" height="420" viewBox="0 0 780 420" className="max-w-full h-auto">
+        {/* Interactive Multi-Generation SVG Canvas */}
+        <div className="flex-1 min-h-[340px] border border-white/8 rounded-xl bg-slate-900/60 relative overflow-auto p-3">
+          {pedigree.nodes.length > 0 ? (
+            <svg
+              width={Math.round(pedigree.svgWidth * treeZoom)}
+              height={Math.round(pedigree.svgHeight * treeZoom)}
+              viewBox={`0 0 ${pedigree.svgWidth} ${pedigree.svgHeight}`}
+              className="mx-auto block"
+            >
               <defs>
                 <linearGradient id="monarchNode" x1="0%" y1="0%" x2="100%" y2="100%">
                   <stop offset="0%" stopColor="#1e293b" />
@@ -419,95 +549,141 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
                 </linearGradient>
               </defs>
 
-              <path
-                d="M 390 115 L 390 190 M 230 190 L 550 190 M 230 190 L 230 250 M 390 190 L 390 250 M 550 190 L 550 250"
-                stroke="#475569"
-                strokeWidth="2"
-                fill="none"
-              />
+              {/* Generation Row Guides */}
+              {Array.from(new Set(pedigree.nodes.map((n: any) => Math.max(1, n.generation || 1))))
+                .sort((a, b) => a - b)
+                .map((genNum, idx) => (
+                  <text
+                    key={`gen_lbl_${genNum}`}
+                    x={14}
+                    y={34 + idx * 114 + 38}
+                    fill="#64748b"
+                    fontSize="10"
+                    fontWeight="700"
+                  >
+                    G{genNum}
+                  </text>
+                ))}
 
-              <path
-                d="M 330 85 L 230 85"
-                stroke="#d97706"
-                strokeWidth="2"
-                strokeDasharray="4 4"
-                fill="none"
-              />
+              {/* Parent -> Child Orthogonal Edges */}
+              {pedigree.nodes.map((child: any) => {
+                const cPos = pedigree.posMap.get(child.id);
+                if (!cPos || !Array.isArray(child.parents)) return null;
+                return child.parents.map((pid: number) => {
+                  const pPos = pedigree.posMap.get(pid);
+                  if (!pPos) return null;
+                  const yStart = pPos.y + (pedigree.cardH || 68);
+                  const yEnd = cPos.y;
+                  const midY = (yStart + yEnd) / 2;
+                  return (
+                    <path
+                      key={`edge_${pid}_${child.id}`}
+                      d={`M ${pPos.cx} ${yStart} L ${pPos.cx} ${midY} L ${cPos.cx} ${midY} L ${cPos.cx} ${yEnd}`}
+                      stroke="#475569"
+                      strokeWidth="1.75"
+                      fill="none"
+                    />
+                  );
+                });
+              })}
 
-              {/* Monarch Node */}
-              <g
-                transform="translate(330, 50)"
-                onClick={() => setSelectedNodeId(currentDynasty.monarchId)}
-                className="cursor-pointer"
-              >
-                <rect
-                  width="140"
-                  height="64"
-                  rx="8"
-                  fill="url(#monarchNode)"
-                  stroke={selectedNodeId === currentDynasty.monarchId ? '#38bdf8' : '#f59e0b'}
-                  strokeWidth="2"
-                />
-                <text x="12" y="24" fill="#fbbf24" fontSize="11" fontWeight="700">
-                  👑 MONARCH
-                </text>
-                <text x="12" y="44" fill="#f8fafc" fontSize="13" fontWeight="600">
-                  {currentDynasty.monarchName}
-                </text>
-              </g>
+              {/* Spouse / Consort Dashed Gold Edges */}
+              {pedigree.nodes.map((n: any) => {
+                if (!n.spouseId || n.id > n.spouseId) return null;
+                const posA = pedigree.posMap.get(n.id);
+                const posB = pedigree.posMap.get(n.spouseId);
+                if (!posA || !posB) return null;
+                return (
+                  <path
+                    key={`sp_${n.id}_${n.spouseId}`}
+                    d={`M ${posA.cx} ${posA.cy} L ${posB.cx} ${posB.cy}`}
+                    stroke="#d97706"
+                    strokeWidth="2"
+                    strokeDasharray="4 4"
+                    fill="none"
+                  />
+                );
+              })}
 
-              {/* Consort Node */}
-              <g
-                transform="translate(130, 50)"
-                onClick={() =>
-                  currentDynasty.consortId && setSelectedNodeId(currentDynasty.consortId)
-                }
-                style={{ cursor: currentDynasty.consortId ? 'pointer' : 'default' }}
-              >
-                <rect
-                  width="130"
-                  height="64"
-                  rx="8"
-                  fill="#1e293b"
-                  stroke={selectedNodeId === currentDynasty.consortId ? '#38bdf8' : '#64748b'}
-                  strokeWidth="1.5"
-                />
-                <text x="12" y="24" fill="#94a3b8" fontSize="11" fontWeight="600">
-                  CONSORT
-                </text>
-                <text x="12" y="44" fill="#f8fafc" fontSize="13" fontWeight="600">
-                  {currentDynasty.consortName || 'No Consort'}
-                </text>
-              </g>
+              {/* Noble Nodes */}
+              {pedigree.nodes.map((node: any) => {
+                const pos = pedigree.posMap.get(node.id);
+                if (!pos) return null;
+                const isMonarch = node.id === currentDynasty.monarchId;
+                const isHeir = node.id === currentDynasty.heirId;
+                const isConsort = node.id === currentDynasty.consortId;
+                const isSelected = activeNode?.id === node.id;
+                const isUsurper = Boolean(node.isUsurper);
+                const hadReign = node.reignStart != null;
 
-              {/* Heirs / Children */}
-              {currentDynasty.lineage.slice(1, 4).map((child: any, idx: number) => {
-                const posX = 160 + idx * 160;
-                const isHeir = child.id === currentDynasty.heirId;
-                const isSelected = selectedNodeId === child.id;
+                const strokeColor = isSelected
+                  ? '#38bdf8'
+                  : isMonarch
+                    ? '#f59e0b'
+                    : isHeir
+                      ? '#38bdf8'
+                      : isUsurper
+                        ? '#f43f5e'
+                        : hadReign
+                          ? '#d97706'
+                          : '#475569';
+
+                const roleTag = isMonarch
+                  ? '👑 MONARCH'
+                  : isHeir
+                    ? '★ HEIR'
+                    : isConsort
+                      ? '💍 CONSORT'
+                      : isUsurper
+                        ? '⚔️ USURPER'
+                        : hadReign
+                          ? '👑 FORMER RULER'
+                          : `GEN ${node.generation || 1}`;
+
+                const reignText =
+                  node.reignStart != null
+                    ? `Y${Math.floor(node.reignStart / 400) + 1}–${
+                        node.reignEnd != null ? `Y${Math.floor(node.reignEnd / 400) + 1}` : 'Now'
+                      }`
+                    : node.alive
+                      ? '● Living'
+                      : '✝ Passed';
+
                 return (
                   <g
-                    key={child.id}
-                    transform={`translate(${posX}, 250)`}
-                    onClick={() => setSelectedNodeId(child.id)}
+                    key={`node_${node.id}`}
+                    transform={`translate(${pos.x}, ${pos.y})`}
+                    onClick={() => setSelectedNodeId(node.id)}
                     className="cursor-pointer"
                   >
                     <rect
-                      width="140"
-                      height="64"
+                      width={pedigree.cardW || 152}
+                      height={pedigree.cardH || 68}
                       rx="8"
-                      fill="#1e293b"
-                      stroke={isSelected || isHeir ? '#38bdf8' : '#475569'}
-                      strokeWidth={isHeir ? 2 : 1}
+                      fill={isMonarch || hadReign ? 'url(#monarchNode)' : '#1e293b'}
+                      stroke={strokeColor}
+                      strokeWidth={isSelected || isMonarch ? 2.2 : 1.25}
+                      opacity={node.alive ? 1 : 0.85}
                     />
-                    <text x="10" y="22" fill={isHeir ? '#38bdf8' : '#94a3b8'} fontSize="10" fontWeight="700">
-                      {isHeir ? '★ HEIR APPARENT' : 'PRINCE / PRINCESS'}
+                    <text
+                      x="10"
+                      y="20"
+                      fill={isMonarch || hadReign ? '#fbbf24' : isHeir ? '#38bdf8' : '#94a3b8'}
+                      fontSize="9.5"
+                      fontWeight="700"
+                    >
+                      {roleTag}
                     </text>
-                    <text x="10" y="42" fill="#f8fafc" fontSize="12" fontWeight="600">
-                      {child.name}
+                    <text x="10" y="39" fill="#f8fafc" fontSize="12" fontWeight="600">
+                      {String(node.name || 'Noble').slice(0, 17)}
                     </text>
-                    <text x="10" y="56" fill={child.alive ? '#10b981' : '#ef4444'} fontSize="9">
-                      {child.alive ? '● Living' : '✝ Deceased'}
+                    <text
+                      x="10"
+                      y="55"
+                      fill={node.alive ? '#34d399' : '#94a3b8'}
+                      fontSize="9.5"
+                    >
+                      {reignText}
                     </text>
                   </g>
                 );
@@ -519,6 +695,48 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
             </div>
           )}
         </div>
+
+        {/* Selected Noble Dossier Card */}
+        {activeNode && (
+          <div className="mt-3 p-3.5 rounded-xl bg-slate-900/75 border border-white/10 flex flex-wrap justify-between items-center gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-slate-50 truncate">
+                {activeNode.title || activeNode.name}
+              </div>
+              <div className="text-xs text-slate-300 font-mono-tabular mt-0.5">
+                Generation {activeNode.generation || 1}
+                {' · '}Born Y{Math.floor((activeNode.birthTick || 0) / 400) + 1}
+                {activeNode.reignStart != null
+                  ? ` · Reigned Y${Math.floor(activeNode.reignStart / 400) + 1}–${
+                      activeNode.reignEnd != null
+                        ? `Y${Math.floor(activeNode.reignEnd / 400) + 1}`
+                        : 'Present'
+                    }`
+                  : ''}
+                {' · '}
+                {activeNode.alive
+                  ? 'Living'
+                  : `Deceased Y${Math.floor((activeNode.deathTick || 0) / 400) + 1} (${String(
+                      activeNode.causeOfDeath || 'natural causes'
+                    ).replace(/_/g, ' ')})`}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {onSelectAgent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectAgent(activeNode.id);
+                    onClose?.();
+                  }}
+                  className="py-1.5 px-3 bg-sky-400/15 border border-sky-400/40 rounded-md text-sky-300 text-xs font-semibold cursor-pointer hover:bg-sky-400/25 whitespace-nowrap"
+                >
+                  Inspect Dossier
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

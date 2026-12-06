@@ -338,8 +338,18 @@ export function gossipCandidates(agent, targetAgent) {
 
 export function exchangeGossip(agent, other, now) {
   if (!other || other.id === agent.id) return;
+  const relMap = agent.sim?.relationshipSystem?.relationships;
+  const aHasRel = Boolean(relMap?.get?.(agent.id)?.size);
+  const bHasRel = Boolean(relMap?.get?.(other.id)?.size);
+  const aHasAny = Boolean((agent.memories && agent.memories.length > 0) || (agent.gossipViews && agent.gossipViews.size > 0) || aHasRel);
+  if (!aHasAny) return;
+  const bHasAny = Boolean((other.memories && other.memories.length > 0) || (other.gossipViews && other.gossipViews.size > 0) || bHasRel);
+  if (!bHasAny) return;
+
   const ourNews = gossipCandidates(agent, agent);
+  if (ourNews.length === 0) return;
   const theirNews = gossipCandidates(agent, other);
+  if (theirNews.length === 0) return;
   const inOur = new Set(ourNews);
   const inTheir = new Set(theirNews);
 

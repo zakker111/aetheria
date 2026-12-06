@@ -11,6 +11,7 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { ChroniclePanel } from './components/ChroniclePanel';
 import { NotificationToast } from './components/NotificationToast';
 import { MiniMapRadar } from './components/MiniMapRadar';
+import { MapHoverTooltip } from './components/MapHoverTooltip';
 import { StartScreen, SavedWorldMeta } from './components/StartScreen';
 import { soundManager } from './systems/audio';
 import {
@@ -85,6 +86,19 @@ export const App: React.FC = () => {
   const [simInstance, setSimInstance] = useState<any>(null);
   const [rendererInstance, setRendererInstance] = useState<any>(null);
   const [isMuted, setIsMuted] = useState(() => soundManager.isMuted());
+  const [shakeEnabled, setShakeEnabled] = useState(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const saved = window.localStorage?.getItem('aetheria_shake');
+        if (saved === 'false') return false;
+        if (saved === 'true') return true;
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return false;
+      }
+    } catch {
+      return true;
+    }
+    return true;
+  });
 
   // Title / Active play state
   const [gameScreen, setGameScreen] = useState<'title' | 'playing'>(() => {
@@ -246,6 +260,14 @@ export const App: React.FC = () => {
       const handleDiplomatic = (e: any) => {
         addChronicleEntry(`${e.title}: ${e.description}`);
         showNotification(e.title);
+        if (gameScreenRef.current === 'playing') {
+          if (e.kind === 'war' || e.type === 'war') {
+            soundManager.playWarHorn();
+            rendererRef.current?.triggerScreenShake?.(0.32);
+          } else if (e.kind === 'peace' || e.kind === 'alliance' || e.type === 'peace' || e.type === 'alliance') {
+            soundManager.playPeaceBell();
+          }
+        }
       };
 
       const handleWarband = (e: any) => {
@@ -255,11 +277,18 @@ export const App: React.FC = () => {
       const handlePlundered = (e: any) => {
         addChronicleEntry(`🔥 ${e.attackerName} sacked ${e.defenderName} and plundered stockpiles!`);
         showNotification(`🔥 ${e.attackerName} sacked ${e.defenderName}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playSabotage();
+          rendererRef.current?.triggerScreenShake?.(0.26);
+        }
       };
 
       const handleAgeAdvanced = (e: any) => {
         addChronicleEntry(`🌟 Age Advancement: ${e.settlementName} stepped into the ${e.age}!`);
         showNotification(`🌟 ${e.settlementName} advanced to ${e.icon || ''} ${e.age}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playEraDawn();
+        }
       };
 
       const handleMonumentSurveyed = (e: any) => {
@@ -282,11 +311,18 @@ export const App: React.FC = () => {
           `👑 Succession Crisis in ${e.settlementName || 'a realm'}: ${e.claimantName} challenges ${e.monarchName || 'the crown'}!`
         );
         showNotification(`👑 Civil War in ${e.settlementName || 'a realm'}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playSabotage();
+        }
       };
 
       const handleCrownUsurped = (e: any) => {
         addChronicleEntry(`👑 Usurpation! ${e.usurperName} seized the throne of ${e.settlementName}!`);
         showNotification(`👑 ${e.usurperName} seized ${e.settlementName}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playCoronation();
+          rendererRef.current?.triggerScreenShake?.(0.26);
+        }
       };
 
       const handleRebellionCrushed = (e: any) => {
@@ -323,6 +359,10 @@ export const App: React.FC = () => {
           `☢️ NUCLEAR STRIKE! ${e.attackerName || 'Atomic Power'} hit ${e.targetName || 'frontier'} (${e.casualties || e.deaths || 0} dead, ${e.buildingsRuined || 0} ruined) — Why: ${e.reason || 'Escalation'}.`
         );
         showNotification(`☢️ Nuclear strike on ${e.targetName || 'target'}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playNuke();
+          rendererRef.current?.triggerScreenShake?.(0.95);
+        }
       };
 
       const handleNuclearWarheadBuilt = (e: any) => {
@@ -333,11 +373,18 @@ export const App: React.FC = () => {
       const handleUrbanRebellion = (e: any) => {
         addChronicleEntry(`🔥 Urban Uprising in ${e.settlementName || 'a city'}${e.reason ? ` (${e.reason})` : ''}!`);
         showNotification(`🔥 Urban rebellion erupted in ${e.settlementName || 'a city'}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playSabotage();
+        }
       };
 
       const handleSettlementCollapsed = (e: any) => {
         addChronicleEntry(`🏚️ TOTAL COLLAPSE: ${e.name || 'A city'} fell completely into ruins (${e.reason || 'devastation'}).`);
         showNotification(`🏚️ ${e.name || 'A city'} collapsed completely!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playWarHorn();
+          rendererRef.current?.triggerScreenShake?.(0.55);
+        }
       };
 
       const handleSanctionsImposed = (e: any) => {
@@ -356,6 +403,9 @@ export const App: React.FC = () => {
         addChronicleEntry(`🕵️ ${e.title || 'Covert Op'}: ${e.what || ''}`);
         if (e.detected || e.success) {
           showNotification(`🕵️ ${e.title || 'Covert Operation'}`);
+          if (gameScreenRef.current === 'playing') {
+            soundManager.playSabotage();
+          }
         }
       };
 
@@ -370,12 +420,18 @@ export const App: React.FC = () => {
       const handleWonderCompleted = (e: any) => {
         addChronicleEntry(`🏆 Great Wonder Completed: ${e.settlementName} finished ${e.wonderName} (${e.buffLabel})!`);
         showNotification(`🏆 ${e.settlementName} completed ${e.wonderName}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playEraDawn();
+        }
       };
 
       const handleFortificationsBuilt = (e: any) => {
         addChronicleEntry(
           `🧱 ${e.settlementName || 'A city'} raised ${e.tierName || 'perimeter fortifications'} (${e.segmentsCount || 0} walls, ${e.towersCount || 0} watchtowers).`
         );
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playUpgrade();
+        }
       };
 
       const handleWallBreached = (e: any) => {
@@ -383,12 +439,19 @@ export const App: React.FC = () => {
           `💥 ${e.attackerName || 'Besiegers'} breached ${e.settlementName || 'a city'}'s ${e.wasGate ? 'gatehouse' : 'wall'} at (${e.x}, ${e.y})!`
         );
         showNotification(`💥 Wall breached at ${e.settlementName || 'the frontier'}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playSabotage();
+          rendererRef.current?.triggerScreenShake?.(0.42);
+        }
       };
 
       const handleBuildingUpgraded = (e: any) => {
         addChronicleEntry(`🏛️ ${e.settlementName || 'A realm'} upgraded ${e.levelTitle || e.buildingType} to Lv ${e.level}!`);
         if (e.byPlayer) {
           showNotification(`⬆️ Upgraded to ${e.levelTitle || `Lv ${e.level}`}!`);
+        }
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playUpgrade();
         }
       };
 
@@ -397,6 +460,14 @@ export const App: React.FC = () => {
         addChronicleEntry(`${label} struck at (${e.x}, ${e.y})!`);
         if (!e.manual) {
           showNotification(`${label} struck the realm!`);
+        }
+        if (gameScreenRef.current === 'playing') {
+          if (e.kind === 'flood' || e.kind === 'blizzard') {
+            soundManager.playRain();
+          } else {
+            soundManager.playThunder();
+          }
+          rendererRef.current?.triggerScreenShake?.(e.kind === 'earthquake' ? 0.72 : 0.3);
         }
       };
 
@@ -484,6 +555,28 @@ export const App: React.FC = () => {
         }
       };
 
+      const handleDynastyFounded = (e: any) => {
+        addChronicleEntry(`🏰 House ${e.houseName} founded in ${e.settlementName} by ${e.monarchName}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playCoronation();
+        }
+      };
+
+      const handleCoronation = (e: any) => {
+        addChronicleEntry(`👑 Coronation: ${e.monarchName} of ${e.houseName || 'Royal House'} crowned in ${e.settlementName}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playCoronation();
+        }
+      };
+
+      const handleGreatFigureEmerged = (e: any) => {
+        addChronicleEntry(`⭐ Great Figure: ${e.name} hailed as ${e.title} (${e.discipline}) in ${e.settlementName}!`);
+        showNotification(`⭐ ${e.name} hailed as ${e.title}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playEraDawn();
+        }
+      };
+
       const bindings: Array<[string, (e: any) => void]> = [
         ['AGENT_CREATED', handleAgentCreated],
         ['AGENT_DIED', handleAgentDied],
@@ -529,6 +622,9 @@ export const App: React.FC = () => {
         ['CRISIS_RESOLVED', handleCrisisResolved],
         ['GOVERNMENT_CHANGED', handleGovernmentChanged],
         ['LAW_ENACTED', handleLawEnacted],
+        ['DYNASTY_FOUNDED', handleDynastyFounded],
+        ['CORONATION', handleCoronation],
+        ['GREAT_FIGURE_EMERGED', handleGreatFigureEmerged],
       ];
 
       for (const [evName, fn] of bindings) {
@@ -671,8 +767,11 @@ export const App: React.FC = () => {
       if (isPlaying && currentSpeed > 0) {
         const stepInterval = TICK_RATE / currentSpeed;
         accumulator += frameDt;
+        const maxSteps = currentSpeed >= 8 ? 8 : currentSpeed >= 4 ? 5 : 4;
+        const loopStart = performance.now();
         let steps = 0;
-        while (accumulator >= stepInterval && steps < 4) {
+        while (accumulator >= stepInterval && steps < maxSteps) {
+          if (steps > 0 && performance.now() - loopStart > 28) break;
           activeSim.tick();
           accumulator -= stepInterval;
           steps++;
@@ -768,24 +867,29 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleTogglePause = () => {
+  const handleSetSpeed = useCallback((nextSpeed: number) => {
     if (!simRef.current) return;
-    if (simRef.current.clock.speed > 0) {
+    soundManager.playClick();
+    if (nextSpeed <= 0) {
       simRef.current.clock.pause();
     } else {
-      simRef.current.clock.setSpeed(1);
+      simRef.current.clock.setSpeed(nextSpeed);
     }
     publishWorldHudSnapshot(buildWorldHudSnapshot(simRef.current, societiesOpenRef.current, diplomacyOpenRef.current));
+  }, []);
+
+  const handleTogglePause = () => {
+    if (!simRef.current) return;
+    handleSetSpeed(simRef.current.clock.speed > 0 ? 0 : 1);
   };
 
   const handleCycleSpeed = () => {
     if (!simRef.current) return;
-    const speeds = [0.5, 1, 2, 4];
+    const speeds = [0.5, 1, 2, 4, 8];
     const currIdx = speeds.indexOf(simRef.current.clock.speed);
     const nextIdx = (currIdx + 1) % speeds.length;
     const newSpeed = speeds[nextIdx];
-    simRef.current.clock.setSpeed(newSpeed);
-    publishWorldHudSnapshot(buildWorldHudSnapshot(simRef.current, societiesOpenRef.current, diplomacyOpenRef.current));
+    handleSetSpeed(newSpeed);
     showNotification(
       `Time speed set to ${newSpeed}x${
         newSpeed === 0.5 ? ' (Relaxed pace)' : newSpeed === 1 ? ' (Normal pace)' : ' (Fast forward)'
@@ -862,6 +966,16 @@ export const App: React.FC = () => {
       if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePause();
+      } else if (e.key === '[' || e.key === '-') {
+        const steps = [0, 0.5, 1, 2, 4, 8];
+        const curr = simRef.current?.clock?.speed ?? 1;
+        const idx = Math.max(0, steps.findIndex((v) => Math.abs(v - curr) < 0.01));
+        if (idx > 0) handleSetSpeed(steps[idx - 1]);
+      } else if (e.key === ']' || e.key === '=') {
+        const steps = [0, 0.5, 1, 2, 4, 8];
+        const curr = simRef.current?.clock?.speed ?? 1;
+        const idx = steps.findIndex((v) => Math.abs(v - curr) < 0.01);
+        if (idx >= 0 && idx < steps.length - 1) handleSetSpeed(steps[idx + 1]);
       } else if (e.key === 'w' || e.key === 'W') {
         setDiplomacyOpen((prev) => !prev);
       } else {
@@ -1123,6 +1237,14 @@ export const App: React.FC = () => {
     const next = soundManager.toggleMute();
     setIsMuted(next);
     showNotification(next ? '🔇 Sound muted' : '🔊 Sound enabled');
+  };
+
+  const handleToggleShake = () => {
+    const next = !shakeEnabled;
+    setShakeEnabled(next);
+    rendererRef.current?.setShakeEnabled?.(next);
+    soundManager.playClick();
+    showNotification(next ? '📳 Camera impact shake enabled' : '📴 Camera impact shake disabled');
   };
 
   const handleLaunchSpyOp = (fromId: number, targetId: number, opType = 'sabotage_granary') => {
@@ -1543,6 +1665,7 @@ export const App: React.FC = () => {
                   onCycleHeight={handleCycleHeight}
                   onTogglePause={handleTogglePause}
                   onCycleSpeed={handleCycleSpeed}
+                  onSetSpeed={handleSetSpeed}
                   onCenterCamera={handleCenterCamera}
                   onNextBattle={handleNextBattle}
                   onSpawnResources={handleSpawnResources}
@@ -1574,6 +1697,8 @@ export const App: React.FC = () => {
                   civilizationOpen={civilizationOpen}
                   isMuted={isMuted}
                   onToggleMute={handleToggleMute}
+                  shakeEnabled={shakeEnabled}
+                  onToggleShake={handleToggleShake}
                   warsCount={wars.length}
                   treatiesCount={treaties.length}
                   scenario={scenario}
@@ -1675,6 +1800,10 @@ export const App: React.FC = () => {
                   <ChroniclePanel
                     events={chronicleEvents}
                     structuredEntries={chronicleEntries}
+                    onOpenTimeline={() => {
+                      setCivilizationRequestedTab('timeline');
+                      setCivilizationOpen(true);
+                    }}
                     onExportWorld={handleExportWorld}
                     onExportChronicle={handleExportChronicle}
                     onPanTo={handlePanTo}
@@ -1733,6 +1862,9 @@ export const App: React.FC = () => {
               />
             )}
           </Suspense>
+
+          {/* Spatial Map Hover Tooltip */}
+          <MapHoverTooltip />
         </>
       )}
 

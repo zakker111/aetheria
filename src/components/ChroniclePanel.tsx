@@ -6,6 +6,7 @@ interface ChroniclePanelProps {
   structuredEntries?: ChronicleEntrySummary[];
   onExportWorld?: () => void;
   onExportChronicle?: () => void;
+  onOpenTimeline?: () => void;
   onPanTo?: (x: number, y: number) => void;
   onSelectAgent?: (agentId: number) => void;
   onSelectBuilding?: (buildingId: number) => void;
@@ -30,6 +31,7 @@ const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
   structuredEntries = [],
   onExportWorld,
   onExportChronicle,
+  onOpenTimeline,
   onPanTo,
   onSelectAgent,
   onSelectBuilding,
@@ -48,6 +50,16 @@ const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
       <div className="flex items-center justify-between font-semibold text-sky-400 mb-1.5 border-b border-white/8 pb-1 text-[13px] gap-1.5">
         <span className="whitespace-nowrap">📜 World Chronicle</span>
         <div className="flex gap-1 items-center">
+          {onOpenTimeline && (
+            <button
+              type="button"
+              onClick={onOpenTimeline}
+              title="Open full World Timeline, World Records & Great Figures"
+              className="bg-amber-400/18 border border-amber-400/40 hover:bg-amber-400/30 rounded text-amber-300 text-[9px] font-semibold px-1.5 py-0.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              ⏳ Timeline
+            </button>
+          )}
           {onExportChronicle && (
             <button
               type="button"

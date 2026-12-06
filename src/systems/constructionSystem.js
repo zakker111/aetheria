@@ -446,6 +446,7 @@ export class ConstructionSystem {
         building.isComplete = true;
         building.complete = true;
         building.health = building.maxHealth;
+        (this.simulation || this.worldState?.simulation)?._invalidateBuildingCache?.();
 
         const targetSettlement = building.settlementId != null
             ? (this.simulation || this.worldState?.simulation)?.settlementSystem?.settlements?.get(building.settlementId)

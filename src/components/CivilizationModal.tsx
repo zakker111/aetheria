@@ -8,8 +8,10 @@ import { StatisticsTab } from './civilization/StatisticsTab';
 import { EpochsAndKnowledgeTab } from './civilization/EpochsAndKnowledgeTab';
 import { GovernmentAndLawsTab } from './civilization/GovernmentAndLawsTab';
 import { CitiesHistoryTab } from './civilization/CitiesHistoryTab';
+import { TimelineAndRecordsTab } from './civilization/TimelineAndRecordsTab';
 
 export type CivilizationModalTab =
+  | 'timeline'
   | 'dynasties'
   | 'cities'
   | 'epochs'
@@ -152,6 +154,18 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
           {/* Navigation Tabs */}
           <div className="flex items-center gap-1 bg-slate-800/70 p-1 rounded-[10px] border border-white/8 overflow-x-auto max-w-[calc(100vw-88px)]">
             <button
+              onClick={() => setActiveTab('timeline')}
+              className={`py-2 px-3 md:px-4 rounded-lg border-0 font-semibold text-xs md:text-[13px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'timeline'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-transparent text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>⏳</span>
+              <span>Timeline &amp; Records</span>
+            </button>
+
+            <button
               onClick={() => setActiveTab('dynasties')}
               className={`py-2 px-3 md:px-4 rounded-lg border-0 font-semibold text-xs md:text-[13px] cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                 activeTab === 'dynasties'
@@ -277,6 +291,17 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
 
       {/* Main Content Body */}
       <div key={simInstanceKey} className="flex-1 overflow-hidden flex">
+        {activeTab === 'timeline' && (
+          <TimelineAndRecordsTab
+            simulation={sim}
+            settlements={settlements}
+            onSelectAgent={onSelectAgent}
+            onSelectBuilding={onSelectBuilding}
+            onPanTo={onPanTo}
+            onClose={onClose}
+          />
+        )}
+
         {activeTab === 'dynasties' && (
           <DynastiesTab
             simulation={sim}
@@ -284,7 +309,9 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             settlements={settlements}
             onRenameSettlement={onRenameSettlement}
             onRenameAgent={onRenameAgent}
+            onSelectAgent={onSelectAgent}
             onPanTo={onPanTo}
+            onClose={onClose}
             onRefresh={bumpUi}
           />
         )}

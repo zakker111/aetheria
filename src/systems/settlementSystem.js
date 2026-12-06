@@ -509,6 +509,7 @@ export class SettlementSystem {
           gone.isRuined = true;
           gone.health = 0;
           gone.ruinedAtTick = gone.ruinedAtTick ?? tickNow;
+          this.sim?._invalidateBuildingCache?.();
           if (this.sim?.world?.scorchTile) {
             this.sim.world.scorchTile(Math.floor(gone.x), Math.floor(gone.y), 200);
           }
@@ -568,6 +569,7 @@ export class SettlementSystem {
           b.ruinedAtTick = b.ruinedAtTick ?? tick;
         }
       }
+      this.sim?._invalidateBuildingCache?.();
     }
 
     // Clean up diplomacy, wars, trade routes, and age/nuclear records

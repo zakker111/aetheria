@@ -82,12 +82,19 @@ export function buildSettlementInspectPayload(
   const guilds = sim.espionageSystem?.getSettlementGuilds?.(sId);
   const fortifications =
     fortSummaryOverride ?? sim.fortificationSystem?.getSettlementFortificationSummary?.(sId);
-  const docksCount = (sim.buildings || []).filter(
-    (b: any) => b.settlementId === sId && (b.buildingType || b.type) === 'dock' && !b.isRuined
-  ).length;
-  const vesselsCount = (sim.navalSystem?.vessels || []).filter(
-    (v: any) => v.settlementId === sId
-  ).length;
+  let docksCount = 0;
+  const bList = settlement.buildings || sim.buildings || [];
+  for (let i = 0; i < bList.length; i++) {
+    const b = bList[i];
+    if (b && b.settlementId === sId && (b.buildingType || b.type) === 'dock' && !b.isRuined) {
+      docksCount++;
+    }
+  }
+  let vesselsCount = 0;
+  const vList = sim.navalSystem?.vessels || [];
+  for (let i = 0; i < vList.length; i++) {
+    if (vList[i] && vList[i].settlementId === sId) vesselsCount++;
+  }
 
   const tickNow = sim.clock?.tick ?? 0;
   const currentSeason = sim.clock?.getSeason?.() || 'spring';
@@ -347,6 +354,11 @@ export function buildWorldHudSnapshot(
 
       if (includeDiplomacy) {
         const allSettlements = Array.from(settlementMap.values());
+        const warheadsArr = new Array<number>(allSettlements.length);
+        const ageSys = sim.civilizationAgeSystem;
+        for (let i = 0; i < allSettlements.length; i++) {
+          warheadsArr[i] = ageSys?.getNuclearProgram?.(allSettlements[i].id)?.warheads || 0;
+        }
         const relArr: RelationSummary[] = [];
         for (let i = 0; i < allSettlements.length; i++) {
           for (let j = i + 1; j < allSettlements.length; j++) {
@@ -367,8 +379,8 @@ export function buildWorldHudSnapshot(
                 score: rel.score,
                 sanctioned: (rel.sanctionedUntil || 0) > tickNow,
                 commonEnemyName,
-                s1Warheads: sim.civilizationAgeSystem?.getNuclearProgram?.(s1.id)?.warheads || 0,
-                s2Warheads: sim.civilizationAgeSystem?.getNuclearProgram?.(s2.id)?.warheads || 0,
+                s1Warheads: warheadsArr[i],
+                s2Warheads: warheadsArr[j],
               });
             }
           }

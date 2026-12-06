@@ -13,6 +13,11 @@ export const WEATHER_TYPES = {
   BLIZZARD: { id: 'blizzard', name: 'Blizzard', icon: '🌨️', ambientLight: 0.72, description: 'Gale-force snowstorm freezing lakes solid and straining town firewood' },
 };
 
+const WEATHER_BY_ID = Object.create(null);
+for (const cfg of Object.values(WEATHER_TYPES)) {
+  WEATHER_BY_ID[cfg.id] = cfg;
+}
+
 const SEASON_WEATHER_POOLS = {
   spring: ['clear', 'rain', 'clear', 'rain', 'storm', 'clear'],
   summer: ['clear', 'clear', 'drought', 'clear', 'storm', 'drought'],
@@ -33,7 +38,7 @@ export class WeatherSystem {
   }
 
   getWeatherInfo() {
-    const wConfig = Object.values(WEATHER_TYPES).find(w => w.id === this.currentWeather) || WEATHER_TYPES.CLEAR;
+    const wConfig = WEATHER_BY_ID[this.currentWeather] || WEATHER_TYPES.CLEAR;
     return {
       type: this.currentWeather,
       name: wConfig.name,
@@ -44,12 +49,12 @@ export class WeatherSystem {
   }
 
   setWeather(type, duration = 600) {
-    if (!WEATHER_TYPES[type.toUpperCase()] && !Object.values(WEATHER_TYPES).some(w => w.id === type)) return;
+    const wConfig = WEATHER_TYPES[type.toUpperCase()] || WEATHER_BY_ID[type];
+    if (!wConfig) return;
     this.currentWeather = type;
     this.weatherDuration = duration;
     this.weatherStartTick = this.sim.clock.tick;
 
-    const wConfig = Object.values(WEATHER_TYPES).find(w => w.id === type) || WEATHER_TYPES.CLEAR;
     const season = this.sim?.clock?.getSeason?.() || 'spring';
     this.sim?.world?.updateSeasonalIce?.(season, type);
 
@@ -72,11 +77,19 @@ export class WeatherSystem {
 
     // Rain & Storm environmental effects
     if (this.currentWeather === 'rain' || this.currentWeather === 'storm') {
-      // 1. Douse burning fires naturally
+      // 1. Douse burning fires naturally (bounded by active fire box)
       if (world.fireTiles && this.sim._fireActive) {
-        for (let i = 0; i < world.fireTiles.length; i++) {
-          if (world.fireTiles[i] > 0) {
-            world.fireTiles[i] = Math.max(0, world.fireTiles[i] - 2);
+        const ft = world.fireTiles;
+        const w = world.width, h = world.height;
+        const minX = world._fireMinX !== undefined ? Math.max(0, world._fireMinX) : 0;
+        const maxX = world._fireMaxX !== undefined ? Math.min(w - 1, world._fireMaxX) : w - 1;
+        const minY = world._fireMinY !== undefined ? Math.max(0, world._fireMinY) : 0;
+        const maxY = world._fireMaxY !== undefined ? Math.min(h - 1, world._fireMaxY) : h - 1;
+        for (let y = minY; y <= maxY; y++) {
+          const row = y * w;
+          for (let x = minX; x <= maxX; x++) {
+            const v = ft[row + x];
+            if (v > 0) ft[row + x] = v > 2 ? v - 2 : 0;
           }
         }
       }
@@ -90,11 +103,19 @@ export class WeatherSystem {
         }
       }
     } else if (this.currentWeather === 'snow' || this.currentWeather === 'blizzard') {
-      // Snow gently dampens open wildfires
+      // Snow gently dampens open wildfires (bounded by active fire box)
       if (world.fireTiles && this.sim._fireActive) {
-        for (let i = 0; i < world.fireTiles.length; i++) {
-          if (world.fireTiles[i] > 0) {
-            world.fireTiles[i] = Math.max(0, world.fireTiles[i] - 1);
+        const ft = world.fireTiles;
+        const w = world.width, h = world.height;
+        const minX = world._fireMinX !== undefined ? Math.max(0, world._fireMinX) : 0;
+        const maxX = world._fireMaxX !== undefined ? Math.min(w - 1, world._fireMaxX) : w - 1;
+        const minY = world._fireMinY !== undefined ? Math.max(0, world._fireMinY) : 0;
+        const maxY = world._fireMaxY !== undefined ? Math.min(h - 1, world._fireMaxY) : h - 1;
+        for (let y = minY; y <= maxY; y++) {
+          const row = y * w;
+          for (let x = minX; x <= maxX; x++) {
+            const v = ft[row + x];
+            if (v > 0) ft[row + x] = v - 1;
           }
         }
       }
@@ -227,6 +248,7 @@ export class WeatherSystem {
             b.health = Math.max(0, (b.health || 100) - dmg);
             if (b.health <= 0) { b.isRuined = true; b.ruinedAtTick = tick; }
           }
+          if (b.isRuined) this.sim._invalidateBuildingCache?.();
           damagedBuildings++;
         }
       }
@@ -262,6 +284,7 @@ export class WeatherSystem {
             b.health = Math.max(0, (b.health || 100) - dmg);
             if (b.health <= 0) { b.isRuined = true; b.ruinedAtTick = tick; }
           }
+          if (b.isRuined) this.sim._invalidateBuildingCache?.();
           damagedBuildings++;
         }
       }

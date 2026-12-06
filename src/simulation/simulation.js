@@ -41,6 +41,8 @@ import {
   buildAgentDossier,
   getAgentDossier,
   getHistoricalPeopleRoster,
+  evaluateGreatFigures,
+  getWorldHistoryAndRecords,
 } from "./modules/historicalBiography.js";
 import {
   applyWarringScenario,
@@ -187,6 +189,9 @@ export class Simulation {
     // O(buildings) per tick). Pure data - no RNG involved, determinism-safe.
     this.incompleteBuildings = [];
     this._incompleteBuildingsTick = -1;
+    // Perf: monotonic dirty sequence for per-tick building bonus/status indices.
+    // Bumped once per tick start plus mid-tick when buildings complete, upgrade, or ruin.
+    this._bldgDirtySeq = 0;
     // Ground loot piles (Phase 1 deep economy): dropped by the dead, scavenged
     // by the living. Kept out of the spatial index; scanned directly per tick.
     this.groundItems = [];
@@ -215,6 +220,7 @@ export class Simulation {
     this.metricsHistory = [];
 
     // High-agent performance scaling & Spatial LOD (1,000-2,500 agents)
+    this._inSimTick = false;
     this.viewportBounds = null;
     this.lodEnabled = true;
     this.selectedEntityId = null;
@@ -250,6 +256,7 @@ export class Simulation {
           // crash on building.update()). Only real Building entities belong.
           if (typeof entity.update === 'function' && typeof entity.serialize === 'function') {
             this.buildings.push(entity);
+            this._bldgDirtySeq = (this._bldgDirtySeq + 1) | 0;
           }
         } else if (entity?.type === 'resource') {
           this.resources.push(entity);
@@ -841,76 +848,86 @@ export class Simulation {
     return 2;                      // outer world / hinterland macro tier
   }
 
+  _invalidateBuildingCache() {
+    this._bldgDirtySeq = (this._bldgDirtySeq + 1) | 0;
+  }
+
   // Main simulation tick (doc 03: high-level tick order)
   tick() {
     const tStart = (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : 0;
-    this.clock.advance();
-    
-    // Update environment
-    this.updateEnvironment();
-    
-    // Update agents
-    this.updateAgents();
-    
-    // Update resources
-    this.updateResources();
-    
-    // Update buildings
-    this.updateBuildings();
-    
-    // Phase 2: Update emergent systems
-    this.updateRelationships();
-    this.updateSettlements();
-    this.updateDynasties();
-    this.updatePioneers(); // god-spawned wanderers found new villages
-    this.updateCulture(); // Societies & Culture
-    this.updateGovernance(); // State governments & social laws
-    this.updateCrises(); // Historical era crises & mitigation
-    this.updateEconomy();
-    this.updateCrafting();
-    this.updateTrade(); // NEW: Trade caravans
-    this.updateAging(); // NEW: Age/lifecycle
-    
-    // Phase 3: Update advanced systems
-    this.updateEvents();
-    this.updateFactions();
-    this.updateDiplomacy(); // NEW: Inter-settlement diplomacy, treaties, alliances & war declarations
-    this.updateEspionage(); // Covert spy operations & guild factions
-    this.updateWarfare(); // NEW: Warbands, tactical formations, sieges & battlefield clashes
-    this.updateFormations(); // Military formations
-    
-    // Phase 4-6: Update new systems
-    this.updateCombat();
-    this.updateConstruction();
-    this.updateReligion();
-    this.updateInfrastructure(); // NEW: Roads/bridges
-    this.updateFortifications(); // Perimeter walls, gates, watchtowers & breaches
-    this.updateNaval(); // Coastal docks, fishing boats, river barges, amphibious raids
+    this._inSimTick = true;
+    try {
+      this.clock.advance();
+      this._bldgDirtySeq = (this._bldgDirtySeq + 1) | 0;
+      
+      // Update environment
+      this.updateEnvironment();
+      
+      // Update agents
+      this.updateAgents();
+      
+      // Update resources
+      this.updateResources();
+      
+      // Update buildings
+      this.updateBuildings();
+      
+      // Phase 2: Update emergent systems
+      this.updateRelationships();
+      this.updateSettlements();
+      this.updateDynasties();
+      this.updatePioneers(); // god-spawned wanderers found new villages
+      this.updateCulture(); // Societies & Culture
+      this.updateGovernance(); // State governments & social laws
+      this.updateCrises(); // Historical era crises & mitigation
+      this.updateEconomy();
+      this.updateCrafting();
+      this.updateTrade(); // NEW: Trade caravans
+      this.updateAging(); // NEW: Age/lifecycle
+      
+      // Phase 3: Update advanced systems
+      this.updateEvents();
+      this.updateFactions();
+      this.updateDiplomacy(); // NEW: Inter-settlement diplomacy, treaties, alliances & war declarations
+      this.updateEspionage(); // Covert spy operations & guild factions
+      this.updateWarfare(); // NEW: Warbands, tactical formations, sieges & battlefield clashes
+      this.updateFormations(); // Military formations
+      
+      // Phase 4-6: Update new systems
+      this.updateCombat();
+      this.updateConstruction();
+      this.updateReligion();
+      this.updateInfrastructure(); // NEW: Roads/bridges
+      this.updateFortifications(); // Perimeter walls, gates, watchtowers & breaches
+      this.updateNaval(); // Coastal docks, fishing boats, river barges, amphibious raids
 
-    // Sync spatial index for agents moved by post-decision systems (warfare,
-    // formations, aging, naval) so wildlife scans and save/load stay parity-exact.
-    this.world.updateMovedAgents(this.agents);
+      // Sync spatial index for agents moved by post-decision systems (warfare,
+      // formations, aging, naval) so wildlife scans and save/load stay parity-exact.
+      this.world.updateMovedAgents(this.agents);
 
-    // Ecology: wildlife roam/breed/hunt after agents move so prey flee logic
-    // sees fresh positions. (Chronicle is event-driven — no per-tick update.)
-    this.animalSystem.update(this.clock.tick);
+      // Ecology: wildlife roam/breed/hunt after agents move so prey flee logic
+      // sees fresh positions. (Chronicle is event-driven — no per-tick update.)
+      this.animalSystem.update(this.clock.tick);
 
-    // Periodically rebuild spatial index to correct drift from moving agents
-    // and prune stale entries for dead/removed entities (prevents perception
-    // slowdowns and ghost entities in dense areas).
-    if (this.clock.tick % 100 === 0) {
-      this.world.rebuildSpatialIndex(this.agents, this.resources, this.buildings,
-        this.animalSystem?.animals || []);
-    }
+      // Periodically rebuild spatial index to correct drift from moving agents
+      // and prune stale entries for dead/removed entities (prevents perception
+      // slowdowns and ghost entities in dense areas).
+      if (this.clock.tick % 100 === 0) {
+        this.world.rebuildSpatialIndex(this.agents, this.resources, this.buildings,
+          this.animalSystem?.animals || []);
+      }
 
-    if (this.clock.tick === 1 || this.clock.tick % 20 === 0) {
-      this.recordMetricsSnapshot();
-    }
+      if (this.clock.tick === 1 || this.clock.tick % 20 === 0) {
+        this.recordMetricsSnapshot();
+      }
 
-    if (tStart > 0) {
-      const elapsed = performance.now() - tStart;
-      this.lodStats.lastTickMs = elapsed;
-      this.lodStats.avgTickMs = this.lodStats.avgTickMs > 0 ? (this.lodStats.avgTickMs * 0.9 + elapsed * 0.1) : elapsed;
+      if (tStart > 0) {
+        const elapsed = performance.now() - tStart;
+        this.lodStats.lastTickMs = elapsed;
+        this.lodStats.avgTickMs = this.lodStats.avgTickMs > 0 ? (this.lodStats.avgTickMs * 0.9 + elapsed * 0.1) : elapsed;
+      }
+    } finally {
+      this._inSimTick = false;
     }
   }
   
@@ -1861,6 +1878,10 @@ export class Simulation {
     return getHistoricalPeopleRoster(this);
   }
 
+  getWorldHistoryAndRecords() {
+    return getWorldHistoryAndRecords(this);
+  }
+
   applyWarringScenario() {
     return applyWarringScenario(this);
   }
@@ -1899,6 +1920,9 @@ export class Simulation {
 
   recordMetricsSnapshot() {
     const tick = this.clock?.tick ?? 0;
+    if (tick > 0 && tick % 20 === 0) {
+      evaluateGreatFigures(this);
+    }
     if (!Array.isArray(this.metricsHistory)) this.metricsHistory = [];
     const prev = this.metricsHistory[this.metricsHistory.length - 1];
     if (prev && prev.tick === tick) return prev;

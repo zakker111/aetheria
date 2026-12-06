@@ -360,6 +360,8 @@ export class GovernanceSystem {
     this.sim = sim;
     this.settlementPolicies = new Map();
     this.lastUpdateTick = -1;
+    this._policyDirtySeq = 0;
+    this._modsCache = new Map();
   }
 
   _ensurePolicy(settlementId) {
@@ -374,11 +376,20 @@ export class GovernanceSystem {
         reformCooldownUntil: 0,
         unrest: 0,
       });
+      this._policyDirtySeq = (this._policyDirtySeq + 1) | 0;
     }
     return this.settlementPolicies.get(settlementId);
   }
 
   getSettlementModifiers(settlementId) {
+    const inTick = Boolean(this.sim?._inSimTick);
+    const tick = this.sim?.clock?.tick ?? 0;
+    const seq = this._policyDirtySeq;
+    const crisisTick = this.sim?.crisisSystem?.lastUpdateTick ?? -1;
+    const cached = this._modsCache.get(settlementId);
+    if (inTick && cached && cached.tick === tick && cached.seq === seq && cached.crisisTick === crisisTick) {
+      return cached.value;
+    }
     const policy = this._ensurePolicy(settlementId);
     const gov = GOVERNMENT_CATALOG[policy.governmentId] || GOVERNMENT_CATALOG.tribal_council;
     const mods = {
@@ -416,7 +427,7 @@ export class GovernanceSystem {
       if (activeCrises.unrestDelta) mods.unrestDelta += activeCrises.unrestDelta;
     }
 
-    return {
+    const value = {
       knowledgeMult: Number(mods.knowledgeMult.toFixed(2)),
       foodMult: Number(mods.foodMult.toFixed(2)),
       craftMult: Number(mods.craftMult.toFixed(2)),
@@ -427,6 +438,8 @@ export class GovernanceSystem {
       squadBonus: Math.max(0, Math.round(mods.squadBonus)),
       airDefenseBonus: Math.min(0.65, Number(mods.airDefenseBonus.toFixed(2))),
     };
+    this._modsCache.set(settlementId, { tick, seq: this._policyDirtySeq, crisisTick, value });
+    return value;
   }
 
   getSettlementGovernance(settlementId) {
@@ -497,6 +510,7 @@ export class GovernanceSystem {
     const prevId = policy.governmentId;
     policy.governmentId = gov.id;
     policy.adoptedAtTick = now;
+    this._policyDirtySeq = (this._policyDirtySeq + 1) | 0;
     if (byPlayer) {
       policy.playerLocked = true;
       policy.reformCooldownUntil = now + 200;
@@ -545,6 +559,7 @@ export class GovernanceSystem {
     if (!policy.laws) policy.laws = getDefaultLawsForEpoch(epochId);
     const prevLaw = policy.laws[slotKey];
     policy.laws[slotKey] = law.id;
+    this._policyDirtySeq = (this._policyDirtySeq + 1) | 0;
     if (byPlayer) {
       policy.playerLocked = true;
       policy.reformCooldownUntil = now + 160;
@@ -571,6 +586,7 @@ export class GovernanceSystem {
     policy.laws = getDefaultLawsForEpoch(era);
     policy.adoptedAtTick = tick;
     policy.playerLocked = false;
+    this._policyDirtySeq = (this._policyDirtySeq + 1) | 0;
     return policy;
   }
 

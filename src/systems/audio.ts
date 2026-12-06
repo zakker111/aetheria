@@ -7,6 +7,7 @@
 class SoundManager {
   private ctx: AudioContext | null = null;
   private muted: boolean = false;
+  private lastCueAt: Map<string, number> = new Map();
 
   constructor() {
     try {
@@ -16,6 +17,23 @@ class SoundManager {
       }
     } catch {
       this.muted = false;
+    }
+  }
+
+  private canPlay(cue: string, cooldownMs: number): boolean {
+    if (this.muted) return false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const prev = this.lastCueAt.get(cue) ?? -Infinity;
+    if (now - prev < cooldownMs) return false;
+    this.lastCueAt.set(cue, now);
+    return true;
+  }
+
+  private fillNoiseBuffer(data: Float32Array, seedOffset = 1) {
+    let s = (0x9e3779b9 ^ seedOffset) >>> 0;
+    for (let i = 0; i < data.length; i++) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      data[i] = (s / 2147483648) - 1;
     }
   }
 
@@ -59,7 +77,7 @@ class SoundManager {
    * Divine Blessing / Miracle: shimmering ethereal arpeggio chords
    */
   public playBless() {
-    if (this.muted) return;
+    if (!this.canPlay('bless', 240)) return;
     try {
       const ctx = this.initCtx();
       if (!ctx) return;
@@ -92,7 +110,7 @@ class SoundManager {
    * Lightning / Smite: explosive low boom with crackle
    */
   public playThunder() {
-    if (this.muted) return;
+    if (!this.canPlay('thunder', 320)) return;
     try {
       const ctx = this.initCtx();
       if (!ctx) return;
@@ -114,12 +132,10 @@ class SoundManager {
       osc.stop(now + 0.75);
 
       // 2. Filtered noise burst (lightning crack)
-      const bufferSize = ctx.sampleRate * 0.35;
+      const bufferSize = Math.floor(ctx.sampleRate * 0.35);
       const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
+      this.fillNoiseBuffer(data, 17);
 
       const noise = ctx.createBufferSource();
       noise.buffer = buffer;
@@ -146,18 +162,16 @@ class SoundManager {
    * Rain / Douse: rushing water wave
    */
   public playRain() {
-    if (this.muted) return;
+    if (!this.canPlay('rain', 420)) return;
     try {
       const ctx = this.initCtx();
       if (!ctx) return;
       const now = ctx.currentTime;
 
-      const bufferSize = ctx.sampleRate * 0.8;
+      const bufferSize = Math.floor(ctx.sampleRate * 0.8);
       const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
+      this.fillNoiseBuffer(data, 31);
 
       const noise = ctx.createBufferSource();
       noise.buffer = buffer;
@@ -186,7 +200,7 @@ class SoundManager {
    * War Horn: deep imperial brass rally call
    */
   public playWarHorn() {
-    if (this.muted) return;
+    if (!this.canPlay('warHorn', 850)) return;
     try {
       const ctx = this.initCtx();
       if (!ctx) return;
@@ -205,7 +219,7 @@ class SoundManager {
         filter.frequency.linearRampToValueAtTime(800, start + dur * 0.4);
 
         gain.gain.setValueAtTime(0.001, start);
-        gain.gain.linearRampToValueAtTime(0.15, start + 0.08);
+        gain.gain.linearRampToValueAtTime(0.14, start + 0.08);
         gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
 
         osc.connect(filter);
@@ -225,7 +239,7 @@ class SoundManager {
    * Peace Bell: pristine resonant temple chime
    */
   public playPeaceBell() {
-    if (this.muted) return;
+    if (!this.canPlay('peaceBell', 850)) return;
     try {
       const ctx = this.initCtx();
       if (!ctx) return;
@@ -254,10 +268,183 @@ class SoundManager {
   }
 
   /**
+   * Era Dawn / Wonder / Great Figure: luminous harmonic fanfare
+   */
+  public playEraDawn() {
+    if (!this.canPlay('eraDawn', 1200)) return;
+    try {
+      const ctx = this.initCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [293.66, 440.0, 587.33, 880.0]; // D4 A4 D5 A5
+
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = idx < 2 ? 'triangle' : 'sine';
+        const start = now + idx * 0.09;
+        osc.frequency.setValueAtTime(freq, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.09, start + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.9);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.95);
+      });
+    } catch {}
+  }
+
+  /**
+   * Royal Coronation / Dynasty Founded: warm ceremonial chord
+   */
+  public playCoronation() {
+    if (!this.canPlay('coronation', 900)) return;
+    try {
+      const ctx = this.initCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [349.23, 440.0, 523.25]; // F4 A4 C5
+
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+
+        osc.type = 'sawtooth';
+        const start = now + idx * 0.07;
+        osc.frequency.setValueAtTime(freq, start);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(720, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.06, start + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0005, start + 0.7);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.75);
+      });
+    } catch {}
+  }
+
+  /**
+   * Nuclear Strike: deep sub-bass drop + filtered blast wave
+   */
+  public playNuke() {
+    if (!this.canPlay('nuke', 1000)) return;
+    try {
+      const ctx = this.initCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(110, now);
+      sub.frequency.exponentialRampToValueAtTime(24, now + 1.1);
+
+      subGain.gain.setValueAtTime(0.28, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+
+      sub.connect(subGain);
+      subGain.connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + 1.3);
+
+      const bufferSize = Math.floor(ctx.sampleRate * 0.9);
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      this.fillNoiseBuffer(buffer.getChannelData(0), 79);
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(950, now);
+      filter.frequency.exponentialRampToValueAtTime(110, now + 0.9);
+
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.2, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + 0.95);
+    } catch {}
+  }
+
+  /**
+   * Covert Espionage / Breach / Uprising stinger
+   */
+  public playSabotage() {
+    if (!this.canPlay('sabotage', 600)) return;
+    try {
+      const ctx = this.initCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [246.94, 233.08]; // B3 -> Bb3 tense descent
+
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.11;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.11, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0005, start + 0.25);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.28);
+      });
+    } catch {}
+  }
+
+  /**
+   * Civic Upgrade / Wall Fortification chime
+   */
+  public playUpgrade() {
+    if (!this.canPlay('upgrade', 220)) return;
+    try {
+      const ctx = this.initCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const freqs = [440, 659.25];
+
+      freqs.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.06;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+
+        gain.gain.setValueAtTime(0.09, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.24);
+      });
+    } catch {}
+  }
+
+  /**
    * Construction Blueprint / Carpentry click
    */
   public playBuild() {
-    if (this.muted) return;
+    if (!this.canPlay('build', 160)) return;
     try {
       const ctx = this.initCtx();
       if (!ctx) return;
@@ -285,7 +472,7 @@ class SoundManager {
    * UI Click / Select
    */
   public playClick() {
-    if (this.muted) return;
+    if (!this.canPlay('click', 40)) return;
     try {
       const ctx = this.initCtx();
       if (!ctx) return;

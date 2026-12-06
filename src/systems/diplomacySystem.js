@@ -20,6 +20,7 @@ export class DiplomacySystem {
     // War records: { id, attackerId, defenderId, startTick, battles: [], casualties: { [id]: count }, plundered: {} }
     this.activeWars = [];
     this.warHistory = [];
+    this.MAX_WAR_HISTORY = 250;
     this.diplomaticHistory = [];
     this.nextDiplomaticEventId = 1;
     this.MAX_DIPLOMATIC_HISTORY = 80;
@@ -35,6 +36,104 @@ export class DiplomacySystem {
     // Step H: pre-seeded feuds from starter scenarios ("warring kingdoms").
     // Each entry declares war once both settlements exist at tick >= startTick.
     this.seededFeuds = [];
+  }
+
+  _romanNumeral(n) {
+    if (n <= 1) return "";
+    const numerals = ["", "", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+    return numerals[n] || `${n}th`;
+  }
+
+  _generateWarTitle({ attackerId, defenderId, attackerName, defenderName, casusBelli = "", eraId = 1, warId = 1, totalWar = false }) {
+    const a = String(attackerName || `Realm ${attackerId}`).trim();
+    const b = String(defenderName || `Realm ${defenderId}`).trim();
+    const pairKey = (id1, id2) => (id1 < id2 ? `${id1}_${id2}` : `${id2}_${id1}`);
+    const targetKey = pairKey(attackerId, defenderId);
+    let priorCount = 0;
+    for (const hw of this.warHistory) {
+      if (hw && hw.id !== warId && pairKey(hw.attackerId, hw.defenderId) === targetKey) priorCount++;
+    }
+    for (const aw of this.activeWars) {
+      if (aw && aw.id !== warId && pairKey(aw.attackerId, aw.defenderId) === targetKey) priorCount++;
+    }
+    const ordinalNum = priorCount + 1;
+    let prefix = "";
+    if (ordinalNum >= 2 && ordinalNum <= 5) {
+      prefix = ["", "Second ", "Third ", "Fourth ", "Fifth "][ordinalNum - 1];
+    } else if (ordinalNum > 5) {
+      const mod100 = ordinalNum % 100;
+      const suffix = (mod100 >= 11 && mod100 <= 13)
+        ? "th"
+        : (ordinalNum % 10 === 1 ? "st" : ordinalNum % 10 === 2 ? "nd" : ordinalNum % 10 === 3 ? "rd" : "th");
+      prefix = `${ordinalNum}${suffix} `;
+    }
+
+    const cb = String(casusBelli || "");
+    if (/holy war|crusade/i.test(cb)) {
+      return `${prefix}Crusade of ${a} & ${b}`;
+    }
+    if (/nuclear|atomic/i.test(cb) || (totalWar && eraId >= 8)) {
+      return `${prefix}Atomic War of ${a}–${b}`;
+    }
+    if (/defensive pact|allied/i.test(cb)) {
+      return `${prefix}Coalition War of ${a}–${b}`;
+    }
+    if (/resource|trade|greed/i.test(cb)) {
+      return `${prefix}Resource War of ${a}–${b}`;
+    }
+    if (/betrayal|grievance|border/i.test(cb)) {
+      return `${prefix}Border War of ${a}–${b}`;
+    }
+    if (totalWar) {
+      return `${prefix}Great War of ${a}–${b}`;
+    }
+    return `${prefix}War of ${a}–${b}`;
+  }
+
+  _finalizeArchivedWar(war, tick, victorId, termsOrReason) {
+    if (!war) return;
+    const endT = tick ?? (this.sim?.clock?.tick ?? 0);
+    const startT = war.startTick ?? endT;
+    const liveScore = Math.abs(this.calculateWarScore(war));
+    war.active = false;
+    war.endTick = endT;
+    war.startYear = war.startYear ?? (Math.floor(startT / 400) + 1);
+    war.endYear = Math.floor(endT / 400) + 1;
+    war.winnerId = victorId ?? null;
+    war.terms = termsOrReason || war.terms || "Peace Accord";
+    war.nuclearStrikesCount = war.nuclearStrikesCount || 0;
+    war.peakWarScore = Math.max(war.peakWarScore || 0, liveScore);
+    if (!war.title) {
+      war.title = this._generateWarTitle({
+        attackerId: war.attackerId,
+        defenderId: war.defenderId,
+        attackerName: war.attackerName,
+        defenderName: war.defenderName,
+        casusBelli: war.casusBelli,
+        eraId: war.eraId || 1,
+        warId: war.id || 1,
+        totalWar: Boolean(war.totalWar)
+      });
+    }
+    const battles = Array.isArray(war.battles) ? war.battles : [];
+    const totalDead = (war.casualties?.[war.attackerId] || 0) + (war.casualties?.[war.defenderId] || 0);
+    const topBattle = battles.length > 0
+      ? battles.reduce((best, b) => ((b?.casualties || 0) >= (best?.casualties || 0) ? b : best), battles[0])
+      : null;
+    war.battlesSummary = {
+      totalBattles: battles.length,
+      notableBattle: topBattle?.name || null,
+      totalCasualties: totalDead
+    };
+  }
+
+  _pushArchivedWar(war) {
+    if (!war) return;
+    this.warHistory.unshift(war);
+    const cap = this.MAX_WAR_HISTORY || 250;
+    if (this.warHistory.length > cap) {
+      this.warHistory.length = cap;
+    }
   }
 
   recordDiplomaticEvent({
@@ -88,12 +187,9 @@ export class DiplomacySystem {
       const w = this.activeWars[i];
       if (w.attackerId === settlementId || w.defenderId === settlementId) {
         this.activeWars.splice(i, 1);
-        w.active = false;
-        w.endTick = tick;
-        w.winnerId = attackerSettlementId || (w.attackerId === settlementId ? w.defenderId : w.attackerId);
-        w.terms = reason;
-        this.warHistory.unshift(w);
-        if (this.warHistory.length > 20) this.warHistory.pop();
+        const victor = attackerSettlementId || (w.attackerId === settlementId ? w.defenderId : w.attackerId);
+        this._finalizeArchivedWar(w, tick, victor, reason);
+        this._pushArchivedWar(w);
         if (this.sim?.warfareSystem) {
           this.sim.warfareSystem.demobilizeSettlement(w.attackerId);
           this.sim.warfareSystem.demobilizeSettlement(w.defenderId);
@@ -148,12 +244,9 @@ export class DiplomacySystem {
         this.activeWars.splice(i, 1);
         const otherId = w.attackerId === settlementId ? w.defenderId : w.attackerId;
         const otherSet = settlements?.get(otherId);
-        w.active = false;
-        w.endTick = tick;
-        w.winnerId = (otherSet && !otherSet.ruined) ? otherId : null;
-        w.terms = reason;
-        this.warHistory.unshift(w);
-        if (this.warHistory.length > 20) this.warHistory.pop();
+        const victor = (otherSet && !otherSet.ruined) ? otherId : null;
+        this._finalizeArchivedWar(w, tick, victor, reason);
+        this._pushArchivedWar(w);
 
         const rel = this.getRelation(w.attackerId, w.defenderId);
         if (rel) {
@@ -938,6 +1031,7 @@ export class DiplomacySystem {
             }
           } else if (rel.score <= 22 && rel.truceUntilTick <= tick) {
             let grievance = this.evaluateCasusBelli(s1, s2, { requireViable: true, tick });
+            let alreadyViable = Boolean(grievance);
             if (!grievance) {
               const attFirst = belligerence1 >= belligerence2;
               const firstAtt = attFirst ? s1 : s2;
@@ -947,12 +1041,14 @@ export class DiplomacySystem {
               if (this.canDeclareViableOffensiveWar(firstAtt.id, firstDef.id, tick).ok) {
                 chosenAtt = firstAtt;
                 chosenDef = firstDef;
+                alreadyViable = true;
               } else {
                 const secondBell = attFirst ? belligerence2 : belligerence1;
                 if ((secondBell >= 0.35 || rel.score <= 15) &&
                     this.canDeclareViableOffensiveWar(firstDef.id, firstAtt.id, tick).ok) {
                   chosenAtt = firstDef;
                   chosenDef = firstAtt;
+                  alreadyViable = true;
                 }
               }
               if (chosenAtt && chosenDef) {
@@ -965,7 +1061,7 @@ export class DiplomacySystem {
                 };
               }
             }
-            if (grievance && this.canDeclareViableOffensiveWar(grievance.attackerId, grievance.defenderId, tick).ok) {
+            if (grievance && (alreadyViable || this.canDeclareViableOffensiveWar(grievance.attackerId, grievance.defenderId, tick).ok)) {
               this.declareWar(grievance.attackerId, grievance.defenderId, grievance.reason, tick, {
                 drivers: grievance.drivers
               });
@@ -1224,10 +1320,17 @@ export class DiplomacySystem {
                 if (w.attackerId !== embattled.id && w.defenderId !== embattled.id) return false;
                 const enemyId = w.attackerId === embattled.id ? w.defenderId : w.attackerId;
                 if (enemyId === partner.id) return false;
-                const besieged = Array.from(this.sim?.warfareSystem?.warbands?.values() || []).some(
-                  (wb) => wb.active && wb.settlementId === enemyId && wb.targetSettlementId === embattled.id &&
-                    (wb.state === "sieging" || wb.state === "breaching")
-                );
+                let besieged = false;
+                const wbs = this.sim?.warfareSystem?.warbands;
+                if (wbs) {
+                  for (const wb of wbs.values()) {
+                    if (wb.active && wb.settlementId === enemyId && wb.targetSettlementId === embattled.id &&
+                        (wb.state === "sieging" || wb.state === "breaching")) {
+                      besieged = true;
+                      break;
+                    }
+                  }
+                }
                 return w.defenderId === embattled.id || rel.commonEnemyId === enemyId || besieged;
               });
               if (!partnerWar) continue;
@@ -1270,9 +1373,16 @@ export class DiplomacySystem {
                   }
                 }
               } else if (pRel && pRel.status === DIPLOMATIC_STATUS.WAR && this.sim?.warfareSystem) {
-                const hasReliefBand = Array.from(this.sim.warfareSystem.warbands?.values() || []).some(
-                  (wb) => wb.active && wb.settlementId === partner.id && wb.targetSettlementId === enemyId
-                );
+                let hasReliefBand = false;
+                const wbs = this.sim.warfareSystem.warbands;
+                if (wbs) {
+                  for (const wb of wbs.values()) {
+                    if (wb.active && wb.settlementId === partner.id && wb.targetSettlementId === enemyId) {
+                      hasReliefBand = true;
+                      break;
+                    }
+                  }
+                }
                 if (!hasReliefBand && popOf(partner) >= 5) {
                   rel.coalitionCallCooldownUntil = tick + 160;
                   this.sim.warfareSystem.mobilizeWarband?.(partner.id, enemyId, "assault");
@@ -1524,19 +1634,43 @@ export class DiplomacySystem {
    * Dominant faith of a settlement: majority beliefId among its living agents.
    * Deterministic — iterates sim.agents Map in insertion order.
    */
+  _getReligionStatsBySettlement() {
+    const inTick = Boolean(this.sim?._inSimTick);
+    const tick = this.sim?.clock?.tick ?? 0;
+    const len = this.sim?.agents?.length ?? 0;
+    if (inTick && this._relStatsTick === tick && this._relStatsLen === len && this._relStatsBySid) {
+      return this._relStatsBySid;
+    }
+    const map = this._relStatsBySid || (this._relStatsBySid = new Map());
+    map.clear();
+    const agents = this.sim?.agents;
+    if (agents) {
+      for (const agent of agents.values()) {
+        if (!agent.alive || agent.settlementId == null) continue;
+        const b = agent.religion?.beliefId;
+        if (!b) continue;
+        let rec = map.get(agent.settlementId);
+        if (!rec) {
+          rec = { counts: new Map(), zealSum: new Map(), zealCount: new Map(), dominant: null, bestN: 0 };
+          map.set(agent.settlementId, rec);
+        }
+        const nc = (rec.counts.get(b) || 0) + 1;
+        rec.counts.set(b, nc);
+        if (nc > rec.bestN) {
+          rec.bestN = nc;
+          rec.dominant = b;
+        }
+        rec.zealSum.set(b, (rec.zealSum.get(b) || 0) + (agent.religion.faith ?? 50));
+        rec.zealCount.set(b, (rec.zealCount.get(b) || 0) + 1);
+      }
+    }
+    this._relStatsTick = tick;
+    this._relStatsLen = len;
+    return map;
+  }
+
   dominantFaith(settlement) {
-    const counts = new Map();
-    for (const agent of this.sim.agents.values()) {
-      if (!agent.alive || agent.settlementId !== settlement.id) continue;
-      const b = agent.religion?.beliefId;
-      if (!b) continue;
-      counts.set(b, (counts.get(b) || 0) + 1);
-    }
-    let best = null, bestN = 0;
-    for (const [belief, n] of counts) {
-      if (n > bestN) { best = belief; bestN = n; }
-    }
-    return best;
+    return this._getReligionStatsBySettlement().get(settlement.id)?.dominant || null;
   }
 
   /**
@@ -1550,8 +1684,9 @@ export class DiplomacySystem {
     const pairs = [[s1, s2], [s2, s1]]; // [attacker, defender] orientations
 
     // Precompute dominant faiths once per pair evaluation
-    const faith1 = this.dominantFaith(s1);
-    const faith2 = this.dominantFaith(s2);
+    const relStatsMap = this._getReligionStatsBySettlement();
+    const faith1 = relStatsMap.get(s1.id)?.dominant || null;
+    const faith2 = relStatsMap.get(s2.id)?.dominant || null;
 
     for (const [att, def] of pairs) {
       const attFood = att.stockpile?.food ?? 20;
@@ -1606,14 +1741,9 @@ export class DiplomacySystem {
       if (attFaith && defFaith && attFaith !== defFaith) {
         const compat = this.sim.religionSystem?.getCreedCompatibility?.(attFaith, defFaith) ?? 0;
         if (compat <= 0.15) {
-          let zealSum = 0, zealN = 0;
-          for (const agent of this.sim.agents.values()) {
-            if (!agent.alive || agent.settlementId !== att.id) continue;
-            if (agent.religion?.beliefId === attFaith) {
-              zealSum += agent.religion.faith ?? 50;
-              zealN++;
-            }
-          }
+          const attRelStats = relStatsMap.get(att.id);
+          const zealSum = attRelStats?.zealSum?.get(attFaith) || 0;
+          const zealN = attRelStats?.zealCount?.get(attFaith) || 0;
           const zeal = zealN > 0 ? zealSum / zealN : 0;
           if (zeal >= 55) {
             const clashBoost = compat < 0 ? Math.round(Math.abs(compat) * 18) : 0;
@@ -1687,9 +1817,14 @@ export class DiplomacySystem {
     }
 
     const isHolyWar = casusBelli.includes("Holy War");
-    const eraA = this.sim.civilizationAgeSystem?.getSettlementAge?.(attackerId)?.ageId || 1;
-    const eraD = this.sim.civilizationAgeSystem?.getSettlementAge?.(defenderId)?.ageId || 1;
+    const ageEntryA = this.sim.civilizationAgeSystem?.getSettlementAge?.(attackerId);
+    const ageEntryD = this.sim.civilizationAgeSystem?.getSettlementAge?.(defenderId);
+    const eraA = ageEntryA?.ageId || 1;
+    const eraD = ageEntryD?.ageId || 1;
     const maxEra = Math.max(eraA, eraD);
+    const eraName = maxEra === eraA
+      ? (ageEntryA?.age?.name || this.sim.civilizationAgeSystem?.getDominantAge?.()?.name || "Stone Age")
+      : (ageEntryD?.age?.name || this.sim.civilizationAgeSystem?.getDominantAge?.()?.name || "Stone Age");
     const maxBell = Math.max(sA.culture?.values?.belligerence ?? 0.3, sD.culture?.values?.belligerence ?? 0.3);
     const warId = this.nextWarId++;
     const isTotalWar = Boolean(
@@ -1705,19 +1840,35 @@ export class DiplomacySystem {
         (warId % 2 === 1)
       ))
     );
+    const warTitle = this._generateWarTitle({
+      attackerId,
+      defenderId,
+      attackerName: sA.name,
+      defenderName: sD.name,
+      casusBelli,
+      eraId: maxEra,
+      warId,
+      totalWar: isTotalWar
+    });
 
     const war = {
       id: warId,
+      title: warTitle,
       attackerId,
       defenderId,
       attackerName: sA.name,
       defenderName: sD.name,
       startTick: now,
+      startYear: Math.floor(now / 400) + 1,
+      eraId: maxEra,
+      eraName,
       casusBelli: isTotalWar && !casusBelli.includes("Total War") ? `${casusBelli} (Total War)` : casusBelli,
       whySummary: isTotalWar ? `${whySummary} · Escalated into devastating Total War` : whySummary,
       drivers: isTotalWar && !drivers.includes("Total War Doctrine") ? [...drivers.slice(0, 3), "Total War Doctrine"] : drivers,
       isHolyWar,
       totalWar: isTotalWar,
+      nuclearStrikesCount: 0,
+      peakWarScore: 0,
       weariness: { [attackerId]: 0, [defenderId]: 0 },
       battles: [],
       casualties: { [attackerId]: 0, [defenderId]: 0 },
@@ -2009,9 +2160,8 @@ export class DiplomacySystem {
         }
       }
 
-      war.terms = terms;
-      this.warHistory.unshift(war);
-      if (this.warHistory.length > 20) this.warHistory.pop();
+      this._finalizeArchivedWar(war, tick || this.sim.clock.tick, victorId, terms);
+      this._pushArchivedWar(war);
     } else if (!terms) {
       terms = "White Peace Concordat";
     }
@@ -2455,6 +2605,7 @@ export class DiplomacySystem {
     const wearinessCap = isDevastating ? 125 : 100;
 
     const warScore = this.calculateWarScore(war);
+    war.peakWarScore = Math.max(war.peakWarScore || 0, Math.abs(warScore));
     const s1Food = (s1.stockpile?.food || 0) + (s1.stockpile?.bread || 0);
     const s2Food = (s2.stockpile?.food || 0) + (s2.stockpile?.bread || 0);
     const s1Score = war.attackerId === s1.id ? warScore : -warScore;
@@ -2591,8 +2742,56 @@ export class DiplomacySystem {
     // so a direct restore preserves field shapes exactly.
     if (data.relations) this.relations = new Map(data.relations);
     if (Array.isArray(data.treaties)) this.treaties = data.treaties;
-    if (Array.isArray(data.activeWars)) this.activeWars = data.activeWars;
-    if (Array.isArray(data.warHistory)) this.warHistory = data.warHistory;
+    if (Array.isArray(data.activeWars)) {
+      this.activeWars = data.activeWars.map((w) => {
+        if (!w) return w;
+        const startT = w.startTick ?? 0;
+        return {
+          ...w,
+          startYear: w.startYear ?? (Math.floor(startT / 400) + 1),
+          eraId: w.eraId ?? 1,
+          eraName: w.eraName ?? "Stone Age",
+          nuclearStrikesCount: w.nuclearStrikesCount ?? 0,
+          peakWarScore: w.peakWarScore ?? 0,
+          title: w.title || this._generateWarTitle({
+            attackerId: w.attackerId,
+            defenderId: w.defenderId,
+            attackerName: w.attackerName,
+            defenderName: w.defenderName,
+            casusBelli: w.casusBelli,
+            eraId: w.eraId ?? 1,
+            warId: w.id ?? 1,
+            totalWar: Boolean(w.totalWar)
+          })
+        };
+      });
+    }
+    if (Array.isArray(data.warHistory)) {
+      this.warHistory = data.warHistory.map((w) => {
+        if (!w) return w;
+        const startT = w.startTick ?? 0;
+        const endT = w.endTick ?? startT;
+        return {
+          ...w,
+          startYear: w.startYear ?? (Math.floor(startT / 400) + 1),
+          endYear: w.endYear ?? (Math.floor(endT / 400) + 1),
+          eraId: w.eraId ?? 1,
+          eraName: w.eraName ?? "Stone Age",
+          nuclearStrikesCount: w.nuclearStrikesCount ?? 0,
+          peakWarScore: w.peakWarScore ?? 0,
+          title: w.title || this._generateWarTitle({
+            attackerId: w.attackerId,
+            defenderId: w.defenderId,
+            attackerName: w.attackerName,
+            defenderName: w.defenderName,
+            casusBelli: w.casusBelli,
+            eraId: w.eraId ?? 1,
+            warId: w.id ?? 1,
+            totalWar: Boolean(w.totalWar)
+          })
+        };
+      });
+    }
     if (Array.isArray(data.diplomaticHistory)) this.diplomaticHistory = data.diplomaticHistory;
     if (Number.isFinite(data.nextDiplomaticEventId)) this.nextDiplomaticEventId = data.nextDiplomaticEventId;
     if (Number.isFinite(data.nextWarId)) this.nextWarId = data.nextWarId;

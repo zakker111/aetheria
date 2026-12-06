@@ -40,7 +40,7 @@ import {
 } from "./passes/overlaysPass.js";
 import { render2DScene } from "./passes/topDownPass.js";
 import { buildWarsPanelRows, renderHUD, renderSelectionReticle } from "./passes/hudPass.js";
-import { emitNotification, emitWorldClick, subscribeGodEffects } from "../state/worldUiStore";
+import { emitHoverPreview, emitNotification, emitWorldClick, subscribeGodEffects } from "../state/worldUiStore";
 
 // Decorative-only visual randomness. Uses a fixed-seed stream instead of
 // Math.random so cloud shapes and lightning jitter are reproducible across
@@ -106,8 +106,53 @@ export class CanvasRenderer {
     this._currentSimTick = 0;
     this._isFrozen = false;
 
+    // Camera shake (trauma-based) and hover tooltip throttling
+    this._shakeTrauma = 0;
+    this._shakePhase = 0;
+    this._shakeEnabled = true;
+    try {
+      if (typeof window !== "undefined") {
+        const savedShake = window.localStorage?.getItem("aetheria_shake");
+        if (savedShake === "false") {
+          this._shakeEnabled = false;
+        } else if (savedShake === "true") {
+          this._shakeEnabled = true;
+        } else if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+          this._shakeEnabled = false;
+        }
+      }
+    } catch {
+      this._shakeEnabled = true;
+    }
+    this._lastHoverHitAt = 0;
+
     this.setupInput();
     this.setupEventListeners();
+  }
+
+  isShakeEnabled() {
+    return this._shakeEnabled;
+  }
+
+  setShakeEnabled(enabled) {
+    this._shakeEnabled = Boolean(enabled);
+    if (!this._shakeEnabled) {
+      this._shakeTrauma = 0;
+    }
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.setItem("aetheria_shake", String(this._shakeEnabled));
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return this._shakeEnabled;
+  }
+
+  triggerScreenShake(intensity = 0.4) {
+    if (!this._shakeEnabled) return;
+    const clamped = Math.max(0, Math.min(1, intensity));
+    this._shakeTrauma = Math.min(1, this._shakeTrauma + clamped);
   }
 
   setFrameTiming(tickAlpha, frameDtMs, speed) {
@@ -173,6 +218,15 @@ export class CanvasRenderer {
     this._unsubGodEffects = subscribeGodEffects((effect) => {
       if (effect) {
         this.addVisualEffect(effect.type, effect.x, effect.y, effect);
+        if (effect.type === "nuke") {
+          this.triggerScreenShake(0.95);
+        } else if (effect.type === "earthquake") {
+          this.triggerScreenShake(0.72);
+        } else if (effect.type === "smite") {
+          this.triggerScreenShake(0.32);
+        } else if (effect.type === "flood") {
+          this.triggerScreenShake(0.24);
+        }
       }
     });
   }
@@ -251,6 +305,9 @@ export class CanvasRenderer {
         this.followAgentId = null;
         lastX = e.clientX;
         lastY = e.clientY;
+        emitHoverPreview(null);
+      } else {
+        this._updateHoverPreview(e);
       }
     };
 
@@ -261,10 +318,12 @@ export class CanvasRenderer {
 
     this._onMouseLeave = () => {
       isDragging = false;
+      emitHoverPreview(null);
     };
 
     this._onWheel = (e) => {
       e.preventDefault();
+      emitHoverPreview(null);
       const zoomFactor = e.deltaY > 0 ? 0.88 : 1.14;
       const baseZoom = this.camera.targetZoom ?? this.camera.zoom;
       this.camera.targetZoom = Math.max(3.5, Math.min(36, baseZoom * zoomFactor));
@@ -387,7 +446,176 @@ export class CanvasRenderer {
       this._terrainChunksLatest.clear();
     }
     this._terrainCacheBytes = 0;
+    emitHoverPreview(null);
     this.initClouds();
+  }
+
+  _updateHoverPreview(e) {
+    const sim = this.simulation;
+    const world = this.world;
+    if (!sim || !world || !this.canvas) return;
+    if (typeof document !== "undefined" && document.body?.dataset?.screen === "title") {
+      emitHoverPreview(null);
+      return;
+    }
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (now - this._lastHoverHitAt < 45) return;
+    this._lastHoverHitAt = now;
+
+    const rect = this.canvas.getBoundingClientRect();
+    const screenX = e.clientX - rect.left;
+    const screenY = e.clientY - rect.top;
+    if (screenX < 0 || screenY < 0 || screenX > rect.width || screenY > rect.height) {
+      emitHoverPreview(null);
+      return;
+    }
+
+    const worldPos = this.screenToWorld(screenX, screenY);
+    const wx = worldPos.x;
+    const wy = worldPos.y;
+    if (wx < 0 || wy < 0 || wx >= world.width || wy >= world.height) {
+      emitHoverPreview(null);
+      return;
+    }
+
+    const entities = typeof world.getEntitiesNear === "function"
+      ? world.getEntitiesNear(Math.floor(wx), Math.floor(wy), 2)
+      : [];
+
+    let bestAgent = null;
+    let bestAgentDist = 1.45;
+    let bestBuilding = null;
+    let bestBuildingDist = 1.65;
+    let bestResource = null;
+    let bestResourceDist = 1.35;
+
+    for (let i = 0; i < entities.length; i++) {
+      const ent = entities[i];
+      if (!ent) continue;
+      const d = Math.hypot((ent.x ?? 0) - wx, (ent.y ?? 0) - wy);
+      if (ent.type === "agent" && ent.alive !== false) {
+        if (d < bestAgentDist) {
+          bestAgentDist = d;
+          bestAgent = ent;
+        }
+      } else if (ent.type === "building" && !ent.isRuined && !ent.destroyed) {
+        if (d < bestBuildingDist) {
+          bestBuildingDist = d;
+          bestBuilding = ent;
+        }
+      } else if (ent.type === "resource" && !ent.destroyed && (ent.amount ?? 0) > 0) {
+        if (d < bestResourceDist) {
+          bestResourceDist = d;
+          bestResource = ent;
+        }
+      }
+    }
+
+    if (bestAgent) {
+      const st = bestAgent.settlementId ? sim.settlementSystem?.settlements?.get(bestAgent.settlementId) : null;
+      const job = bestAgent.jobTitle || bestAgent.job || "Citizen";
+      const age = Math.floor(bestAgent.age || 0);
+      const hp = Math.round(bestAgent.hp ?? 100);
+      const maxHp = Math.round(bestAgent.maxHp ?? 100);
+      const figureLabel = bestAgent.greatFigure?.title ? ` · ⭐ ${bestAgent.greatFigure.title}` : "";
+      emitHoverPreview({
+        kind: "agent",
+        title: `${bestAgent.isMonarch ? "👑 " : ""}${bestAgent.fullName || bestAgent.name || `Citizen #${bestAgent.id}`}`,
+        subtitle: `${job} · Age ${age}${st ? ` · ${st.name}` : ""}`,
+        meta: `HP ${hp}/${maxHp}${figureLabel}`,
+        badgeColor: st?.color || "#38bdf8",
+        screenX: e.clientX,
+        screenY: e.clientY,
+      });
+      return;
+    }
+
+    if (sim.warfareSystem?.warbands) {
+      let bestWb = null;
+      let bestWbDist = 2.2;
+      for (const wb of sim.warfareSystem.warbands.values()) {
+        if (!wb?.active) continue;
+        const d = Math.hypot((wb.x ?? 0) - wx, (wb.y ?? 0) - wy);
+        if (d < bestWbDist) {
+          bestWbDist = d;
+          bestWb = wb;
+        }
+      }
+      if (bestWb) {
+        const st = bestWb.settlementId ? sim.settlementSystem?.settlements?.get(bestWb.settlementId) : null;
+        emitHoverPreview({
+          kind: "warband",
+          title: `${bestWb.settlementName || st?.name || "Realm"} Warband`,
+          subtitle: `${bestWb.role || "army"} · ${bestWb.soldiers?.length || 0} troops`,
+          meta: `Status: ${bestWb.state || "marching"}`,
+          badgeColor: "#ef4444",
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        return;
+      }
+    }
+
+    if (bestBuilding) {
+      const st = bestBuilding.settlementId ? sim.settlementSystem?.settlements?.get(bestBuilding.settlementId) : null;
+      const bType = bestBuilding.levelTitle || String(bestBuilding.buildingType || "Building").replace(/_/g, " ");
+      const bLabel = bType.charAt(0).toUpperCase() + bType.slice(1);
+      const hp = Math.round(bestBuilding.health ?? 100);
+      const maxHp = Math.round(bestBuilding.maxHealth ?? 100);
+      emitHoverPreview({
+        kind: "building",
+        title: bLabel,
+        subtitle: `${st ? `${st.name} · ` : ""}Lv ${bestBuilding.level || 1}`,
+        meta: bestBuilding.complete ? `HP ${hp}/${maxHp}` : `Under Construction (${Math.round(bestBuilding.constructionProgress || 0)}%)`,
+        badgeColor: st?.color || "#f59e0b",
+        screenX: e.clientX,
+        screenY: e.clientY,
+      });
+      return;
+    }
+
+    if (bestResource) {
+      const rKind = String(bestResource.resourceType || "resource").replace(/_/g, " ");
+      const rTitle = rKind.charAt(0).toUpperCase() + rKind.slice(1);
+      emitHoverPreview({
+        kind: "resource",
+        title: rTitle,
+        subtitle: "Natural Deposit",
+        meta: `${Math.round(bestResource.amount || 0)} units remaining`,
+        badgeColor: "#34d399",
+        screenX: e.clientX,
+        screenY: e.clientY,
+      });
+      return;
+    }
+
+    if (sim.settlementSystem?.settlements) {
+      let bestSet = null;
+      let bestSetDist = 4.8;
+      for (const s of sim.settlementSystem.settlements.values()) {
+        if (!s?.center || s.ruined) continue;
+        const d = Math.hypot(s.center.x - wx, s.center.y - wy);
+        if (d < bestSetDist) {
+          bestSetDist = d;
+          bestSet = s;
+        }
+      }
+      if (bestSet) {
+        const ageInfo = sim.civilizationAgeSystem?.getSettlementAge?.(bestSet.id);
+        emitHoverPreview({
+          kind: "settlement",
+          title: bestSet.name || "Settlement",
+          subtitle: `${bestSet.tier || "Settlement"} · Pop ${bestSet.population ?? bestSet.agentIds?.size ?? 0}`,
+          meta: ageInfo ? `${ageInfo.icon || ""} Epoch ${ageInfo.ageId} · ${ageInfo.name}` : undefined,
+          badgeColor: bestSet.color || "#fbbf24",
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        return;
+      }
+    }
+
+    emitHoverPreview(null);
   }
 
   destroy() {
@@ -401,6 +629,7 @@ export class CanvasRenderer {
     }
     this._terrainCacheBytes = 0;
     this._cloudSprite = null;
+    emitHoverPreview(null);
     if (this._unsubGodEffects) {
       this._unsubGodEffects();
       this._unsubGodEffects = null;
@@ -661,7 +890,21 @@ export class CanvasRenderer {
     }
     this.updateCameraSmoothly();
 
+    if (this._shakeTrauma > 0) {
+      this._shakeTrauma = Math.max(0, this._shakeTrauma - (this._frameDtSec || 0.01667) * 1.85);
+      this._shakePhase += (this._frameDtSec || 0.01667) * 44;
+    }
+    const shakeMag = this._shakeEnabled ? this._shakeTrauma * this._shakeTrauma * 14 : 0;
+    const shakeDx = shakeMag > 0.15 ? Math.sin(this._shakePhase * 1.3) * shakeMag : 0;
+    const shakeDy = shakeMag > 0.15 ? Math.cos(this._shakePhase * 1.7 + 0.8) * shakeMag * 0.8 : 0;
+
     renderSkyAndBackdrop(this);
+
+    const hasShake = shakeDx !== 0 || shakeDy !== 0;
+    if (hasShake) {
+      this.ctx.save();
+      this.ctx.translate(shakeDx, shakeDy);
+    }
 
     if (this.camera.is25D) {
       this.render25DScene();
@@ -673,6 +916,10 @@ export class CanvasRenderer {
     renderWeather(this);
     renderDayNightLighting(this);
     renderVisualEffects(this, _visualRng);
+
+    if (hasShake) {
+      this.ctx.restore();
+    }
     renderSelectionReticle(this);
   }
 

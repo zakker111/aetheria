@@ -164,7 +164,7 @@ export class AnimalSystem {
         if (scared) threat = ent;
       }
       // Prey also flees other loud things: fires
-      if (!threat && a.species !== 'wolf' && world.isBurning(Math.floor(a.x), Math.floor(a.y))) {
+      if (!threat && sim._fireActive && a.species !== 'wolf' && world.isBurning(Math.floor(a.x), Math.floor(a.y))) {
         a.fleeingTicks = 30;
       }
 
@@ -194,7 +194,9 @@ export class AnimalSystem {
           const other = this.animals[j];
           if (other === a || other.species === 'wolf') continue;
           const odx = other.x - a.x;
+          if (odx < -preyD || odx > preyD) continue;
           const ody = other.y - a.y;
+          if (ody < -preyD || ody > preyD) continue;
           const d2 = odx * odx + ody * ody;
           if (d2 < preyD2) { prey = other; preyD2 = d2; preyChanged = true; }
         }
@@ -259,13 +261,17 @@ export class AnimalSystem {
 
       // Terrain constraints: stay in habitable biomes, avoid water/fire/buildings
       const tx = Math.floor(nx), ty = Math.floor(ny);
-      const biome = world.biome[ty * world.width + tx] || 'plains';
-      const okBiome = (a.species === 'wolf' ? WOLF_BIOMES_SET : PREY_BIOMES_SET).has(biome);
-      if (okBiome && world.isWalkable(tx, ty) && !world.isBurning(tx, ty)) {
-        a.x = nx; a.y = ny;
-        movedAnimals.push(a);
+      if (tx >= 0 && tx < world.width && ty >= 0 && ty < world.height) {
+        const biome = world.biome[ty * world.width + tx] || 'plains';
+        const okBiome = (a.species === 'wolf' ? WOLF_BIOMES_SET : PREY_BIOMES_SET).has(biome);
+        if (okBiome && world.isWalkable(tx, ty) && (!sim._fireActive || !world.isBurning(tx, ty))) {
+          a.x = nx; a.y = ny;
+          if (tx !== a._sx || ty !== a._sy) movedAnimals.push(a);
+        } else {
+          a.wanderTicks = 0; // pick a new direction next tick
+        }
       } else {
-        a.wanderTicks = 0; // pick a new direction next tick
+        a.wanderTicks = 0;
       }
     }
 
@@ -288,7 +294,10 @@ export class AnimalSystem {
         for (let j = 0; j < this.animals.length; j++) {
           const o = this.animals[j];
           if (o !== a && o.species === a.species && o.age >= 200 && o.breedCooldown <= 0) {
-            const dx = o.x - a.x, dy = o.y - a.y;
+            const dx = o.x - a.x;
+            if (dx < -3 || dx > 3) continue;
+            const dy = o.y - a.y;
+            if (dy < -3 || dy > 3) continue;
             if (dx * dx + dy * dy < 9) { mate = o; break; }
           }
         }

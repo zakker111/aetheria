@@ -301,6 +301,7 @@ export class NavalSystem {
     this.sim.buildings.push(dock);
     world.addToSpatialIndex(site.x, site.y, dock);
     this.sim._occStamp = -1;
+    this.sim._invalidateBuildingCache?.();
     if (nearestS) {
       if (!nearestS.buildings) nearestS.buildings = [];
       nearestS.buildings.push(dock);
@@ -367,17 +368,20 @@ export class NavalSystem {
     const settlements = this.sim.settlementSystem?.settlements;
     if (!settlements) return;
     const buildings = this.sim.buildings || [];
+    const tickNow = this.sim.clock?.tick ?? 0;
+    const inlandCache = this._inlandSkipCache || (this._inlandSkipCache = new Map());
 
     for (const s of settlements.values()) {
       if (s.ruined || !s.center) continue;
       const pop = s.population || s.agentIds?.size || 0;
       if (pop < 4) continue;
 
+      const sBlds = Array.isArray(s.buildings) && s.buildings.length > 0 ? s.buildings : buildings;
       let hasDock = false;
       let pending = 0;
-      for (let i = 0; i < buildings.length; i++) {
-        const b = buildings[i];
-        if (b.settlementId !== s.id || b.isRuined) continue;
+      for (let i = 0; i < sBlds.length; i++) {
+        const b = sBlds[i];
+        if (!b || b.settlementId !== s.id || b.isRuined) continue;
         if (!b.complete) pending++;
         if (b.buildingType === BUILDING_TYPES.DOCK) {
           hasDock = true;
@@ -386,8 +390,18 @@ export class NavalSystem {
       }
       if (hasDock || pending >= 2) continue;
 
+      const cached = inlandCache.get(s.id);
+      const sx = Math.floor(s.center.x);
+      const sy = Math.floor(s.center.y);
+      if (cached && cached.x === sx && cached.y === sy && (tickNow - cached.tick) < 180) {
+        continue;
+      }
+
       const site = this.findShorelineSite(s.center.x, s.center.y, 2, 16);
-      if (!site) continue;
+      if (!site) {
+        inlandCache.set(s.id, { tick: tickNow, x: sx, y: sy });
+        continue;
+      }
 
       const dock = new Building(site.x, site.y, BUILDING_TYPES.DOCK, this.sim.idGen, s.id, s.factionId ?? null);
       dock.constructionProgress = 0;
@@ -397,6 +411,7 @@ export class NavalSystem {
       this.sim.buildings.push(dock);
       this.sim.world.addToSpatialIndex(site.x, site.y, dock);
       this.sim._occStamp = -1;
+      this.sim._invalidateBuildingCache?.();
       if (!s.buildings) s.buildings = [];
       s.buildings.push(dock);
 

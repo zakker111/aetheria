@@ -461,6 +461,7 @@ export function detonateNuclearStrike(
         }
       }
     }
+    if (buildingsRuined > 0) sim._invalidateBuildingCache?.();
   }
 
   if (sim.fortificationSystem?.segments?.size > 0) {
@@ -538,6 +539,7 @@ export function detonateNuclearStrike(
       if (!isGodPower && (target?.id === oppId || oppLosses > 0)) {
         war.totalWar = true;
         war.atomicEscalated = true;
+        war.nuclearStrikesCount = (war.nuclearStrikesCount || 0) + 1;
         if (war.casusBelli && !war.casusBelli.includes("Total War")) {
           war.casusBelli = `${war.casusBelli} (Total War)`;
         }

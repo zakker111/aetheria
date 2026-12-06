@@ -505,7 +505,7 @@ export class Interaction {
               reason: "Divine Atomic Strike"
             })
           : null;
-        soundManager.playThunder();
+        soundManager.playNuke();
         emitGodEffect({ type: "nuke", x, y, duration: 2400 });
         const dead = res?.casualties ?? res?.deaths ?? 0;
         const ruins = res?.buildingsRuined ?? 0;

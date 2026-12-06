@@ -115,6 +115,7 @@ export class Agent {
     this.surname = null;      // family lineage name; assigned at birth or founding
     this.generation = 1;      // dynasty depth (children of surnamed parents = max+1)
     this.heirloom = null;     // inherited or forged personal heirloom ({ name, kind, originName, originYear })
+    this.greatFigure = null;  // honored Great Historical Figure ({ discipline, title, greatWork, earnedTick, earnedYear })
     this.buildingsBuilt = 0;  // completed civic/monumental structures credited to this builder
     // Default initial agents are young adults (18-32), newborns are passed 0
     this.age = initialAge !== null ? initialAge : (18 + Math.floor(this.rng.next() * 14));
@@ -375,9 +376,11 @@ export class Agent {
         if (wantedType) {
           const cx = Math.floor(this.x);
           const cy = Math.floor(this.y);
-          const near = typeof simulation.world._getScanBuckets === 'function'
-            ? simulation.world._getScanBuckets(cx, cy, 12).resources
-            : simulation.world.getEntitiesNear(cx, cy, 12);
+          const near = typeof simulation.world._getResourceScan === 'function'
+            ? simulation.world._getResourceScan(cx, cy, 12)
+            : (typeof simulation.world._getScanBuckets === 'function'
+              ? simulation.world._getScanBuckets(cx, cy, 12).resources
+              : simulation.world.getEntitiesNear(cx, cy, 12));
           let consumedNode = false;
           for (let i = 0; i < near.length; i++) {
             const ent = near[i];
@@ -671,6 +674,7 @@ export class Agent {
       epithet: this.epithet ?? null,
       legendaryWeapon: this.legendaryWeapon ?? null,
       heirloom: this.heirloom ? { ...this.heirloom } : null,
+      greatFigure: this.greatFigure ? { ...this.greatFigure } : null,
       buildingsBuilt: this.buildingsBuilt || 0,
       isRebel: this.isRebel === true,
       battlesFought: this.battlesFought || 0,
@@ -835,6 +839,7 @@ export class Agent {
     agent.epithet = data.epithet ?? null;
     agent.legendaryWeapon = data.legendaryWeapon ?? null;
     agent.heirloom = data.heirloom ? { ...data.heirloom } : null;
+    agent.greatFigure = data.greatFigure ? { ...data.greatFigure } : null;
     agent.buildingsBuilt = data.buildingsBuilt || 0;
     agent.isRebel = data.isRebel === true;
     agent.battlesFought = data.battlesFought || 0;

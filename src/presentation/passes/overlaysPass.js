@@ -128,11 +128,10 @@ export function renderWarbandMarkers(r) {
     const coords = r.getEntityRenderCoords(wb);
     const cx = coords.x, cy = coords.y;
     if (cx === undefined || cy === undefined) continue;
-    if (cx < -4 || cy < -4 || cx > (r.world?.width || 1e9) + 4 || cy > (r.world?.height || 1e9) + 4) {
-      const sc0 = r.worldToScreen(cx, cy);
-      if (sc0.x < -80 || sc0.y < -80 || sc0.x > r.canvas.width + 80 || sc0.y > r.canvas.height + 80) continue;
-    }
     const screen = r.worldToScreen(cx, cy);
+    if (cx < -4 || cy < -4 || cx > (r.world?.width || 1e9) + 4 || cy > (r.world?.height || 1e9) + 4) {
+      if (screen.x < -80 || screen.y < -80 || screen.x > r.canvas.width + 80 || screen.y > r.canvas.height + 80) continue;
+    }
     const size = wb.markerSize || wb.soldiers.length || 1;
     const rx = Math.max(10, Math.min(46, size * 2.4)) * (zoom / 20);
     const ry = rx * 0.55;
@@ -154,15 +153,19 @@ export function renderWarbandMarkers(r) {
     ctx.setLineDash([]);
 
     const pipCount = Math.min(size, 24);
+    const pipR = Math.max(1.2, zoom * 0.05);
+    const angleStep = (Math.PI * 2) / pipCount;
+    const baseAngle = tick * 0.002;
+    ctx.beginPath();
     for (let i = 0; i < pipCount; i++) {
-      const ang = (i / pipCount) * Math.PI * 2 + tick * 0.002;
+      const ang = baseAngle + i * angleStep;
       const px = screen.x + Math.cos(ang) * (rx - 3);
       const py = screen.y + Math.sin(ang) * (ry - 2);
-      ctx.beginPath();
-      ctx.arc(px, py, Math.max(1.2, zoom * 0.05), 0, Math.PI * 2);
-      ctx.fillStyle = routing ? "#94a3b8" : banner;
-      ctx.fill();
+      ctx.moveTo(px + pipR, py);
+      ctx.arc(px, py, pipR, 0, Math.PI * 2);
     }
+    ctx.fillStyle = routing ? "#94a3b8" : banner;
+    ctx.fill();
 
     const barW = rx * 1.6;
     const morale = Math.max(0, Math.min(100, wb.markerMorale ?? wb.morale ?? 100));
@@ -281,13 +284,17 @@ export function renderCombatEffects(r) {
       ctx.fillStyle = `rgba(234, 88, 12, ${alpha * 0.55})`;
       ctx.fillRect(screen.x - capR * 0.2, screen.y - stemH, capR * 0.4, stemH);
 
-      const capGrad = ctx.createRadialGradient(screen.x, screen.y - stemH, capR * 0.1, screen.x, screen.y - stemH, capR);
-      capGrad.addColorStop(0, "rgba(254, 249, 195, 0.95)");
-      capGrad.addColorStop(0.5, "rgba(249, 115, 22, 0.85)");
-      capGrad.addColorStop(1, "rgba(87, 83, 78, 0.25)");
-      ctx.fillStyle = capGrad;
+      ctx.fillStyle = "rgba(87, 83, 78, 0.32)";
       ctx.beginPath();
       ctx.ellipse(screen.x, screen.y - stemH, capR, capR * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(249, 115, 22, 0.85)";
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y - stemH, capR * 0.72, capR * 0.38, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(254, 249, 195, 0.92)";
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y - stemH, capR * 0.35, capR * 0.18, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (eff.type === "catapult_boulder") {
       const pFrom = (eff.fromX !== undefined && eff.fromY !== undefined) ? r.worldToScreen(eff.fromX, eff.fromY) : screen;
@@ -651,22 +658,22 @@ export function renderDayNightLighting(r) {
   const angle = ((h - 1) / 24) * Math.PI * 2;
   const nightIntensity = Math.max(0, -Math.cos(angle));
   if (nightIntensity > 0.02) {
-    const alpha = nightIntensity * 0.42;
-    ctx.fillStyle = `rgba(10, 20, 50, ${alpha.toFixed(3)})`;
+    const alpha = (Math.round(nightIntensity * 0.42 * 50) * 0.02).toFixed(2);
+    ctx.fillStyle = `rgba(10, 20, 50, ${alpha})`;
     ctx.fillRect(0, 0, w, height);
   }
 
   const duskDist = Math.abs(h - 18.5);
   if (duskDist < 2.5) {
-    const duskAlpha = Math.max(0, (1 - duskDist / 2.5) * 0.16);
-    ctx.fillStyle = `rgba(234, 88, 12, ${duskAlpha.toFixed(3)})`;
+    const duskAlpha = (Math.round(Math.max(0, (1 - duskDist / 2.5) * 0.16) * 50) * 0.02).toFixed(2);
+    ctx.fillStyle = `rgba(234, 88, 12, ${duskAlpha})`;
     ctx.fillRect(0, 0, w, height);
   }
 
   const dawnDist = Math.abs(h - 6.5);
   if (dawnDist < 2.5) {
-    const dawnAlpha = Math.max(0, (1 - dawnDist / 2.5) * 0.14);
-    ctx.fillStyle = `rgba(192, 132, 252, ${dawnAlpha.toFixed(3)})`;
+    const dawnAlpha = (Math.round(Math.max(0, (1 - dawnDist / 2.5) * 0.14) * 50) * 0.02).toFixed(2);
+    ctx.fillStyle = `rgba(192, 132, 252, ${dawnAlpha})`;
     ctx.fillRect(0, 0, w, height);
   }
 }
@@ -747,16 +754,17 @@ export function renderVisualEffects(r, visualRng) {
       const capR = Math.max(16, r.camera.zoom * 1.9 * (0.45 + progress * 0.9));
       ctx.fillStyle = `rgba(234, 88, 12, ${(cloudAlpha * 0.55).toFixed(3)})`;
       ctx.fillRect(screen.x - capR * 0.22, screen.y - rise, capR * 0.44, rise);
-      const capGrad = ctx.createRadialGradient(
-        screen.x, screen.y - rise, capR * 0.12,
-        screen.x, screen.y - rise, capR
-      );
-      capGrad.addColorStop(0, `rgba(254, 249, 195, ${(cloudAlpha * 0.95).toFixed(3)})`);
-      capGrad.addColorStop(0.45, `rgba(249, 115, 22, ${(cloudAlpha * 0.85).toFixed(3)})`);
-      capGrad.addColorStop(1, `rgba(68, 64, 60, ${(cloudAlpha * 0.4).toFixed(3)})`);
-      ctx.fillStyle = capGrad;
+      ctx.fillStyle = `rgba(68, 64, 60, ${(cloudAlpha * 0.45).toFixed(2)})`;
       ctx.beginPath();
       ctx.ellipse(screen.x, screen.y - rise, capR, capR * 0.58, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(249, 115, 22, ${(cloudAlpha * 0.85).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y - rise, capR * 0.72, capR * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(254, 249, 195, ${(cloudAlpha * 0.92).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y - rise, capR * 0.35, capR * 0.2, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }

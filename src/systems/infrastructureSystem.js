@@ -254,63 +254,80 @@ export class InfrastructureSystem {
             activeCoreCenters.push({ x: s.center.x, y: s.center.y });
         }
 
-        const isAdjacentToBridge = (tx, ty) => {
-            if (!world.bridgeTiles) return false;
-            for (let dy = -1; dy <= 1; dy++) {
-                const ny = ty + dy;
-                if (ny < 0 || ny >= H) continue;
-                for (let dx = -1; dx <= 1; dx++) {
-                    if (dx === 0 && dy === 0) continue;
-                    const nx = tx + dx;
-                    if (nx < 0 || nx >= W) continue;
-                    if (world.bridgeTiles[ny * W + nx]) return true;
-                }
-            }
-            return false;
-        };
-
-        const countRoadOrBridgeNeighbors = (tx, ty) => {
-            let count = 0;
-            for (let dy = -1; dy <= 1; dy++) {
-                const ny = ty + dy;
-                if (ny < 0 || ny >= H) continue;
-                for (let dx = -1; dx <= 1; dx++) {
-                    if (dx === 0 && dy === 0) continue;
-                    const nx = tx + dx;
-                    if (nx < 0 || nx >= W) continue;
-                    const nIdx = ny * W + nx;
-                    if (world.roadTiles[nIdx] > 0 || (world.bridgeTiles && world.bridgeTiles[nIdx])) {
-                        count++;
-                    }
-                }
-            }
-            return count;
-        };
+        const bridgeTiles = world.bridgeTiles;
+        const roadTiles = world.roadTiles;
+        const craterTiles = world.craterTiles;
+        const footTraffic = world.footTraffic;
+        const fortSegments = fort?.segments || null;
+        const coreCount = activeCoreCenters.length;
 
         for (let y = 0; y < H; y++) {
+            const rowOff = y * W;
             for (let x = 0; x < W; x++) {
-                const idx = y * W + x;
-                if (!world.roadTiles[idx]) continue;
-                const blockedWater = this.isWaterTile(x, y) && !(world.bridgeTiles && world.bridgeTiles[idx]);
-                const cratered = world.craterTiles && world.craterTiles[idx] > 40;
-                const wallSeg = fort?.getSegmentAt?.(x, y);
+                const idx = rowOff + x;
+                if (!roadTiles[idx]) continue;
+                const hasBridgeHere = bridgeTiles && bridgeTiles[idx];
+                const blockedWater = !hasBridgeHere && this.isWaterTile(x, y);
+                const cratered = craterTiles && craterTiles[idx] > 40;
+                const wallSeg = fortSegments ? fortSegments.get(idx) : fort?.getSegmentAt?.(x, y);
                 const solidWall = wallSeg && wallSeg.kind !== 'gate' && wallSeg.state !== 'breach' && wallSeg.hp > 0;
                 const coveredByBuilding = buildingAtTile.has(idx);
 
                 let deadEndCoreStub = false;
-                if (!blockedWater && !cratered && !solidWall && !coveredByBuilding && activeCoreCenters.length > 0) {
-                    const inCore = activeCoreCenters.some(c => Math.hypot(x - c.x, y - c.y) <= 9);
-                    if (inCore && !isAdjacentToBridge(x, y)) {
-                        const nCount = countRoadOrBridgeNeighbors(x, y);
-                        const traffic = world.footTraffic ? world.footTraffic[idx] : 0;
-                        if (nCount === 0 || (nCount === 1 && traffic < 6)) {
-                            deadEndCoreStub = true;
+                if (!blockedWater && !cratered && !solidWall && !coveredByBuilding && coreCount > 0) {
+                    let inCore = false;
+                    for (let cIdx = 0; cIdx < coreCount; cIdx++) {
+                        const c = activeCoreCenters[cIdx];
+                        const dx = x - c.x;
+                        const dy = y - c.y;
+                        if (dx >= -9 && dx <= 9 && dy >= -9 && dy <= 9 && Math.hypot(dx, dy) <= 9) {
+                            inCore = true;
+                            break;
+                        }
+                    }
+                    if (inCore) {
+                        let adjBridge = false;
+                        if (bridgeTiles) {
+                            const y0 = y > 0 ? y - 1 : 0;
+                            const y1 = y + 1 < H ? y + 1 : H - 1;
+                            const x0 = x > 0 ? x - 1 : 0;
+                            const x1 = x + 1 < W ? x + 1 : W - 1;
+                            for (let ny = y0; ny <= y1 && !adjBridge; ny++) {
+                                const nRow = ny * W;
+                                for (let nx = x0; nx <= x1; nx++) {
+                                    if ((nx !== x || ny !== y) && bridgeTiles[nRow + nx]) {
+                                        adjBridge = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (!adjBridge) {
+                            let nCount = 0;
+                            const y0 = y > 0 ? y - 1 : 0;
+                            const y1 = y + 1 < H ? y + 1 : H - 1;
+                            const x0 = x > 0 ? x - 1 : 0;
+                            const x1 = x + 1 < W ? x + 1 : W - 1;
+                            for (let ny = y0; ny <= y1; ny++) {
+                                const nRow = ny * W;
+                                for (let nx = x0; nx <= x1; nx++) {
+                                    if (nx === x && ny === y) continue;
+                                    const nIdx = nRow + nx;
+                                    if (roadTiles[nIdx] > 0 || (bridgeTiles && bridgeTiles[nIdx])) {
+                                        nCount++;
+                                    }
+                                }
+                            }
+                            const traffic = footTraffic ? footTraffic[idx] : 0;
+                            if (nCount === 0 || (nCount === 1 && traffic < 6)) {
+                                deadEndCoreStub = true;
+                            }
                         }
                     }
                 }
 
                 if (blockedWater || cratered || solidWall || coveredByBuilding || deadEndCoreStub) {
-                    world.roadTiles[idx] = 0;
+                    roadTiles[idx] = 0;
                 }
             }
         }
@@ -732,33 +749,43 @@ export class InfrastructureSystem {
      * Update infrastructure effects on economy and movement
      */
     updateInfrastructureEffects() {
+        const world = this.sim?.world;
         // Roads boost movement speed for agents on them (capped, never stacks unbounded)
-        this.roads.forEach(road => {
-            road.path.forEach(tile => {
-                const agents = this.sim.world?.getNearbyAgents ? this.sim.world.getNearbyAgents(tile.x, tile.y, 0.5) : [];
-                agents.forEach(agent => {
-                    agent.speedMultiplier = Math.max(agent.speedMultiplier || 1, 1.5);
-                });
-            });
-        });
+        if (world?.getNearbyAgents && this.roads.length > 0) {
+            for (let r = 0; r < this.roads.length; r++) {
+                const path = this.roads[r].path;
+                for (let p = 0; p < path.length; p++) {
+                    const tile = path[p];
+                    const agents = world.getNearbyAgents(tile.x, tile.y, 0.5);
+                    for (let i = 0; i < agents.length; i++) {
+                        const agent = agents[i];
+                        agent.speedMultiplier = Math.max(agent.speedMultiplier || 1, 1.5);
+                    }
+                }
+            }
+        }
         
         // Irrigation boosts farm productivity
-        this.irrigation.forEach(channel => {
-            if (!channel.active) return;
-            
-            channel.path.forEach(tile => {
-                const nearbyBuildings = this.sim.world?.getNearbyBuildings ? this.sim.world.getNearbyBuildings(tile.x, tile.y, 2) : [];
-                nearbyBuildings.forEach(building => {
-                    if (building.type === 'farm') {
-                        building.productivity = (building.productivity || 1) + 0.5; // 50% more yield
+        if (world?.getNearbyBuildings && this.irrigation.length > 0) {
+            for (let c = 0; c < this.irrigation.length; c++) {
+                const channel = this.irrigation[c];
+                if (!channel.active) continue;
+                const path = channel.path;
+                for (let p = 0; p < path.length; p++) {
+                    const tile = path[p];
+                    const nearbyBuildings = world.getNearbyBuildings(tile.x, tile.y, 2);
+                    for (let i = 0; i < nearbyBuildings.length; i++) {
+                        const building = nearbyBuildings[i];
+                        if (building.type === 'farm') {
+                            building.productivity = (building.productivity || 1) + 0.5; // 50% more yield
+                        }
                     }
-                });
-            });
-        });
+                }
+            }
+        }
         
         // Bridges enable trade route continuity; collapsed bridges lose passability
         // unless a replacement intact bridge now spans those same tiles.
-        const world = this.sim?.world;
         if (world?.setBridge) {
             const intactTiles = new Set();
             for (const bridge of this.bridges) {

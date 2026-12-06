@@ -332,6 +332,97 @@ export class CivilizationAgeSystem {
     // Map of settlementId -> Array of persistent heritage monument records across epochs
     this.heritageMonuments = new Map();
     this.lastEvaluationTick = 0;
+    this._wonderDirtySeq = 0;
+    this._wonderBuffCache = new Map();
+    this._nuclearInfraCache = new Map();
+    this._bldgMetaTick = -1;
+    this._bldgMetaSeq = -1;
+    this._bldgMetaLen = -1;
+    this._typeStateBySid = new Map();
+    this._infraCountBySid = new Map();
+  }
+
+  _invalidateCache() {
+    this._wonderDirtySeq = (this._wonderDirtySeq + 1) | 0;
+    this.sim?._invalidateBuildingCache?.();
+  }
+
+  _ensureBuildingMetaIndex() {
+    const inTick = Boolean(this.sim?._inSimTick);
+    const tick = this.sim?.clock?.tick ?? 0;
+    const bSeq = this.sim?._bldgDirtySeq ?? 0;
+    const allBuildings = Array.isArray(this.sim?.buildings) ? this.sim.buildings : [];
+    const bLen = allBuildings.length;
+    if (inTick && this._bldgMetaTick === tick && this._bldgMetaSeq === bSeq && this._bldgMetaLen === bLen) {
+      return;
+    }
+    this._bldgMetaTick = tick;
+    this._bldgMetaSeq = bSeq;
+    this._bldgMetaLen = bLen;
+
+    const typeStateBySid = this._typeStateBySid;
+    const infraCountBySid = this._infraCountBySid;
+    typeStateBySid.clear();
+    infraCountBySid.clear();
+
+    const seenBySid = new Map();
+    const inspect = (b, sidHint = null) => {
+      if (!b) return;
+      const sid = b.settlementId != null ? b.settlementId : sidHint;
+      if (sid == null) return;
+      if (sidHint != null && b.settlementId != null && b.settlementId !== sidHint) return;
+      let seen = seenBySid.get(sid);
+      if (!seen) {
+        seen = new Set();
+        seenBySid.set(sid, seen);
+      }
+      if (b.id != null) {
+        if (seen.has(b.id)) return;
+        seen.add(b.id);
+      }
+      const bt = b.buildingType || b.type;
+      if (!bt) return;
+
+      let ts = typeStateBySid.get(sid);
+      if (!ts) {
+        ts = new Map();
+        typeStateBySid.set(sid, ts);
+      }
+      let st = ts.get(bt);
+      if (!st) {
+        st = { any: false, intact: false };
+        ts.set(bt, st);
+      }
+      st.any = true;
+      const aliveB = !b.isRuined && (b.health === undefined || b.health > 0);
+      if (aliveB) {
+        st.intact = true;
+        if (b.complete || (b.constructionProgress || 0) >= 100) {
+          let ic = infraCountBySid.get(sid);
+          if (!ic) {
+            ic = { factory: 0, lab: 0, plant: 0, silo: 0, radar: 0, fusion: 0, dataHub: 0 };
+            infraCountBySid.set(sid, ic);
+          }
+          if (bt === 'factory') ic.factory++;
+          else if (bt === 'research_lab') ic.lab++;
+          else if (bt === 'fusion_lab') { ic.lab++; ic.fusion++; }
+          else if (bt === 'nuclear_plant') ic.plant++;
+          else if (bt === 'missile_silo') ic.silo++;
+          else if (bt === 'radar_station') ic.radar++;
+          else if (bt === 'data_hub') ic.dataHub++;
+        }
+      }
+    };
+
+    const settlements = this.sim?.settlementSystem?.settlements;
+    if (settlements) {
+      for (const [sid, s] of settlements) {
+        if (Array.isArray(s?.buildings)) {
+          for (let i = 0; i < s.buildings.length; i++) inspect(s.buildings[i], sid);
+        }
+      }
+    }
+    for (let i = 0; i < bLen; i++) inspect(allBuildings[i], null);
   }
 
   getNuclearProgram(settlementId) {
@@ -471,42 +562,35 @@ export class CivilizationAgeSystem {
   }
 
   getWonderBuffs(settlementId) {
+    const inTick = Boolean(this.sim?._inSimTick);
+    const tick = this.sim?.clock?.tick ?? 0;
+    const bSeq = this.sim?._bldgDirtySeq ?? 0;
+    const bLen = Array.isArray(this.sim?.buildings) ? this.sim.buildings.length : 0;
+    const wSeq = this._wonderDirtySeq;
+    const cached = this._wonderBuffCache.get(settlementId);
+    if (inTick && cached && cached.tick === tick && cached.bSeq === bSeq && cached.bLen === bLen && cached.wSeq === wSeq) {
+      return cached.value;
+    }
+
     const completed = this.getCompletedWonders(settlementId);
     const active = this.getWonderState(settlementId);
     const candidateKeys = new Set(completed);
     if (active && active.complete) candidateKeys.add(active.key);
 
-    // If a Wonder's physical monument exists in the world and ALL copies are ruined,
-    // its Wonder buff is inactive until restored/rebuilt.
-    const allBuildings = Array.isArray(this.sim?.buildings) ? this.sim.buildings : [];
-    const settlement = this.sim?.settlementSystem?.settlements?.get(settlementId);
-    const typeState = new Map(); // buildingType -> { any: boolean, intact: boolean }
-    const scanBld = (b) => {
-      if (!b || b.settlementId !== settlementId) return;
-      const bt = b.buildingType || b.type;
-      if (!bt) return;
-      let st = typeState.get(bt);
-      if (!st) {
-        st = { any: false, intact: false };
-        typeState.set(bt, st);
-      }
-      st.any = true;
-      if (!b.isRuined && (b.health === undefined || b.health > 0)) st.intact = true;
-    };
-    if (Array.isArray(settlement?.buildings)) settlement.buildings.forEach(scanBld);
-    for (let i = 0; i < allBuildings.length; i++) scanBld(allBuildings[i]);
+    this._ensureBuildingMetaIndex();
+    const typeState = this._typeStateBySid.get(settlementId);
 
     const keys = new Set();
     for (const k of candidateKeys) {
       const def = WONDER_CATALOG[k];
-      if (def?.buildingType) {
+      if (def?.buildingType && typeState) {
         const st = typeState.get(def.buildingType);
         if (st && st.any && !st.intact) continue;
       }
       keys.add(k);
     }
 
-    return {
+    const value = {
       tradeMultiplier: keys.has('great_lighthouse') ? 1.3 : 1.0,
       moraleBonus: keys.has('colosseum_champions') ? 15 : 0,
       defenseMultiplier: keys.has('grand_citadel') ? 1.35 : 1.0,
@@ -520,6 +604,8 @@ export class CivilizationAgeSystem {
       orbitalShieldBonus: keys.has('orbital_ring') ? 0.5 : 0,
       completedKeys: Array.from(keys),
     };
+    this._wonderBuffCache.set(settlementId, { tick, bSeq, bLen, wSeq, value });
+    return value;
   }
 
   _collectSettlementBuildings(settlementId) {
@@ -553,6 +639,7 @@ export class CivilizationAgeSystem {
       b.destroyedByCause = 'sabotage';
       if (attackerSettlementId != null) b.sabotagedBy = attackerSettlementId;
     }
+    this._invalidateCache();
     if (this.sim?.world?.scorchTile && b.x != null && b.y != null) {
       this.sim.world.scorchTile(Math.floor(b.x), Math.floor(b.y), 210);
     }
@@ -608,7 +695,10 @@ export class CivilizationAgeSystem {
             victim.destroyedByCause = 'sabotage';
           }
         }
-        if (victim.isRuined) destroyedStructure = victim;
+        if (victim.isRuined) {
+          destroyedStructure = victim;
+          this._invalidateCache();
+        }
       } else {
         this._destroyBuildingBySabotage(victim, now, attackerSettlementId);
         destroyedStructure = victim;
@@ -618,6 +708,7 @@ export class CivilizationAgeSystem {
         }
       }
     }
+    this._wonderDirtySeq = (this._wonderDirtySeq + 1) | 0;
 
     if (mode !== 'warhead_only') {
       const before = prog.warheads || 0;
@@ -691,6 +782,9 @@ export class CivilizationAgeSystem {
       active.progress = 0;
       active.sabotagedAtTick = now;
     }
+    if (revoked.length > 0 || active) {
+      this._wonderDirtySeq = (this._wonderDirtySeq + 1) | 0;
+    }
     return revoked;
   }
 
@@ -757,6 +851,7 @@ export class CivilizationAgeSystem {
       }
     }
 
+    this._wonderDirtySeq = (this._wonderDirtySeq + 1) | 0;
     if (settlement?.culture) {
       settlement.culture.culturalRenown = Math.max(0, (settlement.culture.culturalRenown || 10) - 8);
     }
@@ -969,6 +1064,7 @@ export class CivilizationAgeSystem {
             }
           }
         }
+        this._invalidateCache();
         this.sim?.eventBus?.emit('WONDER_COMPLETED', {
           settlementId,
           settlementName: s.name,
@@ -1119,42 +1215,30 @@ export class CivilizationAgeSystem {
   }
 
   getNuclearInfrastructureStatus(settlementId) {
-    const settlement = this.sim?.settlementSystem?.settlements?.get(settlementId);
-    const seen = new Set();
-    let factoryCount = 0;
-    let labCount = 0;
-    let plantCount = 0;
-    let siloCount = 0;
-    let radarCount = 0;
-    let fusionCount = 0;
-    let dataHubCount = 0;
-
-    const inspectList = (list) => {
-      if (!Array.isArray(list)) return;
-      for (let i = 0; i < list.length; i++) {
-        const b = list[i];
-        if (!b || seen.has(b.id)) continue;
-        seen.add(b.id);
-        if (b.settlementId != null && b.settlementId !== settlementId) continue;
-        if (b.isRuined || (b.health !== undefined && b.health <= 0)) continue;
-        if (!b.complete && (b.constructionProgress || 0) < 100) continue;
-        const t = b.buildingType || b.type;
-        if (t === 'factory') factoryCount++;
-        else if (t === 'research_lab') labCount++;
-        else if (t === 'fusion_lab') { labCount++; fusionCount++; }
-        else if (t === 'nuclear_plant') plantCount++;
-        else if (t === 'missile_silo') siloCount++;
-        else if (t === 'radar_station') radarCount++;
-        else if (t === 'data_hub') dataHubCount++;
-      }
-    };
-
-    inspectList(settlement?.buildings);
-    inspectList(this.sim?.buildings);
-
+    const inTick = Boolean(this.sim?._inSimTick);
     const tickNow = this.sim?.clock?.tick ?? 0;
+    const bSeq = this.sim?._bldgDirtySeq ?? 0;
+    const bLen = Array.isArray(this.sim?.buildings) ? this.sim.buildings.length : 0;
+    const wSeq = this._wonderDirtySeq;
     const prog = this.getNuclearProgram(settlementId);
-    const deterrenceDisrupted = (prog.deterrenceDisruptedUntil || 0) > tickNow;
+    const disruptedUntil = prog.deterrenceDisruptedUntil || 0;
+    const cached = this._nuclearInfraCache.get(settlementId);
+    if (inTick && cached && cached.tick === tickNow && cached.bSeq === bSeq && cached.bLen === bLen &&
+        cached.wSeq === wSeq && cached.disruptedUntil === disruptedUntil) {
+      return cached.value;
+    }
+
+    this._ensureBuildingMetaIndex();
+    const ic = this._infraCountBySid.get(settlementId);
+    const factoryCount = ic ? ic.factory : 0;
+    const labCount = ic ? ic.lab : 0;
+    const plantCount = ic ? ic.plant : 0;
+    const siloCount = ic ? ic.silo : 0;
+    const radarCount = ic ? ic.radar : 0;
+    const fusionCount = ic ? ic.fusion : 0;
+    const dataHubCount = ic ? ic.dataHub : 0;
+
+    const deterrenceDisrupted = disruptedUntil > tickNow;
     const hasReactorWonder = this.getWonderBuffs(settlementId).completedKeys.includes('atomic_reactor');
     const hasFactory = factoryCount > 0;
     const hasResearchLab = labCount > 0;
@@ -1164,14 +1248,14 @@ export class CivilizationAgeSystem {
     const canEnrich = !deterrenceDisrupted && hasFactory && hasNuclearPlant;
     const canLaunch = !deterrenceDisrupted && hasNuclearPlant && (hasMissileSilo || hasFactory);
 
-    return {
+    const value = {
       hasFactory,
       hasResearchLab,
       hasNuclearPlant,
       hasMissileSilo,
       hasRadar,
       deterrenceDisrupted,
-      deterrenceDisruptedUntil: prog.deterrenceDisruptedUntil || 0,
+      deterrenceDisruptedUntil: disruptedUntil,
       deterrenceDisruptedReason: prog.deterrenceDisruptedReason || null,
       factoryCount,
       labCount,
@@ -1183,6 +1267,8 @@ export class CivilizationAgeSystem {
       canEnrich,
       canLaunch,
     };
+    this._nuclearInfraCache.set(settlementId, { tick: tickNow, bSeq, bLen, wSeq, disruptedUntil, value });
+    return value;
   }
 
   _computeScholarStep(settlementId, settlement, current) {
@@ -1494,6 +1580,7 @@ export class CivilizationAgeSystem {
     this.sim.buildings.push(b);
     this.sim.world.addToSpatialIndex(targetX, targetY, b);
     this.sim.world.entityRegistry?.set?.(b.id, b);
+    this._invalidateCache();
     if (!settlement.buildings) settlement.buildings = [];
     settlement.buildings.push(b);
 

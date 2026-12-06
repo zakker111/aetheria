@@ -47,6 +47,8 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 - **Disaster Relief Convoys & Frontline Navigation (Phase 20 · v1.21.0)**: Floods, earthquakes, and blizzards open refugee recovery windows and trigger friendly humanitarian food/wood convoys, Settlement Inspector surfaces disaster recovery timers, and War Room adds direct `Pan to Front` camera jumping.
 - **10-Epoch Human History, Governance Laws & Era Crises (Phase 21 · v1.22.0)**: Full 10-epoch progression (`Stone Age` → `Orbital & Space Age`) with dual-track Civic Growth + Scholar Knowledge Points, `Scholar Focus` policy, 10 historical Governments & 3-slot Social Laws (`governanceSystem.js`), world-shaping Era Crises & countermeasures (`crisisSystem.js`), Epoch 1–10 Start Screen bookmarks, Epoch 1–10 archive filters, and schema v1 → v2 legacy migration.
 - **Frozen Lakes, Great-Structure Sabotage & City Chronicles (Phase 22 · v1.23.0)**: Inland lake winter freezing (`rivers stay liquid`), covert sabotage of nuclear silos, deterrence arrays, strategic complexes & Cultural Wonders, organic multi-tier City Growth + deterministic `cityEvents.js` urban events, and persistent per-city history surfaced in Chancellery `CitiesHistoryTab` and `InspectorSettlementView`.
+- **Weapon Classes, Formidable Armies, Lopsided Peace, Nuclear Targeting & Engine Performance Sweep (Phase 23 · v1.24.0)**: Tactical weapon roster (Bowmen, Pikemen, Cavalry, Shield Warriors, Basic/Vanguard Warriors) with distinct stats & counters, formidable offensive/defensive warband mustering, lopsided war peace treaties, nuclear strike targeting against enemy housing districts & attacking warbands, and Round 1 + Round 2 simulation/render/snapshot performance sweeps with 100% determinism.
+- **Living World History, Named Wars, Multi-Gen Lineages, Great Figures & Game-Feel Polish (Phase 24 · v1.25.0)**: Permanent `600`-entry World Timeline & `250`-war Named Wars Archive, dynamic multi-generation Dynasty Pedigree SVG trees, zero-RNG Great Historical Figures (`Monarch`, `General`, `Architect`, `Scholar`, `Prophet`) & World Records showcase inside Chancellery, cooldown-gated WebAudio SFX, trauma-based impact camera shake, spatial hover entity tooltips, and segmented `0.5x`–`8x` speed controls.
 
 ### 6. High-Agent Spatial LOD Architecture
 - **Tier 0 (Focus)**: Full 60Hz cognitive steering and animation.
@@ -56,7 +58,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 
 ---
 
-## 🧪 Automated Test Suites (34/34)
+## 🧪 Automated Test Suites (37/37)
 
 1. `tests/soak.mjs` — 1,000+ tick longevity benchmark ensuring 0 crashes and demographic balance.
 2. `tests/determinism.mjs` — Bit-exact RNG and state progression across identical seeds and save/load resumes.
@@ -92,6 +94,9 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 32. `tests/phase19_features.mjs` — Wartime third-party refugee sanctuary, alliance/peace cooldown reset, and World Statistics cultural prestige & refugee telemetry.
 33. `tests/phase20_features.mjs` — Cataclysm impact tracking, allied food/wood disaster relief convoys, recovery settlers, inspector banners, and frontline HUD jump.
 34. `tests/ten_epochs_history.mjs` — All 10 Epochs (Stone → Space), Scholar Knowledge progression, Governments & Social Laws, Era Crises & countermeasures, Epoch 9–10 units/buildings/recipes, and schema v1 → v2 save migration.
+35. `tests/army_muster_viability.mjs` — Offensive/defensive force thresholds, garrison mobilization, and elimination of hopeless micro-skirmishes.
+36. `tests/peace_nukes_weapons.mjs` — Lopsided war peace treaties, nuclear strike targeting of enemy housing & warbands, and tactical weapon class stats/counters.
+37. `tests/phase24_history_and_feel.mjs` — Named Wars archive (>20 retained), persistent Milestones timeline & legacy backfill, multi-generation dynasty lineage death/heir tracking, deterministic Great Figures & World Records, and save/load determinism.
 
 ---
 

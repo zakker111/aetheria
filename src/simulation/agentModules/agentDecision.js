@@ -558,16 +558,16 @@ export function generateActions(agent, perception, world, simulation) {
     }
     return false;
   };
-  const isDominated = (maxPossibleScore) => {
-    for (let i = 0; i < actions.length; i++) {
-      const a = actions[i];
-      const t = a.target;
-      if (t && typeof t === "object" && t.type === "agent") continue;
-      const floor = (t && typeof t.x === "number") ? a.score - 10 : a.score;
-      if (floor > maxPossibleScore) return true;
+  let maxNonAgentFloor = -Infinity;
+  const pushAction = (act) => {
+    actions.push(act);
+    const t = act.target;
+    if (!t || typeof t !== "object" || t.type !== "agent") {
+      const floor = (t && typeof t.x === "number") ? act.score - 10 : act.score;
+      if (floor > maxNonAgentFloor) maxNonAgentFloor = floor;
     }
-    return false;
   };
+  const isDominated = (maxPossibleScore) => maxNonAgentFloor > maxPossibleScore;
 
   for (const goal of agent.goals) {
     switch (goal.type) {
@@ -626,7 +626,7 @@ export function generateActions(agent, perception, world, simulation) {
         if (candidate) {
           const bestDist = Math.sqrt(bestDistSq);
           const foreignPenalty = (candidate.settlementId != null && candidate.settlementId !== homeId) ? 15 : 0;
-          actions.push({
+          pushAction({
             type: "build",
             target: candidate,
             score: goal.priority + (20 - Math.min(18, bestDist)) - foreignPenalty,
@@ -658,7 +658,7 @@ export function generateActions(agent, perception, world, simulation) {
               if (rel) bonus += Math.min(8, (rel.friendship || 0) * 0.08);
             }
             if (agent.partnerId === otherAgent.id) bonus += 6;
-            actions.push({
+            pushAction({
               type: "reproduce",
               target: otherAgent,
               score: goal.priority + (10 - Math.min(9, agent.distanceTo(otherAgent))) + bonus
@@ -673,7 +673,7 @@ export function generateActions(agent, perception, world, simulation) {
         needScan();
         for (const otherAgent of perception.nearbyAgents) {
           if (otherAgent.alive && otherAgent !== agent) {
-            actions.push({
+            pushAction({
               type: "socialize",
               target: otherAgent,
               score: goal.priority + (12 - Math.min(10, agent.distanceTo(otherAgent)))
@@ -684,7 +684,7 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "go_to_work":
         if (agent.workplace) {
-          actions.push({
+          pushAction({
             type: "go_to_workplace",
             workplaceId: agent.workplace,
             score: goal.priority
@@ -694,7 +694,7 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "haul_to_workshop":
         if (agent.workplace) {
-          actions.push({
+          pushAction({
             type: "haul_to_workshop",
             workplaceId: agent.workplace,
             score: goal.priority
@@ -704,14 +704,14 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "haul_to_workshop_feed":
         if (goal.workplaceId) {
-          actions.push({
+          pushAction({
             type: "haul_to_workshop_feed",
             workplaceId: goal.workplaceId,
             score: goal.priority
           });
           const home = simulation?.settlementSystem?.getAgentSettlement?.(agent.id);
           if (home && home.center) {
-            actions.push({
+            pushAction({
               type: "deposit_to_stockpile",
               target: home.center,
               score: goal.priority - 1
@@ -723,7 +723,7 @@ export function generateActions(agent, perception, world, simulation) {
       case "collect_bread": {
         const wp = goal.workplaceId || agent.workplace;
         if (wp) {
-          actions.push({
+          pushAction({
             type: "collect_bread",
             workplaceId: wp,
             score: goal.priority
@@ -734,7 +734,7 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "distribute_goods":
         if (goal.workplaceId) {
-          actions.push({
+          pushAction({
             type: "distribute_goods",
             workplaceId: goal.workplaceId,
             score: goal.priority
@@ -747,7 +747,7 @@ export function generateActions(agent, perception, world, simulation) {
         needScan();
         for (const res of perception.nearbyResources) {
           if (res.resourceType === "wood" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-            actions.push({
+            pushAction({
               type: "chop_wood",
               target: res,
               score: goal.priority + (15 - Math.min(14, agent.distanceTo(res)))
@@ -763,7 +763,7 @@ export function generateActions(agent, perception, world, simulation) {
           if ((res.resourceType === "ore" || res.resourceType === "gem" || res.resourceType === "uranium") &&
               res.amount > 0 && !res.depleted && !isBlockedTarget(res) &&
               canAgentMineResource(agent, res, simulation)) {
-            actions.push({
+            pushAction({
               type: "mine_ore",
               target: res,
               score: goal.priority + (15 - Math.min(14, agent.distanceTo(res))) +
@@ -780,7 +780,7 @@ export function generateActions(agent, perception, world, simulation) {
         let foundFoodAct = false;
         for (const res of perception.nearbyResources) {
           if (res.resourceType === "food" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-            actions.push({
+            pushAction({
               type: "gather_food",
               target: res,
               score: goal.priority + (15 - Math.min(14, agent.distanceTo(res)))
@@ -788,11 +788,14 @@ export function generateActions(agent, perception, world, simulation) {
             foundFoodAct = true;
           }
         }
-        if (!foundFoodAct && goal.type === "find_food" && agent.needs.food < 48 && simulation?.world?._getScanBuckets) {
-          const wide = simulation.world._getScanBuckets(Math.floor(agent.x), Math.floor(agent.y), 26);
-          for (const res of wide.resources) {
+        if (!foundFoodAct && goal.type === "find_food" && agent.needs.food < 48 &&
+            (simulation?.world?._getResourceScan || simulation?.world?._getScanBuckets)) {
+          const wideRes = simulation.world._getResourceScan
+            ? simulation.world._getResourceScan(Math.floor(agent.x), Math.floor(agent.y), 26)
+            : simulation.world._getScanBuckets(Math.floor(agent.x), Math.floor(agent.y), 26).resources;
+          for (const res of wideRes) {
             if (res.resourceType === "food" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-              actions.push({
+              pushAction({
                 type: "gather_food",
                 target: res,
                 score: goal.priority + (12 - Math.min(11, agent.distanceTo(res) * 0.4))
@@ -805,7 +808,7 @@ export function generateActions(agent, perception, world, simulation) {
               if (!gi || gi.destroyed || gi.total() <= 0 || isBlockedTarget(gi)) continue;
               const edible = (gi.items?.bread || 0) + (gi.items?.meat || 0) + (gi.items?.wheat || 0);
               if (edible > 0 && agent.distanceTo(gi) <= 26) {
-                actions.push({
+                pushAction({
                   type: "scavenge",
                   target: gi,
                   score: goal.priority + (10 - Math.min(9, agent.distanceTo(gi) * 0.4))
@@ -871,7 +874,7 @@ export function generateActions(agent, perception, world, simulation) {
             const rdy = res.y - agent.y;
             const rDist = Math.sqrt(rdx * rdx + rdy * rdy);
             const score = goal.priority + (10 - (rDist < 9 ? rDist : 9)) - campDistPenalty + memoryBonus;
-            actions.push({
+            pushAction({
               type: actType,
               target: res,
               campTarget: goal.target || null,
@@ -883,7 +886,7 @@ export function generateActions(agent, perception, world, simulation) {
       }
 
       case "eat_from_inventory":
-        actions.push({
+        pushAction({
           type: "eat_from_inventory",
           score: goal.priority
         });
@@ -891,7 +894,7 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "scavenge":
         if (goal.target && !goal.target.destroyed && goal.target.total() > 0) {
-          actions.push({
+          pushAction({
             type: "scavenge",
             target: goal.target,
             score: goal.priority + (12 - Math.min(11, agent.distanceTo(goal.target)))
@@ -905,7 +908,7 @@ export function generateActions(agent, perception, world, simulation) {
         let foundWaterAct = false;
         for (const res of perception.nearbyResources) {
           if (res.resourceType === "water" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-            actions.push({
+            pushAction({
               type: "drink_water",
               target: res,
               score: goal.priority + (15 - Math.min(14, agent.distanceTo(res)))
@@ -913,11 +916,14 @@ export function generateActions(agent, perception, world, simulation) {
             foundWaterAct = true;
           }
         }
-        if (!foundWaterAct && agent.needs.water < 48 && simulation?.world?._getScanBuckets) {
-          const wide = simulation.world._getScanBuckets(Math.floor(agent.x), Math.floor(agent.y), 26);
-          for (const res of wide.resources) {
+        if (!foundWaterAct && agent.needs.water < 48 &&
+            (simulation?.world?._getResourceScan || simulation?.world?._getScanBuckets)) {
+          const wideRes = simulation.world._getResourceScan
+            ? simulation.world._getResourceScan(Math.floor(agent.x), Math.floor(agent.y), 26)
+            : simulation.world._getScanBuckets(Math.floor(agent.x), Math.floor(agent.y), 26).resources;
+          for (const res of wideRes) {
             if (res.resourceType === "water" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-              actions.push({
+              pushAction({
                 type: "drink_water",
                 target: res,
                 score: goal.priority + (12 - Math.min(11, agent.distanceTo(res) * 0.4))
@@ -929,7 +935,7 @@ export function generateActions(agent, perception, world, simulation) {
       }
 
       case "rest":
-        actions.push({
+        pushAction({
           type: "rest",
           score: goal.priority
         });
@@ -937,7 +943,7 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "rest_at_home":
         if (goal.target) {
-          actions.push({
+          pushAction({
             type: "go_home_and_rest",
             target: goal.target,
             score: goal.priority
@@ -965,7 +971,7 @@ export function generateActions(agent, perception, world, simulation) {
           if (score > bestScore) { bestScore = score; best = otherAgent; }
         }
         if (best) {
-          actions.push({
+          pushAction({
             type: "visit_neighbor",
             target: best,
             score: goal.priority + Math.max(0, 8 + bestScore)
@@ -976,7 +982,7 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "return_to_settlement":
         if (goal.target) {
-          actions.push({
+          pushAction({
             type: "return_home",
             target: goal.target,
             score: goal.priority
@@ -988,7 +994,7 @@ export function generateActions(agent, perception, world, simulation) {
         if (isDominated(goal.priority + 10)) break;
         const dest = agent.pickMarketSpot(simulation, goal.target);
         if (dest) {
-          actions.push({
+          pushAction({
             type: "visit_market",
             target: dest,
             score: goal.priority + (10 - Math.min(9, Math.hypot(dest.x - agent.x, dest.y - agent.y)))
@@ -1001,7 +1007,7 @@ export function generateActions(agent, perception, world, simulation) {
         if (isDominated(goal.priority)) break;
         const post = agent.pickPatrolPost(simulation, goal.target);
         if (post) {
-          actions.push({ type: "patrol_settlement", target: post, score: goal.priority });
+          pushAction({ type: "patrol_settlement", target: post, score: goal.priority });
         }
         break;
       }
@@ -1010,7 +1016,7 @@ export function generateActions(agent, perception, world, simulation) {
         if (isDominated(goal.priority + 10)) break;
         const spot = agent.pickHearthSpot(simulation, goal.target);
         if (spot) {
-          actions.push({
+          pushAction({
             type: "gather_at_hearth",
             target: spot,
             score: goal.priority + (10 - Math.min(9, Math.hypot(spot.x - agent.x, spot.y - agent.y)))
@@ -1024,7 +1030,7 @@ export function generateActions(agent, perception, world, simulation) {
         const temple = agent.findSettlementBuilding(simulation, goal.target, ["temple", "church", "shrine"]);
         const target = temple || agent.pickTempleSpot(simulation, goal.target);
         if (target) {
-          actions.push({ type: "pray_at_temple", target, score: goal.priority });
+          pushAction({ type: "pray_at_temple", target, score: goal.priority });
         }
         break;
       }
@@ -1034,7 +1040,7 @@ export function generateActions(agent, perception, world, simulation) {
         const cem = agent.findSettlementBuilding(simulation, goal.target, ["cemetery"]);
         const sacred = cem || agent.findSettlementBuilding(simulation, goal.target, ["temple", "church", "shrine"]) || agent.pickTempleSpot(simulation, goal.target);
         if (sacred) {
-          actions.push({ type: "conjure_fallen", target: sacred, score: goal.priority });
+          pushAction({ type: "conjure_fallen", target: sacred, score: goal.priority });
         }
         break;
       }
@@ -1042,7 +1048,7 @@ export function generateActions(agent, perception, world, simulation) {
       case "wander_to_town": {
         if (isDominated(goal.priority)) break;
         if (goal.target) {
-          actions.push({ type: "wander_to_town", target: goal.target, score: goal.priority });
+          pushAction({ type: "wander_to_town", target: goal.target, score: goal.priority });
         }
         break;
       }
@@ -1052,7 +1058,7 @@ export function generateActions(agent, perception, world, simulation) {
         const workshop = agent.findSettlementBuilding(simulation, goal.target, ["workshop"]);
         const target = workshop || agent.pickWorkshopSpot(simulation, goal.target);
         if (target) {
-          actions.push({ type: "watch_crafts", target, score: goal.priority });
+          pushAction({ type: "watch_crafts", target, score: goal.priority });
         }
         break;
       }
@@ -1061,7 +1067,7 @@ export function generateActions(agent, perception, world, simulation) {
         if (isDominated(goal.priority)) break;
         const post = agent.pickPatrolPost(simulation, goal.target);
         if (post) {
-          actions.push({ type: "train_at_barracks", target: post, score: goal.priority });
+          pushAction({ type: "train_at_barracks", target: post, score: goal.priority });
         }
         break;
       }
@@ -1070,7 +1076,7 @@ export function generateActions(agent, perception, world, simulation) {
         if (isDominated(goal.priority)) break;
         const spot = agent.pickPlaySpot(simulation, goal.target);
         if (spot) {
-          actions.push({ type: "play_in_town", target: spot, score: goal.priority });
+          pushAction({ type: "play_in_town", target: spot, score: goal.priority });
         }
         break;
       }
@@ -1078,7 +1084,7 @@ export function generateActions(agent, perception, world, simulation) {
       case "fetch_town_water": {
         const well = agent.pickWellSpot(simulation, goal.target);
         if (well) {
-          actions.push({
+          pushAction({
             type: "fetch_town_water",
             target: well,
             score: goal.priority
@@ -1092,14 +1098,14 @@ export function generateActions(agent, perception, world, simulation) {
         const farm = agent.findSettlementBuilding(simulation, goal.target, ["farm"]);
         const spot = farm || goal.target.center;
         if (spot) {
-          actions.push({ type: "tend_town_farm", target: spot, score: goal.priority });
+          pushAction({ type: "tend_town_farm", target: spot, score: goal.priority });
         }
         break;
       }
 
       case "deposit_to_stockpile":
         if (goal.target) {
-          actions.push({
+          pushAction({
             type: "deposit_to_stockpile",
             target: goal.target,
             score: goal.priority
@@ -1109,7 +1115,7 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "eat_from_stockpile":
         if (goal.target) {
-          actions.push({
+          pushAction({
             type: "eat_from_stockpile",
             target: goal.target,
             score: goal.priority
@@ -1118,7 +1124,7 @@ export function generateActions(agent, perception, world, simulation) {
         break;
 
       case "military_duty":
-        actions.push({
+        pushAction({
           type: "military_duty",
           score: goal.priority
         });
@@ -1126,7 +1132,7 @@ export function generateActions(agent, perception, world, simulation) {
 
       case "hunt":
         if (goal.target && goal.target.alive !== false) {
-          actions.push({
+          pushAction({
             type: "hunt",
             target: goal.target,
             score: goal.priority + (12 - Math.min(12, agent.distanceTo(goal.target)))
@@ -1160,7 +1166,7 @@ export function generateActions(agent, perception, world, simulation) {
           }
         }
         if (targetPrey) {
-          actions.push({
+          pushAction({
             type: "hunt",
             target: targetPrey,
             score: goal.priority + (12 - Math.min(11, bestDist * 0.35))
@@ -1170,7 +1176,7 @@ export function generateActions(agent, perception, world, simulation) {
       }
 
       case "flee":
-        actions.push({
+        pushAction({
           type: "flee",
           target: goal.target,
           kind: goal.kind,
@@ -1181,7 +1187,7 @@ export function generateActions(agent, perception, world, simulation) {
       case "explore": {
         const expScore = goal.priority * agent.personality.curious;
         if (actions.length > 0 && isDominated(expScore)) break;
-        actions.push({
+        pushAction({
           type: "wander",
           score: expScore
         });

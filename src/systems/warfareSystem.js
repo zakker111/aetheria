@@ -15,6 +15,13 @@ export class WarfareSystem {
     this.lastExternalRaidTick = 0;
     // Clashing battle visual effects for renderer: [{ x, y, duration, type }]
     this.combatEffects = [];
+    this._milStrCache = new Map();
+    this._milDirtySeq = 0;
+    this._hasExternalRaid = false;
+  }
+
+  _invalidateMilCache() {
+    this._milDirtySeq = (this._milDirtySeq + 1) | 0;
   }
 
   // Called when war is declared between two settlements
@@ -76,7 +83,17 @@ export class WarfareSystem {
       };
     }
 
+    const inTick = Boolean(this.sim?._inSimTick);
+    const tick = this.sim.clock?.tick ?? 0;
     const pop = s.population || s.agentIds?.size || 0;
+    const mSeq = this._milDirtySeq;
+    const bSeq = this.sim?._bldgDirtySeq ?? 0;
+    const wbSize = this.warbands.size;
+    const cached = this._milStrCache.get(settlementId);
+    if (inTick && cached && cached.tick === tick && cached.mSeq === mSeq && cached.bSeq === bSeq && cached.wbSize === wbSize && cached.pop === pop) {
+      return cached.value;
+    }
+
     const stdPool = this.getEligibleMilitaryPool(s, false).all.length;
     const resPool = this.getEligibleMilitaryPool(s, true).all.length;
 
@@ -132,18 +149,10 @@ export class WarfareSystem {
         if (tw && tw.settlementId === settlementId && !tw.ruined) towerCount++;
       }
     }
-    let castleLvl = 0;
-    if (Array.isArray(this.sim.buildings)) {
-      for (const b of this.sim.buildings) {
-        if (b && b.settlementId === settlementId && b.complete && !b.isRuined && b.buildingType === "castle") {
-          castleLvl = Math.max(castleLvl, b.level || 1);
-        }
-      }
-    }
+    const castleLvl = this.sim.getSettlementBuildingBonus?.(settlementId, "castle")?.maxLevel || 0;
 
     const fortMult = 1 + Math.min(0.45, wallCount * 0.015 + towerCount * 0.08 + castleLvl * 0.12 + (govMods.defenseBonus || 0));
 
-    const tick = this.sim.clock?.tick ?? 0;
     const nProg = this.sim.civilizationAgeSystem?.getNuclearProgram?.(settlementId);
     const nInfra = this.sim.civilizationAgeSystem?.getNuclearInfrastructureStatus?.(settlementId);
     const hasActiveNukes = Boolean(
@@ -159,7 +168,7 @@ export class WarfareSystem {
     const offensePower = (offensiveForce * 10 * eraMult + gearScore * 3.5) * dmgMult * wonderBoost;
     const defensePower = (defensiveForce * 10.5 * eraMult + gearScore * 3.5) * fortMult * dmgMult * wonderBoost + (hasActiveNukes ? 45 : 0);
 
-    return {
+    const value = {
       settlementId,
       pop,
       poolCount: stdPool,
@@ -174,6 +183,8 @@ export class WarfareSystem {
       defensePower,
       hasActiveNukes,
     };
+    this._milStrCache.set(settlementId, { tick, mSeq, bSeq, wbSize, pop, value });
+    return value;
   }
 
   /**
@@ -1024,6 +1035,7 @@ export class WarfareSystem {
     };
 
     this.warbands.set(warbandId, warband);
+    this._invalidateMilCache();
 
     // Apply formation offsets
     this.applyFormationPositions(warband);
@@ -1673,6 +1685,8 @@ export class WarfareSystem {
     };
 
     this.warbands.set(warbandId, warband);
+    this._hasExternalRaid = true;
+    this._invalidateMilCache();
     this.applyFormationPositions(warband);
     this.lastExternalRaidTick = now;
 
@@ -1730,8 +1744,12 @@ export class WarfareSystem {
     // stamp each active warband with its centroid + average morale so the
     // canvas renderer can draw clashing-army markers without scanning
     // soldier rosters every frame. Determinism-safe: purely derived data.
+    // Perf: track whether any external raid is active so getAllNearbyEnemies skips
+    // scanning warbands when none exist; also compute warband centroids for UI/renderer.
+    let hasExt = false;
     for (const wb of this.warbands.values()) {
       if (!wb.active || wb.state === "destroyed") continue;
+      if (wb.isExternalRaid) hasExt = true;
       let sx = 0, sy = 0, n = 0;
       for (const sid of wb.soldiers) {
         const a = this.sim._agentById(sid);
@@ -1744,6 +1762,7 @@ export class WarfareSystem {
       }
       wb.markerMorale = wb.morale;
     }
+    this._hasExternalRaid = hasExt;
   }
 
   // Build (once per tick) a compact list of combat-capable agents bucketed by
@@ -2286,16 +2305,31 @@ export class WarfareSystem {
 
         // Only mount a new assault expedition if this side has no assault band on this front,
         // is not itself under siege at home, and has >= 4 formidable fighters + viable odds
-        const hasAssaultBand = Array.from(this.warbands.values()).some(
-          wb => wb.active && !wb.isCivilWar && !wb.isRebellion && wb.settlementId === sid && wb.role === "assault" && wb.targetSettlementId === enemyId
-        );
+        let hasAssaultBand = false;
+        for (const wb of this.warbands.values()) {
+          if (wb.active && !wb.isCivilWar && !wb.isRebellion && wb.settlementId === sid && wb.role === "assault" && wb.targetSettlementId === enemyId) {
+            hasAssaultBand = true;
+            break;
+          }
+        }
         if (!hasAssaultBand) {
           const s = settlements.get(sid);
-          const underSiegeAtHome = s?.center ? Array.from(this.warbands.values()).some(wb => {
-            if (!wb.active || wb.settlementId !== enemyId || wb.targetSettlementId !== sid) return false;
-            const cmd = this.sim._agentById(wb.commanderId);
-            return Boolean(cmd && cmd.alive && Math.hypot(cmd.x - s.center.x, cmd.y - s.center.y) <= 24);
-          }) : false;
+          let underSiegeAtHome = false;
+          if (s?.center) {
+            const scx = s.center.x, scy = s.center.y;
+            for (const wb of this.warbands.values()) {
+              if (!wb.active || wb.settlementId !== enemyId || wb.targetSettlementId !== sid) continue;
+              const cmd = this.sim._agentById(wb.commanderId);
+              if (cmd && cmd.alive) {
+                const dx = cmd.x - scx;
+                const dy = cmd.y - scy;
+                if (dx >= -24 && dx <= 24 && dy >= -24 && dy <= 24 && dx * dx + dy * dy <= 576) {
+                  underSiegeAtHome = true;
+                  break;
+                }
+              }
+            }
+          }
           if (!underSiegeAtHome) {
             const viability = this.evaluateWarViability(sid, enemyId, { minAssaultSize: 4, minRatio: 0.62 });
             if (viability.viable) {
@@ -2410,9 +2444,14 @@ export class WarfareSystem {
           let threatEnemy = null;
           let threatDist = Infinity;
           for (const ally of rangedAllies) {
+            const ax = ally.x, ay = ally.y;
             for (const e of enemies) {
               if (!e.alive || e.combatRole === "plane" || e.combat?.isFlying) continue;
-              const dToAlly = Math.hypot(ally.x - e.x, ally.y - e.y);
+              const ex = ax - e.x;
+              if (ex <= -4.5 || ex >= 4.5) continue;
+              const ey = ay - e.y;
+              if (ey <= -4.5 || ey >= 4.5) continue;
+              const dToAlly = Math.hypot(ex, ey);
               if (dToAlly < 4.5 && dToAlly < threatDist) {
                 threatDist = dToAlly;
                 threatEnemy = e;
@@ -2569,6 +2608,7 @@ export class WarfareSystem {
               if (ruined || b.health <= 0) {
                 b.isRuined = true;
                 b.ruinedAtTick = tickNow;
+                this.sim._invalidateBuildingCache?.();
               }
               break;
             }
@@ -2999,6 +3039,7 @@ export class WarfareSystem {
               b.isRuined = true;
               b.health = 0;
               b.ruinedAtTick = this.sim.clock.tick;
+              this.sim._invalidateBuildingCache?.();
               if (this.sim.eventBus) {
                 this.sim.eventBus.emit("BUILDING_PILLAGED", {
                   settlementId: enemySettlement.id,
@@ -3108,6 +3149,7 @@ export class WarfareSystem {
               b.health = 0;
               b.isRuined = true;
               b.ruinedAtTick = this.sim.clock.tick;
+              this.sim._invalidateBuildingCache?.();
               if (world.scorchTile) world.scorchTile(Math.floor(b.x), Math.floor(b.y), 255);
               if (world.startFire) world.startFire(Math.floor(b.x), Math.floor(b.y), 45);
             }
@@ -3408,16 +3450,18 @@ export class WarfareSystem {
     }
 
     // Active external border raiders are hostile to all regular settlement defenders
-    for (const wb of this.warbands.values()) {
-      if (!wb.active || !wb.isExternalRaid) continue;
-      for (const sId of wb.soldiers) {
-        const a = this.sim._agentById(sId);
-        if (!a || !a.alive || a.id === agent.id) continue;
-        const dx = a.x - agent.x;
-        if (dx < -radius || dx > radius) continue;
-        const dy = a.y - agent.y;
-        if (dy < -radius || dy > radius) continue;
-        if (dx * dx + dy * dy <= r2) out.push(a);
+    if (this._hasExternalRaid) {
+      for (const wb of this.warbands.values()) {
+        if (!wb.active || !wb.isExternalRaid) continue;
+        for (const sId of wb.soldiers) {
+          const a = this.sim._agentById(sId);
+          if (!a || !a.alive || a.id === agent.id) continue;
+          const dx = a.x - agent.x;
+          if (dx < -radius || dx > radius) continue;
+          const dy = a.y - agent.y;
+          if (dy < -radius || dy > radius) continue;
+          if (dx * dx + dy * dy <= r2) out.push(a);
+        }
       }
     }
 
@@ -3427,6 +3471,7 @@ export class WarfareSystem {
         // Perf: scan only the agents currently in combat (bucketed by settlement
         // once per tick) instead of filtering the entire roster on every call.
         const snapshot = this._getEnemySnapshot();
+        const priorSeen = out.length > 0 ? new Set(out) : null;
         for (const sid of hostileSettlementIds) {
           const bucket = snapshot.buckets.get(sid);
           if (!bucket) continue;
@@ -3436,7 +3481,7 @@ export class WarfareSystem {
             if (dx < -radius || dx > radius) continue;
             const dy = a.y - agent.y;
             if (dy < -radius || dy > radius) continue;
-            if (dx * dx + dy * dy <= r2 && !out.includes(a)) out.push(a);
+            if (dx * dx + dy * dy <= r2 && (!priorSeen || !priorSeen.has(a))) out.push(a);
           }
         }
       }
