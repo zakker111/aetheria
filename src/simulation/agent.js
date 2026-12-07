@@ -436,7 +436,7 @@ export class Agent {
 
     // 4. Macro reproduction in background hinterland settlements (respects global cap & child limit)
     const totalPop = simulation ? simulation.agents.length : 0;
-    const popCap = simulation?.maxAgents ?? 360;
+    const popCap = simulation?.maxAgents ?? 420;
     const macroOcc = totalPop / Math.max(1, popCap);
     const needFloor = macroOcc < 0.7 ? 68 : 75;
     const maxKids = macroOcc < 0.55 ? 4 : 3;
@@ -749,7 +749,9 @@ export class Agent {
       // evaluator, but persisting them keeps save/load byte-for-byte
       // deterministic even when saving mid-evaluation cycle.
       _warThreatTick: this._warThreatTick ?? null,
-      _warThreat: this._warThreat ?? null,
+      _warThreat: this._warThreatActive
+        ? { x: this._warThreatX, y: this._warThreatY, dist: this._warThreatDist }
+        : (this._warThreat ?? null),
       _pendingBuildTick: this._pendingBuildTick ?? null,
       _hasPendingBuild: this._hasPendingBuild ?? null,
       fleeFrom: this.fleeFrom ?? null,
@@ -936,6 +938,10 @@ export class Agent {
     // saving mid-evaluation cycle (recomputed within ~4 ticks otherwise).
     agent._warThreatTick = data._warThreatTick ?? null;
     agent._warThreat = data._warThreat ?? null;
+    agent._warThreatActive = Boolean(data._warThreat);
+    agent._warThreatX = data._warThreat?.x ?? 0;
+    agent._warThreatY = data._warThreat?.y ?? 0;
+    agent._warThreatDist = data._warThreat?.dist ?? 0;
     agent._pendingBuildTick = data._pendingBuildTick ?? null;
     agent._hasPendingBuild = data._hasPendingBuild ?? null;
     agent.fleeFrom = data.fleeFrom ?? null;

@@ -176,7 +176,7 @@ export class Simulation {
     this.world = new WorldState(width, height, seed, { skipTerrain: !!options.skipInit, worldConfig: this.worldConfig });
     
     this.agents = [];
-    this.maxAgents = options.maxAgents ?? 360;
+    this.maxAgents = options.maxAgents ?? 420;
     // Perf: id -> array-slot index for this.agents (kept in sync by addAgent,
     // compactAgents and removeAgent). Backs the O(1) _agentById() lookups that
     // replace the hot-path `agents.find(a => a.id === ...)` linear scans.
@@ -825,7 +825,31 @@ export class Simulation {
     if (this.viewportBounds) {
       const vb = this.viewportBounds;
       const pad0 = 4;
-      if (agent.x >= vb.minX - pad0 && agent.x <= vb.maxX + pad0 && agent.y >= vb.minY - pad0 && agent.y <= vb.maxY + pad0) {
+      const inPad0 = agent.x >= vb.minX - pad0 && agent.x <= vb.maxX + pad0 && agent.y >= vb.minY - pad0 && agent.y <= vb.maxY + pad0;
+      if (inPad0) {
+        // When zoomed far out (zoom < 7.5), viewport spans most of the world.
+        // Keep central camera neighborhood, monarchs, and active combatants in Tier 0;
+        // throttle surrounding peaceful citizens deterministically to Tier 1 / Tier 2.
+        const zoom = vb.zoom;
+        if (zoom != null && zoom < 7.5 && !agent.isMonarch && !agent.militaryDuty && !agent.fleeFrom && agent.state !== 'fighting') {
+          const cx = (vb.minX + vb.maxX) * 0.5;
+          const cy = (vb.minY + vb.maxY) * 0.5;
+          const dx = agent.x - cx;
+          const dy = agent.y - cy;
+          const absDx = dx < 0 ? -dx : dx;
+          const absDy = dy < 0 ? -dy : dy;
+          const halfW = zoom < 5.5 ? 15 : 20;
+          const halfH = zoom < 5.5 ? 11 : 15;
+          if (absDx <= halfW && absDy <= halfH) {
+            return 0;
+          }
+          const t2HalfW = zoom < 5.5 ? 28 : 38;
+          const t2HalfH = zoom < 5.5 ? 20 : 28;
+          if (absDx > t2HalfW || absDy > t2HalfH) {
+            return 2;
+          }
+          return 1;
+        }
         return 0; // Focus tier (on-camera)
       }
       const pad1 = 12;
@@ -1267,7 +1291,7 @@ export class Simulation {
     this.world.invalidateScanCache();
 
     // Create newborn agents within world carrying-capacity cap
-    const cap = this.maxAgents ?? 360;
+    const cap = this.maxAgents ?? 420;
     for (const birth of births) {
       if (this.agents.length >= cap) break;
       if (this.world.isWalkable(Math.floor(birth.x), Math.floor(birth.y))) {
@@ -1654,7 +1678,7 @@ export class Simulation {
     }
     if (!foundClear) return null;
 
-    if (this.agents.length >= (this.maxAgents ?? 360)) {
+    if (this.agents.length >= (this.maxAgents ?? 420)) {
       this.maxAgents = Math.min(1200, this.agents.length + 25);
     }
     return this.spawnAgent(spawnX, spawnY);

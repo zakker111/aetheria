@@ -59,12 +59,18 @@ export const GuideModal: React.FC<GuideModalProps> = ({ isOpen, onClose }) => {
           Mediation.
         </div>
         <div className="my-1">
+          • <b>Naval Fleets &amp; Map Lenses (M):</b> Coastal Docks launch Era-scaled Warships
+          (Longships → Frigates → Ironclads → Destroyers) that clash at sea, raid enemy barges,
+          and bombard shores. Press <b>M</b> to toggle <b>Diplomacy</b>, <b>Epochs</b>, or{' '}
+          <b>Trade &amp; Sea</b> overlays.
+        </div>
+        <div className="my-1">
           • <b>Spectator Controls:</b> Use <b>⚔️ Next Battle</b> to jump to active fronts, or
           inspect citizens, buildings, and mines for live stats &amp; Follow camera.
         </div>
         <div className="my-1">
           • <b>Drag</b> map to pan · <b>Scroll wheel</b> to zoom · <b>Keys 1-0</b> for tools ·{' '}
-          <b>Spacebar</b> pause/resume
+          <b>M</b> map lenses · <b>Spacebar</b> pause/resume
         </div>
       </div>
     </div>

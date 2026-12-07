@@ -173,15 +173,25 @@ export function render25DResource(r, res, screen, elev) {
         ctx.fillStyle = "#5c2c16";
         ctx.fillRect(screen.x - s * 0.14, screen.y - s * 0.55, s * 0.28, s * 0.58);
         ctx.fillStyle = stage === "ancient" ? "#14532d" : "#16a34a";
-        ctx.beginPath();
-        ctx.arc(screen.x, screen.y - s * 0.95 * cs, s * 0.62 * cs, 0, Math.PI * 2);
-        ctx.fill();
+        if (zoom < 5.0) {
+          const cr = s * 0.58 * cs;
+          ctx.fillRect(screen.x - cr, screen.y - s * 0.95 * cs - cr, cr * 2, cr * 2);
+        } else {
+          ctx.beginPath();
+          ctx.arc(screen.x, screen.y - s * 0.95 * cs, s * 0.62 * cs, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     } else if (type === "food") {
       ctx.fillStyle = isDepleted ? "#451a03" : "#65a30d";
-      ctx.beginPath();
-      ctx.arc(screen.x, screen.y - s * 0.3, s * 0.45 * (0.5 + 0.5 * fullness), 0, Math.PI * 2);
-      ctx.fill();
+      const fr = s * 0.45 * (0.5 + 0.5 * fullness);
+      if (zoom < 5.0) {
+        ctx.fillRect(screen.x - fr, screen.y - s * 0.3 - fr, fr * 2, fr * 2);
+      } else {
+        ctx.beginPath();
+        ctx.arc(screen.x, screen.y - s * 0.3, fr, 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else if (type === "ore" || type === "gem" || type === "uranium") {
       const mScale = (type === "uranium" || res.depositTier === "uranium_mountain" || res.depositTier === "iron_mountain") ? 1.45 : 1.0;
       ctx.fillStyle = type === "uranium" || res.depositTier === "uranium_mountain" ? "#166534" : type === "gem" ? "#581c87" : "#475569";

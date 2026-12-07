@@ -21,18 +21,102 @@ const WATER_DIRS = [
   [-1, -1]
 ];
 
+const WARSHIP_BLUEPRINTS = [
+  {
+    minEra: 8,
+    tier: 'destroyer',
+    label: 'Missile Destroyer',
+    maxHp: 540,
+    damage: 74,
+    range: 7.8,
+    speed: 0.48,
+    cooldown: 8,
+    woodCost: 16,
+    oreCost: 24,
+    projectile: 'tracer_fire'
+  },
+  {
+    minEra: 7,
+    tier: 'ironclad',
+    label: 'Steam Ironclad',
+    maxHp: 380,
+    damage: 54,
+    range: 6.4,
+    speed: 0.43,
+    cooldown: 9,
+    woodCost: 18,
+    oreCost: 18,
+    projectile: 'artillery_shell'
+  },
+  {
+    minEra: 6,
+    tier: 'frigate',
+    label: 'Broadside Frigate',
+    maxHp: 265,
+    damage: 38,
+    range: 5.6,
+    speed: 0.41,
+    cooldown: 10,
+    woodCost: 22,
+    oreCost: 10,
+    projectile: 'musket_shot'
+  },
+  {
+    minEra: 3,
+    tier: 'galley',
+    label: 'Armored Galley',
+    maxHp: 175,
+    damage: 25,
+    range: 4.5,
+    speed: 0.37,
+    cooldown: 11,
+    woodCost: 16,
+    oreCost: 5,
+    projectile: 'catapult_boulder'
+  },
+  {
+    minEra: 1,
+    tier: 'longship',
+    label: 'War Longship',
+    maxHp: 110,
+    damage: 16,
+    range: 3.6,
+    speed: 0.34,
+    cooldown: 12,
+    woodCost: 10,
+    oreCost: 0,
+    projectile: 'arrow'
+  }
+];
+
+export function getWarshipBlueprint(eraId = 1) {
+  const e = Number.isFinite(eraId) ? eraId : 1;
+  for (let i = 0; i < WARSHIP_BLUEPRINTS.length; i++) {
+    if (e >= WARSHIP_BLUEPRINTS[i].minEra) {
+      return WARSHIP_BLUEPRINTS[i];
+    }
+  }
+  return WARSHIP_BLUEPRINTS[WARSHIP_BLUEPRINTS.length - 1];
+}
+
 export class NavalSystem {
   constructor(simulation) {
     this.sim = simulation;
     this.vessels = [];
     this.nextVesselId = 1;
+    this._battleLogCooldown = new Map();
     this.stats = {
       fishingTrips: 0,
       fishCaught: 0,
       bargeDeliveries: 0,
       bargeCargoMoved: 0,
       amphibiousRaids: 0,
-      amphibiousLandings: 0
+      amphibiousLandings: 0,
+      warshipsCommissioned: 0,
+      navalBattles: 0,
+      vesselsSunk: 0,
+      bargesIntercepted: 0,
+      raidsIntercepted: 0
     };
   }
 
@@ -346,20 +430,31 @@ export class NavalSystem {
       this.planSettlementDocks();
       this.ensureFishingVessels();
       this.ensureBargeVessels();
+      this.ensureWarshipVessels(tick);
     }
 
-    for (let i = this.vessels.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.vessels.length; i++) {
       const v = this.vessels[i];
+      if (!v || v._sunk) continue;
       v.ageTicks = (v.ageTicks || 0) + 1;
 
       if (v.kind === 'fishing') {
         this.updateFishingVessel(v);
       } else if (v.kind === 'barge') {
         const keep = this.updateBargeVessel(v);
-        if (!keep) this.vessels.splice(i, 1);
+        if (!keep) v._sunk = true;
       } else if (v.kind === 'raid') {
         const keep = this.updateRaidVessel(v);
-        if (!keep) this.vessels.splice(i, 1);
+        if (!keep) v._sunk = true;
+      } else if (v.kind === 'warship') {
+        const keep = this.updateWarshipVessel(v, tick);
+        if (!keep) v._sunk = true;
+      }
+    }
+
+    for (let i = this.vessels.length - 1; i >= 0; i--) {
+      if (!this.vessels[i] || this.vessels[i]._sunk) {
+        this.vessels.splice(i, 1);
       }
     }
   }
@@ -520,11 +615,151 @@ export class NavalSystem {
         state: 'sailing_outbound',
         cargo: cargoLoad,
         harvestTicks: 0,
+        hp: 75,
+        maxHp: 75,
         routeId: route.id,
         warbandId: null,
         bannerColor: fromS.bannerColor || '#f59e0b',
         facing: 1,
         ageTicks: 0
+      });
+    }
+  }
+
+  _settlementIsAtWar(settlementId) {
+    if (settlementId == null) return false;
+    const dip = this.sim?.diplomacySystem;
+    if (!dip) return false;
+    if (Array.isArray(dip.activeWars)) {
+      for (let i = 0; i < dip.activeWars.length; i++) {
+        const w = dip.activeWars[i];
+        if (w && w.active && (w.attackerId === settlementId || w.defenderId === settlementId)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  _areHostileSettlements(idA, idB) {
+    if (idA == null || idB == null || idA === idB) return false;
+    const dip = this.sim?.diplomacySystem;
+    if (!dip) return false;
+    const rel = dip.getRelation?.(idA, idB);
+    if (rel && rel.status === 'war') return true;
+    if (Array.isArray(dip.activeWars)) {
+      for (let i = 0; i < dip.activeWars.length; i++) {
+        const w = dip.activeWars[i];
+        if (!w || !w.active) continue;
+        if (
+          (w.attackerId === idA && w.defenderId === idB) ||
+          (w.attackerId === idB && w.defenderId === idA)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Commission era-scaled warships at completed harbor docks for settlements at war
+   * (or affluent Epoch 6+ naval powers keeping a flagship patrol).
+   */
+  ensureWarshipVessels(tick = 0) {
+    const buildings = this.sim.buildings || [];
+    const settlements = this.sim.settlementSystem?.settlements;
+    if (!settlements) return;
+
+    for (let i = 0; i < buildings.length; i++) {
+      const dock = buildings[i];
+      if (!dock || !dock.complete || dock.isRuined || dock.buildingType !== BUILDING_TYPES.DOCK) continue;
+      if (dock.settlementId == null) continue;
+
+      const settlement = settlements.get(dock.settlementId);
+      if (!settlement || settlement.ruined) continue;
+      const pop = settlement.population || settlement.agentIds?.size || 0;
+      if (pop < 5) continue;
+
+      const eraId = this.sim.civilizationAgeSystem?.getSettlementAge?.(settlement.id)?.ageId || 1;
+      const atWar = this._settlementIsAtWar(settlement.id);
+      const stock = settlement.stockpile || {};
+      const canPatrolPeacetime = eraId >= 6 && pop >= 14 && (stock.wood || 0) >= 35;
+      if (!atWar && !canPatrolPeacetime) continue;
+
+      const maxFleet = atWar ? (eraId >= 8 ? 3 : eraId >= 5 ? 2 : 1) : 1;
+      let currentFleet = 0;
+      for (let vIdx = 0; vIdx < this.vessels.length; vIdx++) {
+        const v = this.vessels[vIdx];
+        if (v && !v._sunk && v.kind === 'warship' && v.settlementId === settlement.id) {
+          currentFleet++;
+        }
+      }
+      if (currentFleet >= maxFleet) continue;
+
+      const bp = getWarshipBlueprint(eraId);
+      const woodReq = atWar ? Math.min(10, bp.woodCost) : bp.woodCost;
+      if ((stock.wood || 0) < woodReq) continue;
+      if (!atWar && bp.oreCost > 0 && (stock.ore || 0) < Math.min(8, bp.oreCost)) continue;
+
+      const waterAnchor = this.findNearestWaterTile(dock.x, dock.y, 4);
+      if (!waterAnchor) continue;
+
+      stock.wood = Math.max(0, (stock.wood || 0) - woodReq);
+      if (bp.oreCost > 0 && (stock.ore || 0) > 0) {
+        stock.ore = Math.max(0, stock.ore - Math.min(stock.ore, Math.ceil(bp.oreCost * 0.5)));
+      }
+
+      const spot = this.findFishingSpot(waterAnchor.x, waterAnchor.y, dock.id + currentFleet * 3 + Math.floor(tick / 30));
+      const id = this.nextVesselId++;
+      const vessel = {
+        id,
+        kind: 'warship',
+        warshipTier: bp.tier,
+        vesselClass: bp.label,
+        eraId,
+        name: `${settlement.name} ${bp.label} #${id}`,
+        settlementId: settlement.id,
+        factionId: settlement.factionId ?? null,
+        homeDockId: dock.id,
+        homeWaterX: waterAnchor.x,
+        homeWaterY: waterAnchor.y,
+        x: waterAnchor.x,
+        y: waterAnchor.y,
+        targetX: spot.x,
+        targetY: spot.y,
+        state: 'patrolling',
+        hp: bp.maxHp,
+        maxHp: bp.maxHp,
+        damage: bp.damage,
+        range: bp.range,
+        speed: bp.speed,
+        cooldown: bp.cooldown,
+        fireCooldown: 0,
+        projectile: bp.projectile,
+        kills: 0,
+        cargo: { resource: 'ordnance', amount: 0, capacity: 0 },
+        harvestTicks: 0,
+        routeId: null,
+        targetSettlementId: null,
+        targetVesselId: null,
+        warbandId: null,
+        bannerColor: settlement.factionColor || settlement.bannerColor || '#38bdf8',
+        facing: 1,
+        ageTicks: 0
+      };
+      this.vessels.push(vessel);
+      this.stats.warshipsCommissioned++;
+      this.sim.eventBus?.emit('WARSHIP_COMMISSIONED', {
+        vesselId: vessel.id,
+        name: vessel.name,
+        vesselClass: bp.label,
+        warshipTier: bp.tier,
+        eraId,
+        settlementId: settlement.id,
+        settlementName: settlement.name,
+        x: vessel.x,
+        y: vessel.y
       });
     }
   }
@@ -717,6 +952,7 @@ export class NavalSystem {
 
     const targetWater = this.findNearestWaterTile(destPos.x, destPos.y, 10) || launchWater;
     const id = this.nextVesselId++;
+    const raidHp = 60 + warband.soldiers.length * 8;
     const vessel = {
       id,
       kind: 'raid',
@@ -732,6 +968,8 @@ export class NavalSystem {
       targetX: targetWater.x,
       targetY: targetWater.y,
       state: 'embarked',
+      hp: raidHp,
+      maxHp: raidHp,
       cargo: { resource: 'troops', amount: warband.soldiers.length, capacity: 12 },
       harvestTicks: 0,
       routeId: null,
@@ -883,10 +1121,269 @@ export class NavalSystem {
     });
   }
 
+  _pushNavalCombatEffect(eff) {
+    const effects = this.sim?.warfareSystem?.combatEffects;
+    if (!Array.isArray(effects) || effects.length >= 44) return;
+    effects.push(eff);
+  }
+
+  _emitThrottledNavalBattle(attacker, defender, tick) {
+    const a = attacker.settlementId ?? attacker.id;
+    const b = defender.settlementId ?? defender.id;
+    const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+    const last = this._battleLogCooldown.get(key) ?? -999;
+    if (tick - last < 180) return;
+    this._battleLogCooldown.set(key, tick);
+
+    const settlements = this.sim.settlementSystem?.settlements;
+    const sA = attacker.settlementId != null ? settlements?.get(attacker.settlementId) : null;
+    const sB = defender.settlementId != null ? settlements?.get(defender.settlementId) : null;
+    this.sim.eventBus?.emit('NAVAL_BATTLE', {
+      attackerVesselId: attacker.id,
+      attackerName: attacker.name,
+      defenderVesselId: defender.id,
+      defenderName: defender.name,
+      settlementAId: attacker.settlementId ?? null,
+      settlementAName: sA?.name || 'Corsair',
+      settlementBId: defender.settlementId ?? null,
+      settlementBName: sB?.name || 'Rival',
+      x: (attacker.x + defender.x) * 0.5,
+      y: (attacker.y + defender.y) * 0.5
+    });
+  }
+
+  _handleVesselSunk(victim, attacker) {
+    victim._sunk = true;
+    victim.hp = 0;
+    attacker.kills = (attacker.kills || 0) + 1;
+    this.stats.vesselsSunk++;
+
+    const settlements = this.sim.settlementSystem?.settlements;
+    const attS = attacker.settlementId != null ? settlements?.get(attacker.settlementId) : null;
+    const vicS = victim.settlementId != null ? settlements?.get(victim.settlementId) : null;
+
+    let cargoLost = 0;
+    if (victim.kind === 'barge') {
+      this.stats.bargesIntercepted++;
+      cargoLost = victim.cargo?.amount || 0;
+      if (cargoLost > 0 && attacker.settlementId != null) {
+        const plundered = Math.max(1, Math.floor(cargoLost * 0.5));
+        this.sim.settlementSystem?.depositToStockpile(attacker.settlementId, victim.cargo.resource || 'food', plundered);
+      }
+    } else if (victim.kind === 'raid') {
+      this.stats.raidsIntercepted++;
+      const wb = this.sim.warfareSystem?.warbands?.get(victim.warbandId);
+      if (wb) {
+        for (let i = 0; i < wb.soldiers.length; i++) {
+          const s = this.sim._agentById(wb.soldiers[i]);
+          if (s && s.alive && s.needs) {
+            s.needs.health = Math.max(5, (s.needs.health ?? 100) * 0.65);
+            s.wounded = true;
+          }
+        }
+        const shore = this._findLandingTile(victim.x, victim.y, { x: victim.homeWaterX, y: victim.homeWaterY })
+          || this._findLandingTile(victim.x, victim.y, { x: victim.x, y: victim.y });
+        if (shore) {
+          this._disembarkWarband(wb, shore.x, shore.y);
+        } else {
+          wb.embarked = false;
+          wb.vesselId = null;
+          for (let i = 0; i < wb.soldiers.length; i++) {
+            const s = this.sim._agentById(wb.soldiers[i]);
+            if (s) {
+              s.embarked = false;
+              s.vesselId = null;
+            }
+          }
+        }
+      }
+    }
+
+    this._pushNavalCombatEffect({
+      x: victim.x,
+      y: victim.y,
+      type: 'explosion',
+      duration: 18
+    });
+
+    this.sim.eventBus?.emit('VESSEL_SUNK', {
+      victimId: victim.id,
+      victimName: victim.name,
+      victimKind: victim.kind,
+      victimSettlementId: victim.settlementId ?? null,
+      victimSettlementName: vicS?.name || 'Rival',
+      killerId: attacker.id,
+      killerName: attacker.name,
+      killerSettlementId: attacker.settlementId ?? null,
+      killerSettlementName: attS?.name || 'Fleet',
+      cargoLost,
+      x: victim.x,
+      y: victim.y
+    });
+  }
+
+  updateWarshipVessel(v, tick = 0) {
+    const settlements = this.sim.settlementSystem?.settlements;
+    const homeS = v.settlementId != null ? settlements?.get(v.settlementId) : null;
+    if (!homeS || homeS.ruined) return false;
+
+    if ((v.fireCooldown || 0) > 0) v.fireCooldown--;
+
+    // 1. Scan for nearest hostile vessel (priority: warship > raid > barge)
+    let bestTarget = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < this.vessels.length; i++) {
+      const other = this.vessels[i];
+      if (!other || other._sunk || other.id === v.id) continue;
+      if (other.kind === 'fishing') continue;
+      if (!this._areHostileSettlements(v.settlementId, other.settlementId)) continue;
+
+      const d = Math.hypot(other.x - v.x, other.y - v.y);
+      if (d > 20) continue;
+      const priorityBias = other.kind === 'warship' ? 0 : other.kind === 'raid' ? 2.5 : 5.0;
+      const score = d + priorityBias;
+      if (score < bestScore) {
+        bestScore = score;
+        bestTarget = other;
+      }
+    }
+
+    if (bestTarget) {
+      v.state = 'engaging';
+      v.targetVesselId = bestTarget.id;
+      v.targetX = bestTarget.x;
+      v.targetY = bestTarget.y;
+
+      const dist = Math.hypot(bestTarget.x - v.x, bestTarget.y - v.y);
+      const standOff = (v.range || 4.0) * 0.78;
+      if (dist > standOff) {
+        this.moveVesselToward(v, bestTarget.x, bestTarget.y, v.speed || 0.38);
+      } else {
+        const sdx = bestTarget.x - v.x - (bestTarget.y - v.y);
+        if (Math.abs(sdx) > 0.01) v.facing = sdx < 0 ? -1 : 1;
+      }
+
+      if (dist <= (v.range || 4.0) && (v.fireCooldown || 0) <= 0) {
+        v.fireCooldown = v.cooldown || 10;
+        const dmg = v.damage || 20;
+        if (bestTarget.hp == null) {
+          bestTarget.hp = bestTarget.maxHp || (bestTarget.kind === 'barge' ? 75 : 80);
+          bestTarget.maxHp = bestTarget.hp;
+        }
+        bestTarget.hp -= dmg;
+        this.stats.navalBattles++;
+
+        this._pushNavalCombatEffect({
+          x: bestTarget.x,
+          y: bestTarget.y,
+          fromX: v.x,
+          fromY: v.y,
+          toX: bestTarget.x,
+          toY: bestTarget.y,
+          type: v.projectile || 'catapult_boulder',
+          duration: v.projectile === 'catapult_boulder' ? 18 : 14
+        });
+
+        this._emitThrottledNavalBattle(v, bestTarget, tick);
+
+        if (bestTarget.hp <= 0) {
+          this._handleVesselSunk(bestTarget, v);
+          v.targetVesselId = null;
+        }
+      }
+      return true;
+    }
+
+    v.targetVesselId = null;
+
+    // 2. Opportunistic shore bombardment against hostile troops near coast (Era 3+ warships)
+    const range = v.range || 4.0;
+    if ((v.eraId || 1) >= 3 && (v.fireCooldown || 0) <= 0 && this.sim.warfareSystem?.warbands) {
+      let shoreTarget = null;
+      let shoreDist = range + 0.5;
+      for (const wb of this.sim.warfareSystem.warbands.values()) {
+        if (!wb || !wb.active || wb.embarked) continue;
+        if (!this._areHostileSettlements(v.settlementId, wb.settlementId)) continue;
+        const d = Math.hypot((wb.x ?? wb.centroidX ?? 0) - v.x, (wb.y ?? wb.centroidY ?? 0) - v.y);
+        if (d < shoreDist) {
+          shoreDist = d;
+          shoreTarget = wb;
+        }
+      }
+      if (shoreTarget) {
+        const tx = shoreTarget.x ?? shoreTarget.centroidX;
+        const ty = shoreTarget.y ?? shoreTarget.centroidY;
+        v.state = 'bombarding';
+        v.fireCooldown = (v.cooldown || 10) + 4;
+        this._pushNavalCombatEffect({
+          x: tx,
+          y: ty,
+          fromX: v.x,
+          fromY: v.y,
+          toX: tx,
+          toY: ty,
+          type: v.projectile || 'catapult_boulder',
+          duration: 16
+        });
+        for (let i = 0; i < Math.min(2, shoreTarget.soldiers.length); i++) {
+          const s = this.sim._agentById(shoreTarget.soldiers[i]);
+          if (s && s.alive && s.needs) {
+            const nextHp = Math.max(0, (s.needs.health ?? s.health ?? 100) - Math.round((v.damage || 22) * 0.45));
+            s.needs.health = nextHp;
+            if (s.health != null) s.health = nextHp;
+            if (nextHp <= 0) {
+              s.alive = false;
+              s.deathCause = 'naval bombardment';
+            }
+          }
+        }
+        return true;
+      }
+    }
+
+    // 3. War patrol toward enemy coastal waters, or peacetime coastal orbit
+    v.state = 'patrolling';
+    const distToHome = Math.hypot(v.x - v.homeWaterX, v.y - v.homeWaterY);
+    if (distToHome <= 2.6 && tick % 12 === 0 && v.hp < v.maxHp) {
+      v.hp = Math.min(v.maxHp, v.hp + 4);
+    }
+
+    const arrived = this.moveVesselToward(v, v.targetX, v.targetY, (v.speed || 0.36) * 0.8);
+    if (arrived || (v._stuckCount || 0) > 10 || tick % 120 === (v.id % 120)) {
+      v._stuckCount = 0;
+      let nextSpot = null;
+      const dip = this.sim.diplomacySystem;
+      if (dip && Array.isArray(dip.activeWars)) {
+        for (let wIdx = 0; wIdx < dip.activeWars.length; wIdx++) {
+          const w = dip.activeWars[wIdx];
+          if (!w || !w.active) continue;
+          const enemyId = w.attackerId === v.settlementId ? w.defenderId : (w.defenderId === v.settlementId ? w.attackerId : null);
+          if (enemyId == null) continue;
+          const enemyS = settlements?.get(enemyId);
+          if (enemyS?.center) {
+            const enemyW = this.findNearestWaterTile(enemyS.center.x, enemyS.center.y, 12);
+            if (enemyW && Math.hypot(enemyW.x - v.x, enemyW.y - v.y) <= 28) {
+              nextSpot = enemyW;
+              break;
+            }
+          }
+        }
+      }
+      if (!nextSpot) {
+        nextSpot = this.findFishingSpot(v.homeWaterX, v.homeWaterY, (v.id || 1) + Math.floor(tick / 40));
+      }
+      v.targetX = nextSpot.x;
+      v.targetY = nextSpot.y;
+    }
+
+    return true;
+  }
+
   serialize() {
     return {
       nextVesselId: this.nextVesselId,
       stats: { ...this.stats },
+      battleLogCooldown: Array.from(this._battleLogCooldown.entries()),
       vessels: this.vessels.map(v => ({
         ...v,
         cargo: v.cargo ? { ...v.cargo } : { resource: 'food', amount: 0, capacity: 5 }
@@ -899,6 +1396,9 @@ export class NavalSystem {
     if (data) {
       sys.nextVesselId = data.nextVesselId || 1;
       if (data.stats) sys.stats = { ...sys.stats, ...data.stats };
+      if (Array.isArray(data.battleLogCooldown)) {
+        sys._battleLogCooldown = new Map(data.battleLogCooldown);
+      }
       if (Array.isArray(data.vessels)) {
         sys.vessels = data.vessels.map(v => ({
           ...v,

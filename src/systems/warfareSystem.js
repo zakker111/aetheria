@@ -1523,7 +1523,7 @@ export class WarfareSystem {
     if (!this.sim.world || !this.sim.settlementSystem?.settlements) return;
     if (tick < 280 || (tick - (this.lastExternalRaidTick || 0)) < 280) return;
 
-    const cap = this.sim.maxAgents ?? 360;
+    const cap = this.sim.maxAgents ?? 420;
     if ((this.sim.agents?.length || 0) >= cap - 8) return;
 
     let activeRaids = 0;
@@ -1547,7 +1547,7 @@ export class WarfareSystem {
     if (!target || !target.center || target.ruined || !world) return null;
 
     const now = tick ?? (this.sim.clock?.tick ?? 0);
-    const cap = this.sim.maxAgents ?? 360;
+    const cap = this.sim.maxAgents ?? 420;
     if ((this.sim.agents?.length || 0) >= cap + 10) return null;
 
     const W = world.width || 160;

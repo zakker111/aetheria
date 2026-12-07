@@ -12,6 +12,7 @@ import { ChroniclePanel } from './components/ChroniclePanel';
 import { NotificationToast } from './components/NotificationToast';
 import { MiniMapRadar } from './components/MiniMapRadar';
 import { MapHoverTooltip } from './components/MapHoverTooltip';
+import { MapLensBar } from './components/MapLensBar';
 import { StartScreen, SavedWorldMeta } from './components/StartScreen';
 import { soundManager } from './systems/audio';
 import {
@@ -41,6 +42,7 @@ import {
   SettlementSummary,
   InspectedEntityData,
   WorldConfig,
+  MapOverlayMode,
 } from './types';
 
 import type { CivilizationModalTab } from './components/CivilizationModal';
@@ -121,6 +123,7 @@ export const App: React.FC = () => {
   const [currentTool, setCurrentTool] = useState<ToolType>('inspect');
   const [is25D, setIs25D] = useState(true);
   const [heightScaleLabel, setHeightScaleLabel] = useState('Heights: Normal');
+  const [mapOverlayMode, setMapOverlayMode] = useState<MapOverlayMode>('standard');
   const [followAgentId, setFollowAgentId] = useState<number | null>(null);
 
   const [societiesOpen, setSocietiesOpen] = useState(true);
@@ -345,6 +348,27 @@ export const App: React.FC = () => {
 
       const handleBargeTrade = (e: any) => {
         addChronicleEntry(`⛴️ River barge delivered ${e.amount} ${e.resource} from ${e.from} to ${e.to}.`);
+      };
+
+      const handleWarshipCommissioned = (e: any) => {
+        addChronicleEntry(`⚓ ${e.settlementName || 'A harbor'} commissioned ${e.name || e.vesselClass || 'a warship'}!`);
+      };
+
+      const handleNavalBattle = (e: any) => {
+        addChronicleEntry(`⛵ Naval clash: ${e.attackerName || 'Warship'} engaged ${e.defenderName || 'an enemy ship'}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playBroadside();
+        }
+      };
+
+      const handleVesselSunk = (e: any) => {
+        const lootNote = e.cargoLost > 0 ? ` (${e.cargoLost} cargo lost)` : '';
+        addChronicleEntry(`💥 Naval Victory: ${e.killerName || 'Warship'} sank ${e.victimName || 'enemy vessel'}${lootNote}!`);
+        showNotification(`💥 ${e.killerName || 'Warship'} sank ${e.victimName || 'enemy ship'}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playBroadside();
+          rendererRef.current?.triggerScreenShake?.(0.24);
+        }
       };
 
       const handleSettlementsMerged = (e: any) => {
@@ -595,6 +619,9 @@ export const App: React.FC = () => {
         ['AMPHIBIOUS_RAID_LAUNCHED', handleAmphibiousLaunch],
         ['AMPHIBIOUS_LANDING', handleAmphibiousLanding],
         ['BARGE_TRADE_COMPLETED', handleBargeTrade],
+        ['WARSHIP_COMMISSIONED', handleWarshipCommissioned],
+        ['NAVAL_BATTLE', handleNavalBattle],
+        ['VESSEL_SUNK', handleVesselSunk],
         ['SETTLEMENTS_MERGED', handleSettlementsMerged],
         ['NUCLEAR_STRIKE', handleNuclearStrike],
         ['NUCLEAR_WARHEAD_BUILT', handleNuclearWarheadBuilt],
@@ -698,6 +725,8 @@ export const App: React.FC = () => {
 
     const renderer = new CanvasRenderer(canvas, sim.world, sim);
     renderer.hudTopOffset = window.innerWidth < 960 ? 96 : 12;
+    renderer.setMapOverlayMode?.('standard');
+    setMapOverlayMode('standard');
     rendererRef.current = renderer;
 
     const interaction = new Interaction(sim, renderer);
@@ -787,8 +816,9 @@ export const App: React.FC = () => {
       renderer.setFrameTiming(tickAlpha, isPlaying ? frameDt : 0, currentSpeed);
       renderer.render();
 
-      // Publish typed HUD snapshot ~4x/sec during active play; selectors granularly notify subscribed slices
-      if (isPlaying && currentTime - lastUiUpdate > 250) {
+      // Publish typed HUD snapshot ~4x/sec at 1x-2x and slightly spaced at 4x/8x to keep fast-forward smooth
+      const uiIntervalMs = currentSpeed >= 8 ? 420 : currentSpeed >= 4 ? 320 : 250;
+      if (isPlaying && currentTime - lastUiUpdate > uiIntervalMs) {
         const snap = buildWorldHudSnapshot(
           activeSim,
           societiesOpenRef.current,
@@ -978,6 +1008,10 @@ export const App: React.FC = () => {
         if (idx >= 0 && idx < steps.length - 1) handleSetSpeed(steps[idx + 1]);
       } else if (e.key === 'w' || e.key === 'W') {
         setDiplomacyOpen((prev) => !prev);
+      } else if (e.key === 'm' || e.key === 'M') {
+        const nextLens = (rendererRef.current?.cycleMapOverlayMode?.() || 'standard') as MapOverlayMode;
+        setMapOverlayMode(nextLens);
+        soundManager.playClick();
       } else {
         const keyMap: { [k: string]: ToolType } = {
           '1': 'inspect',
@@ -1184,7 +1218,7 @@ export const App: React.FC = () => {
     const s = sim.settlementSystem.settlements.get(settlementId);
     if (!s || s.ruined || !s.center) return;
 
-    if (sim.agents.length + count > (sim.maxAgents ?? 360)) {
+    if (sim.agents.length + count > (sim.maxAgents ?? 420)) {
       sim.maxAgents = Math.min(1200, sim.agents.length + count + 20);
     }
 
@@ -1631,7 +1665,7 @@ export const App: React.FC = () => {
           <div className="absolute top-3 left-3 right-3 bottom-[74px] flex flex-col gap-2.5 pointer-events-none z-20">
             {/* Row 1: Top-Left Telemetry & Top-Right Controls */}
             <div className="flex flex-col md:flex-row justify-between items-stretch md:items-start gap-2 md:gap-3 shrink-0">
-              <div className="shrink-0">
+              <div className="shrink-0 flex flex-col items-start gap-1.5">
                 <TopBar
                   time={timeState}
                   season={season}
@@ -1652,6 +1686,14 @@ export const App: React.FC = () => {
                     setCivilizationOpen(true);
                   }}
                   lodStats={lodStats || undefined}
+                />
+                <MapLensBar
+                  mode={mapOverlayMode}
+                  onChangeMode={(nextLens) => {
+                    soundManager.playClick();
+                    setMapOverlayMode(nextLens);
+                    rendererRef.current?.setMapOverlayMode?.(nextLens);
+                  }}
                 />
               </div>
 

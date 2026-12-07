@@ -502,6 +502,58 @@ export class ChronicleSystem {
         icon: '⛴️'
       });
     });
+    bus.on('WARSHIP_COMMISSIONED', (d) => {
+      if (!d) return;
+      this.add('war', `⚓ ${d.settlementName || 'A harbor'} commissioned ${d.name || d.vesselClass || 'a warship'} at (${Math.round(d.x || 0)}, ${Math.round(d.y || 0)}).`, {
+        icon: '⚓',
+        milestone: false,
+        settlementId: d.settlementId ?? null,
+        eraId: d.eraId,
+        x: d.x,
+        y: d.y
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'war',
+        icon: '⚓',
+        title: `Commissioned ${d.vesselClass || 'Warship'}`,
+        detail: `Launched ${d.name || 'fleet vessel'} from harbor dockyard.`,
+        eraId: d.eraId,
+        x: d.x,
+        y: d.y,
+      });
+    });
+    bus.on('NAVAL_BATTLE', (d) => {
+      if (!d) return;
+      this.add('war', `⛵ Naval Clash! ${d.attackerName || 'Warship'} engaged ${d.defenderName || 'enemy vessel'} off ${d.settlementBName || 'the coast'}.`, {
+        icon: '⚓',
+        milestone: false,
+        settlementIds: [d.settlementAId, d.settlementBId].filter((id) => id != null),
+        x: d.x,
+        y: d.y
+      });
+    });
+    bus.on('VESSEL_SUNK', (d) => {
+      if (!d) return;
+      const isWarship = d.victimKind === 'warship';
+      const lootNote = d.cargoLost > 0 ? ` (${d.cargoLost} cargo seized)` : '';
+      this.add('war', `💥 Naval Victory! ${d.killerName || 'Warship'} sank ${d.victimName || 'an enemy ship'}${lootNote}.`, {
+        icon: '💥',
+        milestone: isWarship,
+        settlementIds: [d.killerSettlementId, d.victimSettlementId].filter((id) => id != null),
+        x: d.x,
+        y: d.y
+      });
+      if (isWarship) {
+        this._cityHistory(d.killerSettlementId, {
+          category: 'war',
+          icon: '💥',
+          title: `Sank ${d.victimName || 'Enemy Warship'}`,
+          detail: `${d.killerName || 'Fleet'} prevailed in battle at sea.`,
+          x: d.x,
+          y: d.y,
+        });
+      }
+    });
     bus.on('CONSTRUCTION_COMPLETED', (d) => {
       const bt = d?.buildingType || '';
       const builderBit = d?.builderName ? ` led by ${d.builderName}` : '';

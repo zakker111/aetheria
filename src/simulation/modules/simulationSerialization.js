@@ -31,7 +31,7 @@ export function serializeSimulation(sim) {
     scenario: sim._scenario || "warring",
     worldConfig: sim.worldConfig ? { ...sim.worldConfig } : null,
     worldSeed: sim.world.seed,
-    maxAgents: sim.maxAgents ?? 360,
+    maxAgents: sim.maxAgents ?? 420,
     birthsThisSession: sim.birthsThisSession || 0,
     deathsThisSession: sim.deathsThisSession || 0,
     fireActive: sim._fireActive === true,
@@ -127,7 +127,7 @@ export function deserializeSimulation(SimulationClass, data) {
   const restoredCfg = data.worldConfig || data.world?.worldConfig || undefined;
   const sim = new SimulationClass(data.seed, w, h, {
     skipInit: true,
-    maxAgents: data.maxAgents ?? 360,
+    maxAgents: data.maxAgents ?? 420,
     worldConfig: restoredCfg,
   });
   sim.birthsThisSession = data.birthsThisSession || 0;

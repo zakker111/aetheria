@@ -49,6 +49,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 - **Frozen Lakes, Great-Structure Sabotage & City Chronicles (Phase 22 · v1.23.0)**: Inland lake winter freezing (`rivers stay liquid`), covert sabotage of nuclear silos, deterrence arrays, strategic complexes & Cultural Wonders, organic multi-tier City Growth + deterministic `cityEvents.js` urban events, and persistent per-city history surfaced in Chancellery `CitiesHistoryTab` and `InspectorSettlementView`.
 - **Weapon Classes, Formidable Armies, Lopsided Peace, Nuclear Targeting & Engine Performance Sweep (Phase 23 · v1.24.0)**: Tactical weapon roster (Bowmen, Pikemen, Cavalry, Shield Warriors, Basic/Vanguard Warriors) with distinct stats & counters, formidable offensive/defensive warband mustering, lopsided war peace treaties, nuclear strike targeting against enemy housing districts & attacking warbands, and Round 1 + Round 2 simulation/render/snapshot performance sweeps with 100% determinism.
 - **Living World History, Named Wars, Multi-Gen Lineages, Great Figures & Game-Feel Polish (Phase 24 · v1.25.0)**: Permanent `600`-entry World Timeline & `250`-war Named Wars Archive, dynamic multi-generation Dynasty Pedigree SVG trees, zero-RNG Great Historical Figures (`Monarch`, `General`, `Architect`, `Scholar`, `Prophet`) & World Records showcase inside Chancellery, cooldown-gated WebAudio SFX, trauma-based impact camera shake, spatial hover entity tooltips, and segmented `0.5x`–`8x` speed controls.
+- **Naval Fleet Warfare, Era Warships & Interactive Map Lenses (Phase 25 · v1.26.0)**: Coastal Docks commission 5 Era-scaled warship tiers (`War Longship` → `Missile Destroyer`) for sea battles, trade barge commerce raiding, raid boat interception, and shore bombardment alongside a 4-mode `M`-hotkey Map Lens overlay (`Standard`, `Diplomacy`, `Epochs`, `Trade & Sea`), broadside audio cues, MiniMap naval blips, and vessel tooltips.
 
 ### 6. High-Agent Spatial LOD Architecture
 - **Tier 0 (Focus)**: Full 60Hz cognitive steering and animation.
@@ -58,7 +59,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 
 ---
 
-## 🧪 Automated Test Suites (37/37)
+## 🧪 Automated Test Suites (38/38)
 
 1. `tests/soak.mjs` — 1,000+ tick longevity benchmark ensuring 0 crashes and demographic balance.
 2. `tests/determinism.mjs` — Bit-exact RNG and state progression across identical seeds and save/load resumes.
@@ -97,6 +98,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 35. `tests/army_muster_viability.mjs` — Offensive/defensive force thresholds, garrison mobilization, and elimination of hopeless micro-skirmishes.
 36. `tests/peace_nukes_weapons.mjs` — Lopsided war peace treaties, nuclear strike targeting of enemy housing & warbands, and tactical weapon class stats/counters.
 37. `tests/phase24_history_and_feel.mjs` — Named Wars archive (>20 retained), persistent Milestones timeline & legacy backfill, multi-generation dynasty lineage death/heir tracking, deterministic Great Figures & World Records, and save/load determinism.
+38. `tests/phase25_naval_overlays.mjs` — Era 1–10 warship blueprints, naval fleet combat, amphibious raid & trade barge interception, shore bombardment, Chronicle entries, and mid-battle save/load determinism.
 
 ---
 

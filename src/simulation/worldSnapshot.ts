@@ -297,8 +297,19 @@ export function buildWorldHudSnapshot(
   let ore = 0;
   let water = 0;
   const resList = sim.resources;
-  if (resList) {
-    for (let i = 0; i < resList.length; i++) {
+  const resLen = resList ? resList.length : 0;
+  const tickNow = time.tick ?? 0;
+  if (
+    sim._hudResCache &&
+    sim._hudResCacheTick === tickNow &&
+    sim._hudResCacheLen === resLen
+  ) {
+    food = sim._hudResCache.food;
+    wood = sim._hudResCache.wood;
+    ore = sim._hudResCache.ore;
+    water = sim._hudResCache.water;
+  } else if (resList) {
+    for (let i = 0; i < resLen; i++) {
       const r = resList[i];
       if (r.destroyed) continue;
       if (r.resourceType === 'food') food++;
@@ -306,8 +317,11 @@ export function buildWorldHudSnapshot(
       else if (r.resourceType === 'ore' || r.resourceType === 'uranium') ore++;
       else if (r.resourceType === 'water') water++;
     }
+    sim._hudResCacheTick = tickNow;
+    sim._hudResCacheLen = resLen;
+    sim._hudResCache = { food, wood, ore, water };
   }
-  const total = resList ? resList.length : 0;
+  const total = resLen;
 
   const settlementMap: Map<number, any> | undefined = sim.settlementSystem?.settlements;
   const societiesCount = settlementMap ? settlementMap.size : 0;

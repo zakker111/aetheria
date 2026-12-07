@@ -17,6 +17,17 @@ function canAgentMineResource(agent, res, simulation) {
   return eraId >= reqEra;
 }
 
+function isBlockedTargetEntry(blockedList, t, tickNow) {
+  if (!blockedList || blockedList.length === 0 || !t) return false;
+  const key = targetKeyOf(t);
+  if (key == null) return false;
+  for (let i = 0; i < blockedList.length; i++) {
+    const entry = blockedList[i];
+    if (entry && entry.key === key && entry.untilTick > tickNow) return true;
+  }
+  return false;
+}
+
 export function generateGoals(agent, simulation, perception = null) {
   if (!agent.goals) agent.goals = [];
   else agent.goals.length = 0;
@@ -97,7 +108,7 @@ export function generateGoals(agent, simulation, perception = null) {
       const tickNow = simulation && simulation.clock ? simulation.clock.tick : 0;
       if (agent._warThreatTick === undefined || tickNow - agent._warThreatTick >= 4) {
         agent._warThreatTick = tickNow;
-        agent._warThreat = null;
+        agent._warThreatActive = false;
         const hostiles = mySid != null ? simulation.diplomacySystem.getEnemies(mySid) : null;
         const hasHostiles = hostiles != null && hostiles.length > 0;
         let hasActiveRaids = false;
@@ -115,8 +126,21 @@ export function generateGoals(agent, simulation, perception = null) {
         }
         if (hasHostiles || hasActiveRaids) {
           const hostileCount = hasHostiles ? hostiles.length : 0;
-          const singleHostile = hostileCount === 1 ? hostiles[0] : -1;
-          const hostileSet = hostileCount > 1 ? new Set(hostiles) : null;
+          const h0 = hostileCount > 0 ? hostiles[0] : -1;
+          const h1 = hostileCount > 1 ? hostiles[1] : -1;
+          let hostileSet = null;
+          if (hostileCount > 2) {
+            if (simulation._hostileSetTick !== tickNow) {
+              simulation._hostileSetTick = tickNow;
+              if (!simulation._hostileSetCache) simulation._hostileSetCache = new Map();
+              else simulation._hostileSetCache.clear();
+            }
+            hostileSet = simulation._hostileSetCache.get(mySid);
+            if (!hostileSet) {
+              hostileSet = new Set(hostiles);
+              simulation._hostileSetCache.set(mySid, hostileSet);
+            }
+          }
           const agentSetMap = simulation.settlementSystem ? simulation.settlementSystem.agentSettlementMap : null;
           let best = null;
           let bestD = Infinity;
@@ -133,20 +157,31 @@ export function generateGoals(agent, simulation, perception = null) {
               if (other.militaryDuty || hostileCount === 0) continue;
               const osid = other.settlementId || (agentSetMap ? agentSetMap.get(other.id) : null);
               if (osid == null) continue;
-              if (singleHostile !== -1 ? osid !== singleHostile : !hostileSet.has(osid)) continue;
+              if (hostileCount === 1) {
+                if (osid !== h0) continue;
+              } else if (hostileCount === 2) {
+                if (osid !== h0 && osid !== h1) continue;
+              } else if (!hostileSet.has(osid)) {
+                continue;
+              }
             }
             const dx = other.x - agent.x;
             const dy = other.y - agent.y;
             const d2 = dx * dx + dy * dy;
             if (d2 < bestD) { bestD = d2; best = other; }
           }
-          if (best) agent._warThreat = { x: best.x, y: best.y, dist: Math.sqrt(bestD) };
+          if (best) {
+            agent._warThreatActive = true;
+            agent._warThreatX = best.x;
+            agent._warThreatY = best.y;
+            agent._warThreatDist = Math.sqrt(bestD);
+          }
         }
       }
-      if (agent._warThreat) {
-        threatX = agent._warThreat.x;
-        threatY = agent._warThreat.y;
-        threatDist = agent._warThreat.dist;
+      if (agent._warThreatActive) {
+        threatX = agent._warThreatX;
+        threatY = agent._warThreatY;
+        threatDist = agent._warThreatDist;
         threatKind = "war";
       }
     }
@@ -306,7 +341,7 @@ export function generateGoals(agent, simulation, perception = null) {
 
   // 5. Reproduction & Family Life
   const currentPop = simulation ? simulation.agents.length : 0;
-  const popCap = simulation?.maxAgents ?? 360;
+  const popCap = simulation?.maxAgents ?? 420;
   if (currentPop < popCap &&
       agent.lifeStage === "adult" &&
       agent.age >= 18 && agent.age <= agent.maxAge - 12 &&
@@ -523,7 +558,11 @@ export function generateGoals(agent, simulation, perception = null) {
   // 7b. Hunting
   if (perception && perception.nearbyAnimals && perception.nearbyAnimals.length > 0 &&
       (agent.needs.food < 65 || agent.job === "hunter")) {
-    const prey = perception.nearbyAnimals.find(a => a.species !== "wolf");
+    let prey = null;
+    const nAni = perception.nearbyAnimals;
+    for (let i = 0; i < nAni.length; i++) {
+      if (nAni[i].species !== "wolf") { prey = nAni[i]; break; }
+    }
     if (prey) {
       agent.goals.push({ type: "hunt", priority: agent.job === "hunter" ? 92 : 82, target: prey });
     }
@@ -538,41 +577,17 @@ export function generateActions(agent, perception, world, simulation) {
   actions.length = 0;
 
   let _lazyChecked = false;
-  const needScan = () => {
-    if (_lazyChecked) return;
-    _lazyChecked = true;
-    if (!agent._perceptionValid || agent._perceptionTick !== (world && world.clock ? world.clock.tick : 0)) {
-      agent.perceive(world, [], 12);
-    }
-  };
+  const worldTickNow = world && world.clock ? world.clock.tick : 0;
   const tickNowForBlock = tickOf(simulation);
-  const hasBlocks = Array.isArray(agent._blockedTargets) && agent._blockedTargets.length > 0;
-  const isBlockedTarget = (t) => {
-    if (!hasBlocks || !t) return false;
-    const key = targetKeyOf(t);
-    if (key == null) return false;
-    const list = agent._blockedTargets;
-    for (let i = 0; i < list.length; i++) {
-      const entry = list[i];
-      if (entry && entry.key === key && entry.untilTick > tickNowForBlock) return true;
-    }
-    return false;
-  };
+  const blockedList = Array.isArray(agent._blockedTargets) && agent._blockedTargets.length > 0 ? agent._blockedTargets : null;
   let maxNonAgentFloor = -Infinity;
-  const pushAction = (act) => {
-    actions.push(act);
-    const t = act.target;
-    if (!t || typeof t !== "object" || t.type !== "agent") {
-      const floor = (t && typeof t.x === "number") ? act.score - 10 : act.score;
-      if (floor > maxNonAgentFloor) maxNonAgentFloor = floor;
-    }
-  };
-  const isDominated = (maxPossibleScore) => maxNonAgentFloor > maxPossibleScore;
 
-  for (const goal of agent.goals) {
+  const goals = agent.goals;
+  for (let gi = 0, gLen = goals.length; gi < gLen; gi++) {
+    const goal = goals[gi];
     switch (goal.type) {
       case "build": {
-        if (isDominated(goal.priority + 20)) break;
+        if (maxNonAgentFloor > goal.priority + 20) break;
         const homeId = agent.settlementId ||
           (simulation && simulation.settlementSystem ? simulation.settlementSystem.agentSettlementMap.get(agent.id) : null);
         const diplo = simulation && simulation.diplomacySystem;
@@ -616,7 +631,7 @@ export function generateActions(agent, perception, world, simulation) {
             const dx = b.x - ax;
             const dy = b.y - ay;
             const d2 = dx * dx + dy * dy;
-            if (d2 < bestDistSq && !isBlockedTarget(b)) {
+            if (d2 < bestDistSq && (!blockedList || !isBlockedTargetEntry(blockedList, b, tickNowForBlock))) {
               bestDistSq = d2;
               candidate = b;
             }
@@ -626,23 +641,28 @@ export function generateActions(agent, perception, world, simulation) {
         if (candidate) {
           const bestDist = Math.sqrt(bestDistSq);
           const foreignPenalty = (candidate.settlementId != null && candidate.settlementId !== homeId) ? 15 : 0;
-          pushAction({
-            type: "build",
-            target: candidate,
-            score: goal.priority + (20 - Math.min(18, bestDist)) - foreignPenalty,
-          });
+          const actScore = goal.priority + (20 - Math.min(18, bestDist)) - foreignPenalty;
+          actions.push({ type: "build", target: candidate, score: actScore });
+          const floor = actScore - 10;
+          if (floor > maxNonAgentFloor) maxNonAgentFloor = floor;
         }
         break;
       }
 
       case "reproduce": {
-        if (isDominated(goal.priority + 44)) break;
-        needScan();
+        if (maxNonAgentFloor > goal.priority + 44) break;
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
         const relSys = simulation && simulation.relationshipSystem;
         const fam = relSys ? relSys.getRelatives(agent.id) : null;
         const myRelMap = relSys && relSys.relationships ? relSys.relationships.get(agent.id) : null;
+        const nearbyA = perception.nearbyAgents;
+        const ax = agent.x, ay = agent.y;
 
-        for (const otherAgent of perception.nearbyAgents) {
+        for (let i = 0; i < nearbyA.length; i++) {
+          const otherAgent = nearbyA[i];
           if (otherAgent.alive && otherAgent !== agent &&
               otherAgent.lifeStage === "adult" &&
               otherAgent.age >= 18 && otherAgent.age <= otherAgent.maxAge - 15 &&
@@ -658,64 +678,62 @@ export function generateActions(agent, perception, world, simulation) {
               if (rel) bonus += Math.min(8, (rel.friendship || 0) * 0.08);
             }
             if (agent.partnerId === otherAgent.id) bonus += 6;
-            pushAction({
+            const d = Math.hypot(otherAgent.x - ax, otherAgent.y - ay);
+            actions.push({
               type: "reproduce",
               target: otherAgent,
-              score: goal.priority + (10 - Math.min(9, agent.distanceTo(otherAgent))) + bonus
+              score: goal.priority + (10 - (d < 9 ? d : 9)) + bonus
             });
           }
         }
         break;
       }
 
-      case "socialize":
-        if (isDominated(goal.priority + 32)) break;
-        needScan();
-        for (const otherAgent of perception.nearbyAgents) {
+      case "socialize": {
+        if (maxNonAgentFloor > goal.priority + 32) break;
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
+        const nearbyA = perception.nearbyAgents;
+        const ax = agent.x, ay = agent.y;
+        for (let i = 0; i < nearbyA.length; i++) {
+          const otherAgent = nearbyA[i];
           if (otherAgent.alive && otherAgent !== agent) {
-            pushAction({
+            const d = Math.hypot(otherAgent.x - ax, otherAgent.y - ay);
+            actions.push({
               type: "socialize",
               target: otherAgent,
-              score: goal.priority + (12 - Math.min(10, agent.distanceTo(otherAgent)))
+              score: goal.priority + (12 - (d < 10 ? d : 10))
             });
           }
         }
         break;
+      }
 
       case "go_to_work":
         if (agent.workplace) {
-          pushAction({
-            type: "go_to_workplace",
-            workplaceId: agent.workplace,
-            score: goal.priority
-          });
+          actions.push({ type: "go_to_workplace", workplaceId: agent.workplace, score: goal.priority });
+          if (goal.priority > maxNonAgentFloor) maxNonAgentFloor = goal.priority;
         }
         break;
 
       case "haul_to_workshop":
         if (agent.workplace) {
-          pushAction({
-            type: "haul_to_workshop",
-            workplaceId: agent.workplace,
-            score: goal.priority
-          });
+          actions.push({ type: "haul_to_workshop", workplaceId: agent.workplace, score: goal.priority });
+          if (goal.priority > maxNonAgentFloor) maxNonAgentFloor = goal.priority;
         }
         break;
 
       case "haul_to_workshop_feed":
         if (goal.workplaceId) {
-          pushAction({
-            type: "haul_to_workshop_feed",
-            workplaceId: goal.workplaceId,
-            score: goal.priority
-          });
+          actions.push({ type: "haul_to_workshop_feed", workplaceId: goal.workplaceId, score: goal.priority });
+          if (goal.priority > maxNonAgentFloor) maxNonAgentFloor = goal.priority;
           const home = simulation?.settlementSystem?.getAgentSettlement?.(agent.id);
           if (home && home.center) {
-            pushAction({
-              type: "deposit_to_stockpile",
-              target: home.center,
-              score: goal.priority - 1
-            });
+            const depScore = goal.priority - 1;
+            actions.push({ type: "deposit_to_stockpile", target: home.center, score: depScore });
+            if (depScore - 10 > maxNonAgentFloor) maxNonAgentFloor = depScore - 10;
           }
         }
         break;
@@ -723,96 +741,116 @@ export function generateActions(agent, perception, world, simulation) {
       case "collect_bread": {
         const wp = goal.workplaceId || agent.workplace;
         if (wp) {
-          pushAction({
-            type: "collect_bread",
-            workplaceId: wp,
-            score: goal.priority
-          });
+          actions.push({ type: "collect_bread", workplaceId: wp, score: goal.priority });
+          if (goal.priority > maxNonAgentFloor) maxNonAgentFloor = goal.priority;
         }
         break;
       }
 
       case "distribute_goods":
         if (goal.workplaceId) {
-          pushAction({
-            type: "distribute_goods",
-            workplaceId: goal.workplaceId,
-            score: goal.priority
-          });
+          actions.push({ type: "distribute_goods", workplaceId: goal.workplaceId, score: goal.priority });
+          if (goal.priority > maxNonAgentFloor) maxNonAgentFloor = goal.priority;
         }
         break;
 
-      case "chop_wood":
-        if (isDominated(goal.priority + 15)) break;
-        needScan();
-        for (const res of perception.nearbyResources) {
-          if (res.resourceType === "wood" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-            pushAction({
-              type: "chop_wood",
-              target: res,
-              score: goal.priority + (15 - Math.min(14, agent.distanceTo(res)))
-            });
+      case "chop_wood": {
+        if (maxNonAgentFloor > goal.priority + 15) break;
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
+        const nRes = perception.nearbyResources;
+        const ax = agent.x, ay = agent.y;
+        for (let i = 0; i < nRes.length; i++) {
+          const res = nRes[i];
+          if (res.resourceType === "wood" && res.amount > 0 && !res.depleted &&
+              (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
+            const d = Math.hypot(res.x - ax, res.y - ay);
+            const actScore = goal.priority + (15 - (d < 14 ? d : 14));
+            actions.push({ type: "chop_wood", target: res, score: actScore });
+            if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
           }
         }
         break;
+      }
 
-      case "mine_ore":
-        if (isDominated(goal.priority + 25)) break;
-        needScan();
-        for (const res of perception.nearbyResources) {
+      case "mine_ore": {
+        if (maxNonAgentFloor > goal.priority + 25) break;
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
+        const nRes = perception.nearbyResources;
+        const ax = agent.x, ay = agent.y;
+        for (let i = 0; i < nRes.length; i++) {
+          const res = nRes[i];
           if ((res.resourceType === "ore" || res.resourceType === "gem" || res.resourceType === "uranium") &&
-              res.amount > 0 && !res.depleted && !isBlockedTarget(res) &&
+              res.amount > 0 && !res.depleted &&
+              (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock)) &&
               canAgentMineResource(agent, res, simulation)) {
-            pushAction({
-              type: "mine_ore",
-              target: res,
-              score: goal.priority + (15 - Math.min(14, agent.distanceTo(res))) +
-                (res.resourceType === "uranium" ? 10 : res.resourceType === "gem" ? 8 : res.depositTier === "iron_mountain" ? 5 : 0)
-            });
+            const d = Math.hypot(res.x - ax, res.y - ay);
+            const actScore = goal.priority + (15 - (d < 14 ? d : 14)) +
+              (res.resourceType === "uranium" ? 10 : res.resourceType === "gem" ? 8 : res.depositTier === "iron_mountain" ? 5 : 0);
+            actions.push({ type: "mine_ore", target: res, score: actScore });
+            if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
           }
         }
         break;
+      }
 
       case "farm":
       case "find_food": {
-        if (isDominated(goal.priority + 15)) break;
-        needScan();
+        if (maxNonAgentFloor > goal.priority + 15) break;
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
         let foundFoodAct = false;
-        for (const res of perception.nearbyResources) {
-          if (res.resourceType === "food" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-            pushAction({
-              type: "gather_food",
-              target: res,
-              score: goal.priority + (15 - Math.min(14, agent.distanceTo(res)))
-            });
+        const nRes = perception.nearbyResources;
+        const ax = agent.x, ay = agent.y;
+        for (let i = 0; i < nRes.length; i++) {
+          const res = nRes[i];
+          if (res.resourceType === "food" && res.amount > 0 && !res.depleted &&
+              (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
+            const d = Math.hypot(res.x - ax, res.y - ay);
+            const actScore = goal.priority + (15 - (d < 14 ? d : 14));
+            actions.push({ type: "gather_food", target: res, score: actScore });
+            if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
             foundFoodAct = true;
           }
         }
         if (!foundFoodAct && goal.type === "find_food" && agent.needs.food < 48 &&
             (simulation?.world?._getResourceScan || simulation?.world?._getScanBuckets)) {
           const wideRes = simulation.world._getResourceScan
-            ? simulation.world._getResourceScan(Math.floor(agent.x), Math.floor(agent.y), 26)
-            : simulation.world._getScanBuckets(Math.floor(agent.x), Math.floor(agent.y), 26).resources;
-          for (const res of wideRes) {
-            if (res.resourceType === "food" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-              pushAction({
-                type: "gather_food",
-                target: res,
-                score: goal.priority + (12 - Math.min(11, agent.distanceTo(res) * 0.4))
-              });
+            ? simulation.world._getResourceScan(Math.floor(ax), Math.floor(ay), 26)
+            : simulation.world._getScanBuckets(Math.floor(ax), Math.floor(ay), 26).resources;
+          for (let i = 0; i < wideRes.length; i++) {
+            const res = wideRes[i];
+            if (res.resourceType === "food" && res.amount > 0 && !res.depleted &&
+                (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
+              const d = Math.hypot(res.x - ax, res.y - ay) * 0.4;
+              const actScore = goal.priority + (12 - (d < 11 ? d : 11));
+              actions.push({ type: "gather_food", target: res, score: actScore });
+              if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
               foundFoodAct = true;
             }
           }
           if (!foundFoodAct && Array.isArray(simulation.groundItems)) {
-            for (const gi of simulation.groundItems) {
-              if (!gi || gi.destroyed || gi.total() <= 0 || isBlockedTarget(gi)) continue;
+            const giList = simulation.groundItems;
+            for (let i = 0; i < giList.length; i++) {
+              const gi = giList[i];
+              if (!gi || gi.destroyed || gi.total() <= 0 ||
+                  (blockedList && isBlockedTargetEntry(blockedList, gi, tickNowForBlock))) continue;
               const edible = (gi.items?.bread || 0) + (gi.items?.meat || 0) + (gi.items?.wheat || 0);
-              if (edible > 0 && agent.distanceTo(gi) <= 26) {
-                pushAction({
-                  type: "scavenge",
-                  target: gi,
-                  score: goal.priority + (10 - Math.min(9, agent.distanceTo(gi) * 0.4))
-                });
+              if (edible > 0) {
+                const d = Math.hypot(gi.x - ax, gi.y - ay);
+                if (d <= 26) {
+                  const dScaled = d * 0.4;
+                  const actScore = goal.priority + (10 - (dScaled < 9 ? dScaled : 9));
+                  actions.push({ type: "scavenge", target: gi, score: actScore });
+                  if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
+                }
               }
             }
           }
@@ -823,18 +861,23 @@ export function generateActions(agent, perception, world, simulation) {
       case "forage_nearby":
       case "gather_resources":
       case "gather_supplies": {
-        if (isDominated(goal.priority + 16)) break;
-        const memNow = tickOf(simulation);
-        needScan();
+        if (maxNonAgentFloor > goal.priority + 16) break;
+        const memNow = tickNowForBlock;
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
         let memFood = undefined;
         let memWood = undefined;
         let memOre = undefined;
         let memWater = undefined;
         const campDistPenalty = goal.target ? Math.min(8, agent.distanceTo(goal.target)) : 0;
         const nearbyRes = perception.nearbyResources;
+        const ax = agent.x, ay = agent.y;
         for (let i = 0; i < nearbyRes.length; i++) {
           const res = nearbyRes[i];
-          if (res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
+          if (res.amount > 0 && !res.depleted &&
+              (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
             const rType = res.resourceType;
             if ((rType === "ore" || rType === "gem" || rType === "uranium") &&
                 !canAgentMineResource(agent, res, simulation)) {
@@ -847,19 +890,19 @@ export function generateActions(agent, perception, world, simulation) {
 
             let mem;
             if (rType === "food") {
-              if (memFood === undefined) memFood = agent.recallNode("food", agent.x, agent.y, 24, 4000, memNow);
+              if (memFood === undefined) memFood = agent.recallNode("food", ax, ay, 24, 4000, memNow);
               mem = memFood;
             } else if (rType === "wood") {
-              if (memWood === undefined) memWood = agent.recallNode("wood", agent.x, agent.y, 24, 4000, memNow);
+              if (memWood === undefined) memWood = agent.recallNode("wood", ax, ay, 24, 4000, memNow);
               mem = memWood;
             } else if (rType === "ore") {
-              if (memOre === undefined) memOre = agent.recallNode("ore", agent.x, agent.y, 24, 4000, memNow);
+              if (memOre === undefined) memOre = agent.recallNode("ore", ax, ay, 24, 4000, memNow);
               mem = memOre;
             } else if (rType === "water") {
-              if (memWater === undefined) memWater = agent.recallNode("water", agent.x, agent.y, 24, 4000, memNow);
+              if (memWater === undefined) memWater = agent.recallNode("water", ax, ay, 24, 4000, memNow);
               mem = memWater;
             } else {
-              mem = agent.recallNode(rType, agent.x, agent.y, 24, 4000, memNow);
+              mem = agent.recallNode(rType, ax, ay, 24, 4000, memNow);
             }
 
             let memoryBonus = 0;
@@ -870,64 +913,69 @@ export function generateActions(agent, perception, world, simulation) {
                 memoryBonus = 6;
               }
             }
-            const rdx = res.x - agent.x;
-            const rdy = res.y - agent.y;
+            const rdx = res.x - ax;
+            const rdy = res.y - ay;
             const rDist = Math.sqrt(rdx * rdx + rdy * rdy);
             const score = goal.priority + (10 - (rDist < 9 ? rDist : 9)) - campDistPenalty + memoryBonus;
-            pushAction({
+            actions.push({
               type: actType,
               target: res,
               campTarget: goal.target || null,
               score
             });
+            if (score - 10 > maxNonAgentFloor) maxNonAgentFloor = score - 10;
           }
         }
         break;
       }
 
       case "eat_from_inventory":
-        pushAction({
-          type: "eat_from_inventory",
-          score: goal.priority
-        });
+        actions.push({ type: "eat_from_inventory", score: goal.priority });
+        if (goal.priority > maxNonAgentFloor) maxNonAgentFloor = goal.priority;
         break;
 
       case "scavenge":
         if (goal.target && !goal.target.destroyed && goal.target.total() > 0) {
-          pushAction({
-            type: "scavenge",
-            target: goal.target,
-            score: goal.priority + (12 - Math.min(11, agent.distanceTo(goal.target)))
-          });
+          const d = agent.distanceTo(goal.target);
+          const actScore = goal.priority + (12 - (d < 11 ? d : 11));
+          actions.push({ type: "scavenge", target: goal.target, score: actScore });
+          if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
         }
         break;
 
       case "find_water": {
-        if (isDominated(goal.priority + 15)) break;
-        needScan();
+        if (maxNonAgentFloor > goal.priority + 15) break;
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
         let foundWaterAct = false;
-        for (const res of perception.nearbyResources) {
-          if (res.resourceType === "water" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-            pushAction({
-              type: "drink_water",
-              target: res,
-              score: goal.priority + (15 - Math.min(14, agent.distanceTo(res)))
-            });
+        const nRes = perception.nearbyResources;
+        const ax = agent.x, ay = agent.y;
+        for (let i = 0; i < nRes.length; i++) {
+          const res = nRes[i];
+          if (res.resourceType === "water" && res.amount > 0 && !res.depleted &&
+              (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
+            const d = Math.hypot(res.x - ax, res.y - ay);
+            const actScore = goal.priority + (15 - (d < 14 ? d : 14));
+            actions.push({ type: "drink_water", target: res, score: actScore });
+            if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
             foundWaterAct = true;
           }
         }
         if (!foundWaterAct && agent.needs.water < 48 &&
             (simulation?.world?._getResourceScan || simulation?.world?._getScanBuckets)) {
           const wideRes = simulation.world._getResourceScan
-            ? simulation.world._getResourceScan(Math.floor(agent.x), Math.floor(agent.y), 26)
-            : simulation.world._getScanBuckets(Math.floor(agent.x), Math.floor(agent.y), 26).resources;
-          for (const res of wideRes) {
-            if (res.resourceType === "water" && res.amount > 0 && !res.depleted && !isBlockedTarget(res)) {
-              pushAction({
-                type: "drink_water",
-                target: res,
-                score: goal.priority + (12 - Math.min(11, agent.distanceTo(res) * 0.4))
-              });
+            ? simulation.world._getResourceScan(Math.floor(ax), Math.floor(ay), 26)
+            : simulation.world._getScanBuckets(Math.floor(ax), Math.floor(ay), 26).resources;
+          for (let i = 0; i < wideRes.length; i++) {
+            const res = wideRes[i];
+            if (res.resourceType === "water" && res.amount > 0 && !res.depleted &&
+                (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
+              const d = Math.hypot(res.x - ax, res.y - ay) * 0.4;
+              const actScore = goal.priority + (12 - (d < 11 ? d : 11));
+              actions.push({ type: "drink_water", target: res, score: actScore });
+              if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
             }
           }
         }
@@ -935,148 +983,145 @@ export function generateActions(agent, perception, world, simulation) {
       }
 
       case "rest":
-        pushAction({
-          type: "rest",
-          score: goal.priority
-        });
+        actions.push({ type: "rest", score: goal.priority });
+        if (goal.priority > maxNonAgentFloor) maxNonAgentFloor = goal.priority;
         break;
 
       case "rest_at_home":
         if (goal.target) {
-          pushAction({
-            type: "go_home_and_rest",
-            target: goal.target,
-            score: goal.priority
-          });
+          actions.push({ type: "go_home_and_rest", target: goal.target, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
 
       case "visit_neighbor": {
-        if (isDominated(goal.priority + 38)) break;
+        if (maxNonAgentFloor > goal.priority + 38) break;
         let best = null;
         let bestScore = -Infinity;
-        needScan();
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
         const relSys = simulation && simulation.relationshipSystem;
         const myRelMap = relSys && relSys.relationships ? relSys.relationships.get(agent.id) : null;
-        for (const otherAgent of perception.nearbyAgents) {
+        const nearbyA = perception.nearbyAgents;
+        const ax = agent.x, ay = agent.y;
+        for (let i = 0; i < nearbyA.length; i++) {
+          const otherAgent = nearbyA[i];
           if (!otherAgent.alive || otherAgent === agent) continue;
-          const d = agent.distanceTo(otherAgent);
+          const d = Math.hypot(otherAgent.x - ax, otherAgent.y - ay);
           if (d < 4) continue;
           let affinity = 0;
           if (myRelMap) {
             const rel = myRelMap.get(otherAgent.id);
             if (rel) affinity = (rel.friendship || 0) * 0.1;
           }
-          const score = affinity - Math.min(20, d) * 0.3;
+          const score = affinity - (d < 20 ? d : 20) * 0.3;
           if (score > bestScore) { bestScore = score; best = otherAgent; }
         }
         if (best) {
-          pushAction({
-            type: "visit_neighbor",
-            target: best,
-            score: goal.priority + Math.max(0, 8 + bestScore)
-          });
+          actions.push({ type: "visit_neighbor", target: best, score: goal.priority + Math.max(0, 8 + bestScore) });
         }
         break;
       }
 
       case "return_to_settlement":
         if (goal.target) {
-          pushAction({
-            type: "return_home",
-            target: goal.target,
-            score: goal.priority
-          });
+          actions.push({ type: "return_home", target: goal.target, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
 
       case "visit_market": {
-        if (isDominated(goal.priority + 10)) break;
+        if (maxNonAgentFloor > goal.priority + 10) break;
         const dest = agent.pickMarketSpot(simulation, goal.target);
         if (dest) {
-          pushAction({
-            type: "visit_market",
-            target: dest,
-            score: goal.priority + (10 - Math.min(9, Math.hypot(dest.x - agent.x, dest.y - agent.y)))
-          });
+          const actScore = goal.priority + (10 - Math.min(9, Math.hypot(dest.x - agent.x, dest.y - agent.y)));
+          actions.push({ type: "visit_market", target: dest, score: actScore });
+          if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
         }
         break;
       }
 
       case "patrol_settlement": {
-        if (isDominated(goal.priority)) break;
+        if (maxNonAgentFloor > goal.priority) break;
         const post = agent.pickPatrolPost(simulation, goal.target);
         if (post) {
-          pushAction({ type: "patrol_settlement", target: post, score: goal.priority });
+          actions.push({ type: "patrol_settlement", target: post, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
 
       case "gather_at_hearth": {
-        if (isDominated(goal.priority + 10)) break;
+        if (maxNonAgentFloor > goal.priority + 10) break;
         const spot = agent.pickHearthSpot(simulation, goal.target);
         if (spot) {
-          pushAction({
-            type: "gather_at_hearth",
-            target: spot,
-            score: goal.priority + (10 - Math.min(9, Math.hypot(spot.x - agent.x, spot.y - agent.y)))
-          });
+          const actScore = goal.priority + (10 - Math.min(9, Math.hypot(spot.x - agent.x, spot.y - agent.y)));
+          actions.push({ type: "gather_at_hearth", target: spot, score: actScore });
+          if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
         }
         break;
       }
 
       case "pray_at_temple": {
-        if (isDominated(goal.priority)) break;
+        if (maxNonAgentFloor > goal.priority) break;
         const temple = agent.findSettlementBuilding(simulation, goal.target, ["temple", "church", "shrine"]);
         const target = temple || agent.pickTempleSpot(simulation, goal.target);
         if (target) {
-          pushAction({ type: "pray_at_temple", target, score: goal.priority });
+          actions.push({ type: "pray_at_temple", target, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
 
       case "conjure_fallen": {
-        if (isDominated(goal.priority)) break;
+        if (maxNonAgentFloor > goal.priority) break;
         const cem = agent.findSettlementBuilding(simulation, goal.target, ["cemetery"]);
         const sacred = cem || agent.findSettlementBuilding(simulation, goal.target, ["temple", "church", "shrine"]) || agent.pickTempleSpot(simulation, goal.target);
         if (sacred) {
-          pushAction({ type: "conjure_fallen", target: sacred, score: goal.priority });
+          actions.push({ type: "conjure_fallen", target: sacred, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
 
       case "wander_to_town": {
-        if (isDominated(goal.priority)) break;
+        if (maxNonAgentFloor > goal.priority) break;
         if (goal.target) {
-          pushAction({ type: "wander_to_town", target: goal.target, score: goal.priority });
+          actions.push({ type: "wander_to_town", target: goal.target, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
 
       case "watch_crafts": {
-        if (isDominated(goal.priority)) break;
+        if (maxNonAgentFloor > goal.priority) break;
         const workshop = agent.findSettlementBuilding(simulation, goal.target, ["workshop"]);
         const target = workshop || agent.pickWorkshopSpot(simulation, goal.target);
         if (target) {
-          pushAction({ type: "watch_crafts", target, score: goal.priority });
+          actions.push({ type: "watch_crafts", target, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
 
       case "train_at_barracks": {
-        if (isDominated(goal.priority)) break;
+        if (maxNonAgentFloor > goal.priority) break;
         const post = agent.pickPatrolPost(simulation, goal.target);
         if (post) {
-          pushAction({ type: "train_at_barracks", target: post, score: goal.priority });
+          actions.push({ type: "train_at_barracks", target: post, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
 
       case "play_in_town": {
-        if (isDominated(goal.priority)) break;
+        if (maxNonAgentFloor > goal.priority) break;
         const spot = agent.pickPlaySpot(simulation, goal.target);
         if (spot) {
-          pushAction({ type: "play_in_town", target: spot, score: goal.priority });
+          actions.push({ type: "play_in_town", target: spot, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
@@ -1084,70 +1129,65 @@ export function generateActions(agent, perception, world, simulation) {
       case "fetch_town_water": {
         const well = agent.pickWellSpot(simulation, goal.target);
         if (well) {
-          pushAction({
-            type: "fetch_town_water",
-            target: well,
-            score: goal.priority
-          });
+          actions.push({ type: "fetch_town_water", target: well, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
 
       case "tend_town_farm": {
-        if (isDominated(goal.priority)) break;
+        if (maxNonAgentFloor > goal.priority) break;
         const farm = agent.findSettlementBuilding(simulation, goal.target, ["farm"]);
         const spot = farm || goal.target.center;
         if (spot) {
-          pushAction({ type: "tend_town_farm", target: spot, score: goal.priority });
+          actions.push({ type: "tend_town_farm", target: spot, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
       }
 
       case "deposit_to_stockpile":
         if (goal.target) {
-          pushAction({
-            type: "deposit_to_stockpile",
-            target: goal.target,
-            score: goal.priority
-          });
+          actions.push({ type: "deposit_to_stockpile", target: goal.target, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
 
       case "eat_from_stockpile":
         if (goal.target) {
-          pushAction({
-            type: "eat_from_stockpile",
-            target: goal.target,
-            score: goal.priority
-          });
+          actions.push({ type: "eat_from_stockpile", target: goal.target, score: goal.priority });
+          if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         }
         break;
 
       case "military_duty":
-        pushAction({
-          type: "military_duty",
-          score: goal.priority
-        });
+        actions.push({ type: "military_duty", score: goal.priority });
+        if (goal.priority > maxNonAgentFloor) maxNonAgentFloor = goal.priority;
         break;
 
       case "hunt":
         if (goal.target && goal.target.alive !== false) {
-          pushAction({
-            type: "hunt",
-            target: goal.target,
-            score: goal.priority + (12 - Math.min(12, agent.distanceTo(goal.target)))
-          });
+          const d = agent.distanceTo(goal.target);
+          const actScore = goal.priority + (12 - (d < 12 ? d : 12));
+          actions.push({ type: "hunt", target: goal.target, score: actScore });
+          if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
         }
         break;
 
       case "hunt_patrol": {
-        if (isDominated(goal.priority + 12)) break;
+        if (maxNonAgentFloor > goal.priority + 12) break;
         let targetPrey = null;
         let bestDist = Infinity;
-        needScan();
-        for (const an of perception.nearbyAnimals) {
+        if (!_lazyChecked) {
+          _lazyChecked = true;
+          if (!agent._perceptionValid || agent._perceptionTick !== worldTickNow) agent.perceive(world, [], 12);
+        }
+        const nAni = perception.nearbyAnimals;
+        const ax = agent.x, ay = agent.y;
+        for (let i = 0; i < nAni.length; i++) {
+          const an = nAni[i];
           if (!an || an.alive === false || an.species === "wolf") continue;
-          const d = agent.distanceTo(an);
+          const d = Math.hypot(an.x - ax, an.y - ay);
           if (d < bestDist || (d === bestDist && targetPrey && String(an.id) < String(targetPrey.id))) {
             bestDist = d;
             targetPrey = an;
@@ -1155,42 +1195,38 @@ export function generateActions(agent, perception, world, simulation) {
         }
         if (!targetPrey && simulation?.animalSystem?.animals) {
           const animals = simulation.animalSystem.animals;
+          let bestDistSq = 1156; // 34 * 34
           for (let i = 0; i < animals.length; i++) {
             const an = animals[i];
             if (!an || an.alive === false || an.species === "wolf") continue;
-            const d = agent.distanceTo(an);
-            if (d <= 34 && (d < bestDist || (d === bestDist && targetPrey && String(an.id) < String(targetPrey.id)))) {
-              bestDist = d;
+            const dx = an.x - ax;
+            const dy = an.y - ay;
+            const d2 = dx * dx + dy * dy;
+            if (d2 <= 1156 && (d2 < bestDistSq || (d2 === bestDistSq && targetPrey && String(an.id) < String(targetPrey.id)))) {
+              bestDistSq = d2;
+              bestDist = Math.sqrt(d2);
               targetPrey = an;
             }
           }
         }
         if (targetPrey) {
-          pushAction({
-            type: "hunt",
-            target: targetPrey,
-            score: goal.priority + (12 - Math.min(11, bestDist * 0.35))
-          });
+          const actScore = goal.priority + (12 - Math.min(11, bestDist * 0.35));
+          actions.push({ type: "hunt", target: targetPrey, score: actScore });
+          if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
         }
         break;
       }
 
       case "flee":
-        pushAction({
-          type: "flee",
-          target: goal.target,
-          kind: goal.kind,
-          score: goal.priority
-        });
+        actions.push({ type: "flee", target: goal.target, kind: goal.kind, score: goal.priority });
+        if (goal.priority - 10 > maxNonAgentFloor) maxNonAgentFloor = goal.priority - 10;
         break;
 
       case "explore": {
         const expScore = goal.priority * agent.personality.curious;
-        if (actions.length > 0 && isDominated(expScore)) break;
-        pushAction({
-          type: "wander",
-          score: expScore
-        });
+        if (actions.length > 0 && maxNonAgentFloor > expScore) break;
+        actions.push({ type: "wander", score: expScore });
+        if (expScore > maxNonAgentFloor) maxNonAgentFloor = expScore;
         break;
       }
     }

@@ -36,6 +36,7 @@ export type ToolType =
 
 export type TerrainProfile = 'continents' | 'archipelago' | 'highlands';
 export type ResourceRichness = 'sparse' | 'balanced' | 'abundant';
+export type MapOverlayMode = 'standard' | 'diplomacy' | 'epochs' | 'trade_naval';
 
 export interface WorldConfig {
   seedInput: string;

@@ -2,7 +2,7 @@
 import { getBiomeColor } from "./terrainPass.js";
 import { render25DResource, render25DBuilding, render25DGroundItem } from "./structuresPass.js";
 import { render25DAnimal, render25DVessel, render25DAgent } from "./entitiesPass.js";
-import { renderSkullMonuments, renderWarbandMarkers, renderCombatEffects, renderSettlementTerritories, renderDiplomacyLines, renderSpectralSpirits } from "./overlaysPass.js";
+import { renderSkullMonuments, renderWarbandMarkers, renderCombatEffects, renderSettlementTerritories, renderDiplomacyLines, renderMapLensOverlay, renderSpectralSpirits } from "./overlaysPass.js";
 
 const HAZARD_STEPS = 16;
 const TD_SCORCH_FILLS = Array.from({ length: HAZARD_STEPS }, (_, i) => {
@@ -160,8 +160,10 @@ export function render2DScene(r) {
           if (roads[idx] >= 2) {
             ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
             ctx.fillRect(sx, sy, zoom, zoom);
-            ctx.fillStyle = "rgba(226, 232, 240, 0.45)";
-            ctx.fillRect(sx + zoom * 0.15, sy + zoom * 0.15, Math.max(1, zoom * 0.7), Math.max(1, zoom * 0.7));
+            if (zoom >= 5.5) {
+              ctx.fillStyle = "rgba(226, 232, 240, 0.45)";
+              ctx.fillRect(sx + zoom * 0.15, sy + zoom * 0.15, Math.max(1, zoom * 0.7), Math.max(1, zoom * 0.7));
+            }
           } else {
             ctx.fillStyle = "rgba(195, 180, 155, 0.7)";
             ctx.fillRect(sx, sy, zoom, zoom);
@@ -193,15 +195,17 @@ export function render2DScene(r) {
           const cx = sx + zoom * 0.5;
           const cy = sy + zoom * 0.5;
 
-          ctx.fillStyle = "rgba(239, 68, 68, 0.32)";
-          ctx.beginPath();
-          ctx.arc(cx, cy, fs * 1.45, 0, Math.PI * 2);
-          ctx.fill();
+          if (zoom >= 5.5) {
+            ctx.fillStyle = "rgba(239, 68, 68, 0.32)";
+            ctx.beginPath();
+            ctx.arc(cx, cy, fs * 1.45, 0, Math.PI * 2);
+            ctx.fill();
 
-          ctx.fillStyle = "rgba(30, 10, 5, 0.8)";
-          ctx.beginPath();
-          ctx.arc(cx, cy, fs * 0.45, 0, Math.PI * 2);
-          ctx.fill();
+            ctx.fillStyle = "rgba(30, 10, 5, 0.8)";
+            ctx.beginPath();
+            ctx.arc(cx, cy, fs * 0.45, 0, Math.PI * 2);
+            ctx.fill();
+          }
 
           const fcy = cy - fs * 0.25;
           ctx.fillStyle = "rgba(234, 88, 12, 0.82)";
@@ -209,22 +213,24 @@ export function render2DScene(r) {
           ctx.arc(cx, fcy, fs * 0.7, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.fillStyle = "rgba(245, 158, 11, 0.9)";
-          ctx.beginPath();
-          ctx.arc(cx, fcy, fs * 0.45, 0, Math.PI * 2);
-          ctx.fill();
+          if (zoom >= 5.5) {
+            ctx.fillStyle = "rgba(245, 158, 11, 0.9)";
+            ctx.beginPath();
+            ctx.arc(cx, fcy, fs * 0.45, 0, Math.PI * 2);
+            ctx.fill();
 
-          ctx.fillStyle = "#fffbeb";
-          ctx.beginPath();
-          ctx.arc(cx, fcy, fs * 0.22, 0, Math.PI * 2);
-          ctx.fill();
+            ctx.fillStyle = "#fffbeb";
+            ctx.beginPath();
+            ctx.arc(cx, fcy, fs * 0.22, 0, Math.PI * 2);
+            ctx.fill();
 
-          const smokePhase = ((now * 0.003 + x * 0.7 + y * 1.3) % 1);
-          const smIdx = Math.min(SMOKE_STEPS - 1, Math.max(0, (smokePhase * SMOKE_STEPS) | 0));
-          ctx.fillStyle = TD_SMOKE_FILLS[smIdx];
-          ctx.beginPath();
-          ctx.arc(cx + Math.sin(now * 0.005 + x) * 2, cy - fs * 0.7 - smokePhase * 10, 2 + smokePhase * 4, 0, Math.PI * 2);
-          ctx.fill();
+            const smokePhase = ((now * 0.003 + x * 0.7 + y * 1.3) % 1);
+            const smIdx = Math.min(SMOKE_STEPS - 1, Math.max(0, (smokePhase * SMOKE_STEPS) | 0));
+            ctx.fillStyle = TD_SMOKE_FILLS[smIdx];
+            ctx.beginPath();
+            ctx.arc(cx + Math.sin(now * 0.005 + x) * 2, cy - fs * 0.7 - smokePhase * 10, 2 + smokePhase * 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
     }
@@ -240,7 +246,7 @@ export function render2DScene(r) {
       render25DResource(r, res, screenBuf, 20);
     }
   }
-  if (r.simulation.groundItems) {
+  if (zoom >= 5.5 && r.simulation.groundItems) {
     const giList = r.simulation.groundItems;
     for (let i = 0; i < giList.length; i++) {
       const it = giList[i];
@@ -344,6 +350,7 @@ export function render2DScene(r) {
   renderSpectralSpirits(r);
   renderDiplomacyLines(r);
   renderSettlementTerritories(r);
+  renderMapLensOverlay(r);
   renderSkullMonuments(r, startX, endX, startY, endY);
   renderWarbandMarkers(r);
   renderCombatEffects(r);

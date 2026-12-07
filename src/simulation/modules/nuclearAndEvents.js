@@ -83,28 +83,35 @@ export function updateResources(sim) {
 }
 
 export function maintainWorldResources(sim) {
+  let foodCount = 0;
+  let woodCount = 0;
+  let oreCount = 0;
+
   if (sim.clock.tick % 300 === 0 && sim.resources.length > 0) {
     let rw = 0;
     for (let i = 0; i < sim.resources.length; i++) {
       const r = sim.resources[i];
       if (!r.destroyed) {
         sim.resources[rw++] = r;
+        if (!r.depleted && r.amount > 0) {
+          if (r.resourceType === "food") foodCount++;
+          else if (r.resourceType === "wood") woodCount++;
+          else if (r.resourceType === "ore") oreCount++;
+        }
       } else {
         sim.world.entityRegistry?.delete(r.id);
       }
     }
     sim.resources.length = rw;
-  }
-
-  let foodCount = 0;
-  let woodCount = 0;
-  let oreCount = 0;
-
-  for (const r of sim.resources) {
-    if (r.destroyed || r.depleted || r.amount <= 0) continue;
-    if (r.resourceType === "food") foodCount++;
-    else if (r.resourceType === "wood") woodCount++;
-    else if (r.resourceType === "ore") oreCount++;
+  } else {
+    const resList = sim.resources;
+    for (let i = 0, len = resList.length; i < len; i++) {
+      const r = resList[i];
+      if (r.destroyed || r.depleted || r.amount <= 0) continue;
+      if (r.resourceType === "food") foodCount++;
+      else if (r.resourceType === "wood") woodCount++;
+      else if (r.resourceType === "ore") oreCount++;
+    }
   }
 
   const season = sim.clock.getSeason();
@@ -186,14 +193,12 @@ export function updateBuildings(sim) {
   const fertility = WorldState.seasonFertility(season);
   const settlements = sim.settlementSystem?.settlements;
 
-  const windmillPowerBySettlement = new Map();
-  if (settlements) {
-    for (const sId of settlements.keys()) {
-      windmillPowerBySettlement.set(sId, getSettlementBuildingBonus(sim, sId, "windmill").power);
-    }
-  }
+  const windmillPowerBySettlement = sim._windmillPowerCache || (sim._windmillPowerCache = new Map());
+  windmillPowerBySettlement.clear();
 
-  for (const building of sim.buildings) {
+  const bList = sim.buildings;
+  for (let bi = 0, bLen = bList.length; bi < bLen; bi++) {
+    const building = bList[bi];
     if (!building) continue;
     if (typeof building.update === "function") building.update();
     if (!building.complete || building.isRuined) continue;
@@ -207,7 +212,14 @@ export function updateBuildings(sim) {
         ? (lvl >= 3 ? 110 : lvl === 2 ? 150 : 200)
         : (lvl >= 3 ? 30 : lvl === 2 ? 40 : 50);
       if (tick % farmInterval === 0) {
-        const wmPower = building.settlementId != null ? (windmillPowerBySettlement.get(building.settlementId) || 0) : 0;
+        let wmPower = 0;
+        if (building.settlementId != null) {
+          wmPower = windmillPowerBySettlement.get(building.settlementId);
+          if (wmPower === undefined) {
+            wmPower = getSettlementBuildingBonus(sim, building.settlementId, "windmill").power;
+            windmillPowerBySettlement.set(building.settlementId, wmPower);
+          }
+        }
         const cropCap = (lvl >= 2 || wmPower > 0) ? 4 : 3;
         let nearFood = 0;
         const nearRes = sim.world._getScanBuckets

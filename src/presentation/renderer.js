@@ -29,6 +29,7 @@ import {
   hexToRgba,
   renderSettlementTerritories,
   renderDiplomacyLines,
+  renderMapLensOverlay,
   renderWarbandMarkers,
   renderSkullMonuments,
   renderCombatEffects,
@@ -73,6 +74,7 @@ export class CanvasRenderer {
     this.followAgentId = null;
     this.hudTopOffset = 12;
     this._battleCycleIdx = 0;
+    this.mapOverlayMode = "standard";
 
     // Clouds drifting across the sky
     this.clouds = [];
@@ -153,6 +155,18 @@ export class CanvasRenderer {
     if (!this._shakeEnabled) return;
     const clamped = Math.max(0, Math.min(1, intensity));
     this._shakeTrauma = Math.min(1, this._shakeTrauma + clamped);
+  }
+
+  setMapOverlayMode(mode = "standard") {
+    this.mapOverlayMode = mode;
+    return this.mapOverlayMode;
+  }
+
+  cycleMapOverlayMode() {
+    const modes = ["standard", "diplomacy", "epochs", "trade_naval"];
+    const idx = modes.indexOf(this.mapOverlayMode || "standard");
+    this.mapOverlayMode = modes[(idx + 1) % modes.length];
+    return this.mapOverlayMode;
   }
 
   setFrameTiming(tickAlpha, frameDtMs, speed) {
@@ -556,6 +570,46 @@ export class CanvasRenderer {
       }
     }
 
+    if (sim.navalSystem?.vessels?.length > 0) {
+      let bestVessel = null;
+      let bestVDist = 1.85;
+      const vessels = sim.navalSystem.vessels;
+      for (let i = 0; i < vessels.length; i++) {
+        const v = vessels[i];
+        if (!v) continue;
+        const d = Math.hypot((v.x ?? 0) - wx, (v.y ?? 0) - wy);
+        if (d < bestVDist) {
+          bestVDist = d;
+          bestVessel = v;
+        }
+      }
+      if (bestVessel) {
+        const st = bestVessel.settlementId ? sim.settlementSystem?.settlements?.get(bestVessel.settlementId) : null;
+        const kindLabel = bestVessel.kind === "warship"
+          ? `${bestVessel.vesselClass || "Warship"}`
+          : bestVessel.kind === "barge"
+            ? "Trade Barge"
+            : bestVessel.kind === "raid"
+              ? "Amphibious Longboat"
+              : "Fishing Boat";
+        const cargoMeta = bestVessel.kind === "warship"
+          ? `HP ${Math.round(bestVessel.hp ?? 100)}/${Math.round(bestVessel.maxHp ?? 100)} · ${bestVessel.kills || 0} sunk · ${bestVessel.state || "patrolling"}`
+          : bestVessel.cargo?.amount > 0
+            ? `Cargo: ${bestVessel.cargo.amount} ${bestVessel.cargo.resource} · ${bestVessel.state || "sailing"}`
+            : `State: ${bestVessel.state || "sailing"}`;
+        emitHoverPreview({
+          kind: "vessel",
+          title: bestVessel.name || kindLabel,
+          subtitle: `${kindLabel}${st ? ` · ${st.name}` : ""}`,
+          meta: cargoMeta,
+          badgeColor: bestVessel.bannerColor || "#38bdf8",
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        return;
+      }
+    }
+
     if (bestBuilding) {
       const st = bestBuilding.settlementId ? sim.settlementSystem?.settlements?.get(bestBuilding.settlementId) : null;
       const bType = bestBuilding.levelTitle || String(bestBuilding.buildingType || "Building").replace(/_/g, " ");
@@ -950,6 +1004,7 @@ export class CanvasRenderer {
     render25DRoadsAndBridges(this, minX, maxX, minY, maxY);
     renderSettlementTerritories(this);
     renderDiplomacyLines(this);
+    renderMapLensOverlay(this);
     this.render25DDepthSortedEntities(minX, maxX, minY, maxY);
   }
 
@@ -957,6 +1012,7 @@ export class CanvasRenderer {
     this._poolIndex = 0;
     this._renderList.length = 0;
     const list = this._renderList;
+    const zoom = this.camera.zoom;
 
     const resources = this.simulation.resources;
     if (resources) {
@@ -970,14 +1026,16 @@ export class CanvasRenderer {
       }
     }
 
-    const loot = this.simulation.groundItems;
-    if (loot && loot.length > 0) {
-      const lLen = loot.length;
-      for (let i = 0; i < lLen; i++) {
-        const it = loot[i];
-        if (it.destroyed || it.total() <= 0) continue;
-        if (it.x >= minX - 1 && it.x <= maxX + 1 && it.y >= minY - 1 && it.y <= maxY + 1) {
-          list.push(this.getRenderItem("ground_item", it, it.x, it.y, it.x + it.y - 0.02));
+    if (zoom >= 5.5) {
+      const loot = this.simulation.groundItems;
+      if (loot && loot.length > 0) {
+        const lLen = loot.length;
+        for (let i = 0; i < lLen; i++) {
+          const it = loot[i];
+          if (it.destroyed || it.total() <= 0) continue;
+          if (it.x >= minX - 1 && it.x <= maxX + 1 && it.y >= minY - 1 && it.y <= maxY + 1) {
+            list.push(this.getRenderItem("ground_item", it, it.x, it.y, it.x + it.y - 0.02));
+          }
         }
       }
     }
@@ -1105,11 +1163,19 @@ export class CanvasRenderer {
     list.sort((a, b) => a.depth - b.depth);
 
     const len = list.length;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const padX = Math.max(48, zoom * 3.5);
+    const padTop = Math.max(64, zoom * 4.5);
+    const padBtm = Math.max(96, zoom * 6.5);
     const screen = this._renderScreenBuf || (this._renderScreenBuf = { x: 0, y: 0 });
     for (let i = 0; i < len; i++) {
       const item = list[i];
       const elev = this.getInterpolatedElevation(item.x, item.y);
       this.worldToScreenFast(item.x, item.y, elev, screen);
+      if (screen.x < -padX || screen.x > cw + padX || screen.y < -padTop || screen.y > ch + padBtm) {
+        continue;
+      }
 
       switch (item.kind) {
         case "resource":
@@ -1154,6 +1220,13 @@ export class CanvasRenderer {
       if (!wb.active) continue;
       if (wb.state === "engaging" || wb.state === "sieging" || wb.state === "clashing") {
         targets.push({ x: wb.x, y: wb.y, label: `${wb.settlementName || "Warband"} (${wb.state})` });
+      }
+    }
+    const vessels = sim.navalSystem?.vessels || [];
+    for (let i = 0; i < vessels.length; i++) {
+      const v = vessels[i];
+      if (v && v.kind === "warship" && (v.state === "engaging" || v.state === "bombarding")) {
+        targets.push({ x: v.x, y: v.y, label: `${v.name || "Warship"} (${v.state})` });
       }
     }
     if (targets.length === 0 && sim.diplomacySystem?.activeWars) {

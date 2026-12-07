@@ -77,7 +77,7 @@ export function updateCityEvents(sim) {
     const activeWonder = sim.civilizationAgeSystem?.getWonderState?.(s.id);
     const govData = sim.governanceSystem?.getSettlementGovernance?.(s.id);
     const unrest = govData?.unrest || 0;
-    const globalCap = sim.maxAgents ?? 360;
+    const globalCap = sim.maxAgents ?? 420;
 
     // Build condition-aware pool of eligible civic events
     const candidates = [];

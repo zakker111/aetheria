@@ -242,6 +242,16 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
         }
       }
 
+      const vessels = simulation.navalSystem?.vessels;
+      if (Array.isArray(vessels) && vessels.length > 0) {
+        for (let i = 0; i < vessels.length; i++) {
+          const v = vessels[i];
+          if (!v || (v.kind !== 'warship' && v.kind !== 'raid')) continue;
+          ctx.fillStyle = v.kind === 'warship' ? '#38bdf8' : '#fb923c';
+          ctx.fillRect(v.x * scaleX - 1.5, v.y * scaleY - 1.5, 3, 3);
+        }
+      }
+
       if (cam) {
         const zoom = cam.zoom || 12;
         const viewW = (window.innerWidth / zoom) * scaleX;

@@ -2,6 +2,9 @@
 
 const TERRAIN_CHUNK_SIZE = 16;
 const MAX_TERRAIN_CACHE_BYTES = 64 * 1024 * 1024; // 64 MB LRU budget
+// Discrete zoom mip-tiers eliminate continuous zoom cache-key thrashing while
+// keeping hardware drawImage upscaling crisp up to zoom 36.
+const TERRAIN_MIP_ZOOMS = [4, 6, 9, 13.5, 20, 30];
 
 const SHIMMER_STEPS = 8;
 const OCEAN_CHANNEL_FILLS = Array.from({ length: SHIMMER_STEPS }, (_, i) => {
@@ -60,7 +63,15 @@ const _stillStrokeBufs = Array.from({ length: SHIMMER_STEPS }, () => []);
 const _riverFillBufs = Array.from({ length: SHIMMER_STEPS }, () => []);
 const _riverStrokeBuf = [];
 
-function flushQuadBatch(ctx, buf, fillStyle) {
+const _scorchFillBufs = Array.from({ length: HAZARD_STEPS }, () => []);
+const _radFillBufs = Array.from({ length: HAZARD_STEPS }, () => []);
+const _bridgeFillBuf = [];
+const _bridgeRailLineBuf = [];
+const _stoneRoadFillBuf = [];
+const _dirtRoadHeavyFillBuf = [];
+const _dirtRoadLightFillBuf = [];
+
+function flushQuadBatch(ctx, buf, fillStyle, keep = false) {
   const len = buf.length;
   if (len === 0) return;
   ctx.fillStyle = fillStyle;
@@ -73,6 +84,23 @@ function flushQuadBatch(ctx, buf, fillStyle) {
     ctx.closePath();
   }
   ctx.fill();
+  if (!keep) buf.length = 0;
+}
+
+function flushQuadStrokeBatch(ctx, buf, strokeStyle, lineWidth) {
+  const len = buf.length;
+  if (len === 0) return;
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  for (let i = 0; i < len; i += 8) {
+    ctx.moveTo(buf[i], buf[i + 1]);
+    ctx.lineTo(buf[i + 2], buf[i + 3]);
+    ctx.lineTo(buf[i + 4], buf[i + 5]);
+    ctx.lineTo(buf[i + 6], buf[i + 7]);
+    ctx.closePath();
+  }
+  ctx.stroke();
   buf.length = 0;
 }
 
@@ -101,8 +129,9 @@ export function renderSkyAndBackdrop(r) {
   const time = r.simulation?.clock?.getTime() || { hours: 12 };
   const h = time.hours;
   const qH = Math.round(h * 20);
+  const cH = r.canvas.height;
   let skyCache = r._skyCache;
-  if (!skyCache || skyCache.qH !== qH) {
+  if (!skyCache || skyCache.qH !== qH || skyCache.ctx !== r.ctx || skyCache.height !== cH) {
     let k = 0;
     while (k < SKY_PALETTES.length - 1 && h >= SKY_PALETTES[k + 1].h) {
       k++;
@@ -113,19 +142,25 @@ export function renderSkyAndBackdrop(r) {
     const rawT = span > 0 ? (h - p1.h) / span : 0;
     const t = rawT * rawT * (3 - 2 * rawT); // Smoothstep curve
 
+    const topColor = lerpColor(p1.top, p2.top, t);
+    const btmColor = lerpColor(p1.btm, p2.btm, t);
+    const grad = r.ctx.createLinearGradient(0, 0, 0, cH);
+    grad.addColorStop(0, topColor);
+    grad.addColorStop(1, btmColor);
+
     skyCache = {
       qH,
-      topColor: lerpColor(p1.top, p2.top, t),
-      btmColor: lerpColor(p1.btm, p2.btm, t),
+      ctx: r.ctx,
+      height: cH,
+      topColor,
+      btmColor,
+      grad,
     };
     r._skyCache = skyCache;
   }
 
-  const grad = r.ctx.createLinearGradient(0, 0, 0, r.canvas.height);
-  grad.addColorStop(0, skyCache.topColor);
-  grad.addColorStop(1, skyCache.btmColor);
-  r.ctx.fillStyle = grad;
-  r.ctx.fillRect(0, 0, r.canvas.width, r.canvas.height);
+  r.ctx.fillStyle = skyCache.grad;
+  r.ctx.fillRect(0, 0, r.canvas.width, cH);
 }
 
 /**
@@ -440,9 +475,13 @@ export function render25DTerrain(r, minX, maxX, minY, maxY) {
   const camY = r.camera.y;
 
   const targetZoom = r.camera.targetZoom ?? zoom;
-  const isZooming = Math.abs(targetZoom - zoom) > 0.02;
-  const zKey = Math.max(4, Math.round(zoom * 4));
-  const cacheZoom = zKey * 0.25;
+  const isZooming = Math.abs(targetZoom - zoom) > 0.04;
+  let mipIdx = 0;
+  while (mipIdx < TERRAIN_MIP_ZOOMS.length - 1 && zoom > TERRAIN_MIP_ZOOMS[mipIdx]) {
+    mipIdx++;
+  }
+  const zKey = mipIdx + 1;
+  const cacheZoom = TERRAIN_MIP_ZOOMS[mipIdx];
 
   const minCX = Math.max(0, minX >> 4);
   const maxCX = Math.min((w - 1) >> 4, maxX >> 4);
@@ -451,6 +490,11 @@ export function render25DTerrain(r, minX, maxX, minY, maxY) {
 
   const minChunkD = minCX + minCY;
   const maxChunkD = maxCX + maxCY;
+
+  // Time-slice new terrain chunk bakes so wheel zooming or wide pans never drop
+  // dozens of synchronous 256-tile chunk renders into a single frame.
+  let chunksBuiltThisFrame = 0;
+  const maxBakesWithFallback = isZooming ? 2 : 4;
 
   for (let cd = minChunkD; cd <= maxChunkD; cd++) {
     const startCX = Math.max(minCX, cd - maxCY);
@@ -481,11 +525,14 @@ export function render25DTerrain(r, minX, maxX, minY, maxY) {
         // Refresh MRU position
         r._terrainChunks.delete(exactKey);
         r._terrainChunks.set(exactKey, chunk);
-      } else if (isZooming && r._terrainChunksLatest) {
-        chunk = r._terrainChunksLatest.get(chunkId) || null;
-      }
-      if (!chunk) {
-        chunk = buildTerrainChunk(r, cx, cy, cacheZoom, zKey);
+      } else {
+        const fallback = r._terrainChunksLatest ? r._terrainChunksLatest.get(chunkId) : null;
+        if (fallback && (isZooming || chunksBuiltThisFrame >= maxBakesWithFallback)) {
+          chunk = fallback;
+        } else {
+          chunk = buildTerrainChunk(r, cx, cy, cacheZoom, zKey);
+          chunksBuiltThisFrame++;
+        }
       }
 
       const scale = zoom / chunk.zoom;
@@ -657,6 +704,8 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
 
   const centerX = r.canvas.width * 0.5;
   const centerY = r.canvas.height * 0.5;
+  const canvasW = r.canvas.width;
+  const canvasH = r.canvas.height;
   const tileW = zoom * 2.8;
   const halfW = tileW * 0.5;
   const halfH = halfW * r.camera.tilt;
@@ -664,6 +713,8 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
   const hFactor = zoom * r.camera.heightScale * 0.22;
   const camX = r.camera.x;
   const camY = r.camera.y;
+  const drawDetailStrokes = zoom >= 6;
+  const drawFireGlow = zoom >= 5.5;
 
   for (let y = minY; y <= maxY; y++) {
     const rowBase = y * w;
@@ -690,16 +741,13 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
       const pWx = pNx - halfW;
       const pWy = pEy;
 
+      if (pEx < -20 || pWx > canvasW + 20 || pSy < -20 || pNy > canvasH + 20) {
+        continue;
+      }
+
       if (scorchVal > 0) {
         const sIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, ((scorchVal / 255) * (HAZARD_STEPS - 1)) | 0));
-        ctx.fillStyle = SCORCH_FILLS[sIdx];
-        ctx.beginPath();
-        ctx.moveTo(pNx, pNy);
-        ctx.lineTo(pEx, pEy);
-        ctx.lineTo(pSx, pSy);
-        ctx.lineTo(pWx, pWy);
-        ctx.closePath();
-        ctx.fill();
+        _scorchFillBufs[sIdx].push(pNx, pNy, pEx, pEy, pSx, pSy, pWx, pWy);
       }
 
       if (craterVal > 0) {
@@ -712,26 +760,22 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = "rgba(87, 83, 78, 0.75)";
-        ctx.lineWidth = Math.max(1, zoom * 0.08);
-        ctx.beginPath();
-        ctx.ellipse(cx, cy - 0.5, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        if (drawDetailStrokes) {
+          ctx.strokeStyle = "rgba(87, 83, 78, 0.75)";
+          ctx.lineWidth = Math.max(1, zoom * 0.08);
+          ctx.beginPath();
+          ctx.ellipse(cx, cy - 0.5, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
       if (radVal > 0) {
         const radStrength = radVal >= 255 ? 1 : radVal / 255;
-        const pulse = 0.75 + 0.25 * Math.sin(radPhase + x * 0.9 + y * 1.1);
+        const radLutIdx = (((radPhase + x * 0.9 + y * 1.1) * WATER_LUT_SCALE) | 0) & 255;
+        const pulse = 0.75 + 0.25 * WATER_SIN_LUT[radLutIdx];
         const norm = Math.min(1, radStrength * pulse);
         const rIdx = Math.min(HAZARD_STEPS - 1, Math.max(0, (norm * (HAZARD_STEPS - 1)) | 0));
-        ctx.fillStyle = RAD_FILLS[rIdx];
-        ctx.beginPath();
-        ctx.moveTo(pNx, pNy);
-        ctx.lineTo(pEx, pEy);
-        ctx.lineTo(pSx, pSy);
-        ctx.lineTo(pWx, pWy);
-        ctx.closePath();
-        ctx.fill();
+        _radFillBufs[rIdx].push(pNx, pNy, pEx, pEy, pSx, pSy, pWx, pWy);
       }
 
       if (isBridge) {
@@ -739,29 +783,9 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
         const bNy = pNy - lift;
         const bEy = pEy - lift;
         const bSy = pSy - lift;
-
-        ctx.fillStyle = "#854d0e";
-        ctx.beginPath();
-        ctx.moveTo(pNx, bNy);
-        ctx.lineTo(pEx, bEy);
-        ctx.lineTo(pSx, bSy);
-        ctx.lineTo(pWx, bEy);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.strokeStyle = "#451a03";
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        if (zoom >= 6) {
-          ctx.strokeStyle = "#a16207";
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(pWx, bEy - 3);
-          ctx.lineTo(pSx, bSy - 3);
-          ctx.moveTo(pNx, bNy - 3);
-          ctx.lineTo(pEx, bEy - 3);
-          ctx.stroke();
+        _bridgeFillBuf.push(pNx, bNy, pEx, bEy, pSx, bSy, pWx, bEy);
+        if (drawDetailStrokes) {
+          _bridgeRailLineBuf.push(pWx, bEy - 3, pSx, bSy - 3, pNx, bNy - 3, pEx, bEy - 3);
         }
       } else if (isRoad) {
         if (roadTier >= 2) {
@@ -769,66 +793,78 @@ export function render25DRoadsAndBridges(r, minX, maxX, minY, maxY) {
           const rSy = pNy + 1.84 * halfH;
           const rEx = pNx + 0.84 * halfW;
           const rWx = pNx - 0.84 * halfW;
-
-          ctx.fillStyle = "rgba(148, 163, 184, 0.9)";
-          ctx.beginPath();
-          ctx.moveTo(pNx, rNy);
-          ctx.lineTo(rEx, pEy);
-          ctx.lineTo(pSx, rSy);
-          ctx.lineTo(rWx, pEy);
-          ctx.closePath();
-          ctx.fill();
-
-          if (zoom >= 6) {
-            ctx.strokeStyle = "rgba(226, 232, 240, 0.55)";
-            ctx.lineWidth = 1;
-            ctx.stroke();
-          }
+          _stoneRoadFillBuf.push(pNx, rNy, rEx, pEy, pSx, rSy, rWx, pEy);
         } else {
           const rNy = pNy + 0.30 * halfH;
           const rSy = pNy + 1.70 * halfH;
           const rEx = pNx + 0.70 * halfW;
           const rWx = pNx - 0.70 * halfW;
-
           const traffic = footTraffic ? footTraffic[idx] : 0;
-          ctx.fillStyle = traffic >= 15 ? "rgba(180, 160, 130, 0.82)" : "rgba(195, 180, 155, 0.65)";
-          ctx.beginPath();
-          ctx.moveTo(pNx, rNy);
-          ctx.lineTo(rEx, pEy);
-          ctx.lineTo(pSx, rSy);
-          ctx.lineTo(rWx, pEy);
-          ctx.closePath();
-          ctx.fill();
+          if (traffic >= 15) {
+            _dirtRoadHeavyFillBuf.push(pNx, rNy, rEx, pEy, pSx, rSy, rWx, pEy);
+          } else {
+            _dirtRoadLightFillBuf.push(pNx, rNy, rEx, pEy, pSx, rSy, rWx, pEy);
+          }
         }
       }
 
       if (fireVal > 0) {
-        const flicker = 0.6 + 0.4 * Math.sin(firePhase + x * 3.1 + y * 4.7);
+        const fireLutIdx = (((firePhase + x * 3.1 + y * 4.7) * WATER_LUT_SCALE) | 0) & 255;
+        const flicker = 0.6 + 0.4 * WATER_SIN_LUT[fireLutIdx];
         const fs = Math.max(4, zoom * 0.9 * flicker);
         const fx = pNx;
         const fy = pEy;
-
-        ctx.fillStyle = "rgba(40, 10, 0, 0.65)";
-        ctx.beginPath();
-        ctx.ellipse(fx, fy, fs * 0.6, fs * 0.3, 0, 0, Math.PI * 2);
-        ctx.fill();
-
         const cy = fy - fs * 0.5;
-        ctx.fillStyle = "rgba(220, 38, 38, 0.38)";
-        ctx.beginPath();
-        ctx.arc(fx, cy, fs * 0.85, 0, Math.PI * 2);
-        ctx.fill();
+
+        if (drawFireGlow) {
+          ctx.fillStyle = "rgba(40, 10, 0, 0.65)";
+          ctx.beginPath();
+          ctx.ellipse(fx, fy, fs * 0.6, fs * 0.3, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "rgba(220, 38, 38, 0.38)";
+          ctx.beginPath();
+          ctx.arc(fx, cy, fs * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         ctx.fillStyle = "rgba(249, 115, 22, 0.82)";
         ctx.beginPath();
         ctx.arc(fx, cy, fs * 0.55, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = "rgba(255, 240, 120, 0.95)";
-        ctx.beginPath();
-        ctx.arc(fx, cy, fs * 0.28, 0, Math.PI * 2);
-        ctx.fill();
+        if (drawFireGlow) {
+          ctx.fillStyle = "rgba(255, 240, 120, 0.95)";
+          ctx.beginPath();
+          ctx.arc(fx, cy, fs * 0.28, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
+    }
+  }
+
+  for (let i = 0; i < HAZARD_STEPS; i++) {
+    flushQuadBatch(ctx, _scorchFillBufs[i], SCORCH_FILLS[i]);
+    flushQuadBatch(ctx, _radFillBufs[i], RAD_FILLS[i]);
+  }
+
+  flushQuadBatch(ctx, _dirtRoadLightFillBuf, "rgba(195, 180, 155, 0.65)");
+  flushQuadBatch(ctx, _dirtRoadHeavyFillBuf, "rgba(180, 160, 130, 0.82)");
+
+  if (_stoneRoadFillBuf.length > 0) {
+    flushQuadBatch(ctx, _stoneRoadFillBuf, "rgba(148, 163, 184, 0.9)", drawDetailStrokes);
+    if (drawDetailStrokes) {
+      flushQuadStrokeBatch(ctx, _stoneRoadFillBuf, "rgba(226, 232, 240, 0.55)", 1);
+    }
+  }
+
+  if (_bridgeFillBuf.length > 0) {
+    flushQuadBatch(ctx, _bridgeFillBuf, "#854d0e", true);
+    flushQuadStrokeBatch(ctx, _bridgeFillBuf, "#451a03", 1);
+    if (drawDetailStrokes) {
+      flushLineBatch(ctx, _bridgeRailLineBuf, "#a16207", 1.5);
+    } else {
+      _bridgeRailLineBuf.length = 0;
     }
   }
 }

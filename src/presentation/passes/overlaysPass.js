@@ -24,6 +24,9 @@ export function renderSettlementTerritories(r) {
   const ctx = r.ctx;
   const is25D = r.camera.is25D;
   const radScale = is25D ? r.camera.zoom * 1.4 : r.camera.zoom;
+  const screen = r._pTmp;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
 
   ctx.save();
   ctx.lineWidth = 1.5;
@@ -34,8 +37,12 @@ export function renderSettlementTerritories(r) {
 
   for (const s of settlements.values()) {
     if (!s.center) continue;
-    const screen = r.worldToScreen(s.center.x, s.center.y);
+    r.worldToScreenFast(s.center.x, s.center.y, null, screen);
     const rad = (s.radius || 8) * radScale;
+    const cullPad = rad + 90;
+    if (screen.x < -cullPad || screen.x > cw + cullPad || screen.y < -cullPad || screen.y > ch + cullPad) {
+      continue;
+    }
 
     const isRuined = Boolean(s.ruined || s.tier === "Ruins" || s.status === "ruined");
     const isGoldenAge = !isRuined && (s.culture?.goldenAgeUntil || 0) >= tickNow && (s.culture?.goldenAgeUntil || 0) > 0;
@@ -91,6 +98,8 @@ export function renderDiplomacyLines(r) {
   if (!relations || relations.size === 0) return;
 
   const ctx = r.ctx;
+  const p1 = r._pN;
+  const p2 = r._pE;
   let saved = false;
   for (const rel of relations.values()) {
     if (rel.status === "peace" && rel.score < 80) continue;
@@ -103,8 +112,8 @@ export function renderDiplomacyLines(r) {
       ctx.setLineDash([8, 6]);
       saved = true;
     }
-    const p1 = r.worldToScreen(s1.center.x, s1.center.y);
-    const p2 = r.worldToScreen(s2.center.x, s2.center.y);
+    r.worldToScreenFast(s1.center.x, s1.center.y, null, p1);
+    r.worldToScreenFast(s2.center.x, s2.center.y, null, p2);
 
     ctx.strokeStyle = rel.status === "war" ? "#ef4444" : "#22c55e";
     ctx.lineWidth = rel.status === "war" ? 2.5 : 1.5;
@@ -116,21 +125,216 @@ export function renderDiplomacyLines(r) {
   if (saved) ctx.restore();
 }
 
+export function renderMapLensOverlay(r) {
+  const mode = r.mapOverlayMode || "standard";
+  if (mode === "standard") return;
+
+  const sim = r.simulation;
+  const settlements = sim?.settlementSystem?.settlements;
+  if (!sim || !settlements) return;
+
+  const ctx = r.ctx;
+  const is25D = r.camera.is25D;
+  const radScale = is25D ? r.camera.zoom * 1.4 : r.camera.zoom;
+  const zoom = r.camera.zoom;
+
+  ctx.save();
+
+  if (mode === "diplomacy") {
+    // Translucent faction influence zones
+    for (const s of settlements.values()) {
+      if (!s?.center || s.ruined) continue;
+      const p = r.worldToScreen(s.center.x, s.center.y);
+      const rad = (s.radius || 8) * radScale;
+      ctx.fillStyle = hexToRgba(s.factionColor || "#38bdf8", 0.16);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Diplomatic network chords (war / alliance / tension)
+    const relations = sim.diplomacySystem?.relations;
+    if (relations && relations.size > 0) {
+      ctx.font = "bold 10px sans-serif";
+      ctx.textAlign = "center";
+      for (const rel of relations.values()) {
+        const s1 = settlements.get(rel.settlementA);
+        const s2 = settlements.get(rel.settlementB);
+        if (!s1?.center || !s2?.center || s1.ruined || s2.ruined) continue;
+        const p1 = r.worldToScreen(s1.center.x, s1.center.y);
+        const p2 = r.worldToScreen(s2.center.x, s2.center.y);
+        const midX = (p1.x + p2.x) * 0.5;
+        const midY = (p1.y + p2.y) * 0.5;
+
+        if (rel.status === "war") {
+          ctx.strokeStyle = "rgba(239, 68, 68, 0.88)";
+          ctx.lineWidth = 3.2;
+          ctx.setLineDash([10, 5]);
+        } else if (rel.status === "alliance") {
+          ctx.strokeStyle = "rgba(34, 197, 94, 0.85)";
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([]);
+        } else if (rel.status === "tension" || rel.score < 42) {
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.65)";
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([4, 4]);
+        } else {
+          continue;
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        const tag = rel.status === "war" ? "⚔️ WAR" : rel.status === "alliance" ? "🤝 ALLY" : "⚠️ TENSE";
+        const tw = ctx.measureText(tag).width + 10;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.fillRect(midX - tw * 0.5, midY - 9, tw, 16);
+        ctx.fillStyle = rel.status === "war" ? "#fca5a5" : rel.status === "alliance" ? "#86efac" : "#fde68a";
+        ctx.fillText(tag, midX, midY + 3);
+      }
+    }
+  } else if (mode === "epochs") {
+    const ageSys = sim.civilizationAgeSystem;
+    ctx.font = "bold 10.5px sans-serif";
+    ctx.textAlign = "center";
+
+    for (const s of settlements.values()) {
+      if (!s?.center || s.ruined) continue;
+      const age = ageSys?.getSettlementAgeSummary?.(s.id) || ageSys?.getSettlementAge?.(s.id);
+      const col = age?.color || "#fbbf24";
+      const p = r.worldToScreen(s.center.x, s.center.y);
+      const rad = (s.radius || 8) * radScale;
+
+      ctx.fillStyle = hexToRgba(col, 0.18);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const eraLabel = age
+        ? `${age.icon || "⏳"} Epoch ${age.id ?? age.ageId ?? 1} · ${age.name}${age.scholarFocus ? " 📚" : ""}`
+        : "🪨 Epoch 1 · Stone Age";
+      const tw = ctx.measureText(eraLabel).width + 14;
+      const boxY = p.y + Math.min(26, rad * 0.35);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+      ctx.fillRect(p.x - tw * 0.5, boxY, tw, 18);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(p.x - tw * 0.5, boxY, tw, 18);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(eraLabel, p.x, boxY + 13);
+    }
+  } else if (mode === "trade_naval") {
+    // 1. Trade routes (land caravans in amber, river/sea barges in cyan)
+    const routes = sim.tradeSystem?.tradeRoutes || [];
+    ctx.font = "bold 9.5px sans-serif";
+    ctx.textAlign = "center";
+    for (let i = 0; i < routes.length; i++) {
+      const route = routes[i];
+      if (!route?.active) continue;
+      const s1 = settlements.get(route.from);
+      const s2 = settlements.get(route.to);
+      if (!s1?.center || !s2?.center || s1.ruined || s2.ruined) continue;
+      const p1 = r.worldToScreen(s1.center.x, s1.center.y);
+      const p2 = r.worldToScreen(s2.center.x, s2.center.y);
+      const isSea = route.transportMode === "barge";
+
+      ctx.strokeStyle = isSea ? "rgba(34, 211, 238, 0.85)" : "rgba(251, 191, 36, 0.78)";
+      ctx.lineWidth = isSea ? 2.5 : 2.0;
+      ctx.setLineDash(isSea ? [9, 5] : [4, 5]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+
+      const midX = (p1.x + p2.x) * 0.5;
+      const midY = (p1.y + p2.y) * 0.5;
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+      ctx.fillRect(midX - 24, midY - 8, 48, 15);
+      ctx.fillStyle = isSea ? "#67e8f9" : "#fde68a";
+      ctx.fillText(isSea ? "⛴️ SEA" : "🐪 LAND", midX, midY + 3);
+    }
+
+    // 2. Active docks halo
+    const buildings = sim.buildings || [];
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (!b || b.isRuined || b.buildingType !== "dock") continue;
+      const dp = r.worldToScreen(b.x, b.y);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(dp.x, dp.y, Math.max(8, zoom * 0.75), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 3. Naval vessel vectors (patrol / warship target / barge cargo tags)
+    const vessels = sim.navalSystem?.vessels || [];
+    for (let i = 0; i < vessels.length; i++) {
+      const v = vessels[i];
+      if (!v) continue;
+      const vp = r.worldToScreen(v.x, v.y, 14);
+      if (v.targetX != null && v.targetY != null) {
+        const tp = r.worldToScreen(v.targetX, v.targetY, 14);
+        ctx.strokeStyle = v.kind === "warship"
+          ? (v.state === "engaging" ? "rgba(239, 68, 68, 0.85)" : "rgba(56, 189, 248, 0.55)")
+          : v.kind === "raid"
+            ? "rgba(248, 113, 113, 0.8)"
+            : "rgba(34, 211, 238, 0.4)";
+        ctx.lineWidth = v.kind === "warship" && v.state === "engaging" ? 2.0 : 1.2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(vp.x, vp.y);
+        ctx.lineTo(tp.x, tp.y);
+        ctx.stroke();
+      }
+      if (v.kind === "warship" || (v.kind === "barge" && (v.cargo?.amount || 0) > 0)) {
+        ctx.setLineDash([]);
+        const label = v.kind === "warship"
+          ? `⚓ ${v.vesselClass || "Warship"}`
+          : `📦 ${v.cargo.amount} ${v.cargo.resource}`;
+        const tw = ctx.measureText(label).width + 10;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+        ctx.fillRect(vp.x - tw * 0.5, vp.y - 26, tw, 15);
+        ctx.fillStyle = v.kind === "warship" ? "#7dd3fc" : "#fde047";
+        ctx.fillText(label, vp.x, vp.y - 15);
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
 export function renderWarbandMarkers(r) {
   const wf = r.simulation?.warfareSystem;
   if (!wf || !wf.warbands || wf.warbands.size === 0) return;
   const ctx = r.ctx;
   const zoom = r.camera.zoom;
   const tick = r.simulation.clock?.tick ?? 0;
+  const screen = r._pTmp;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
+  const detailed = zoom >= 5.5;
 
   for (const wb of wf.warbands.values()) {
     if (!wb.active || wb.state === "destroyed") continue;
     const coords = r.getEntityRenderCoords(wb);
     const cx = coords.x, cy = coords.y;
     if (cx === undefined || cy === undefined) continue;
-    const screen = r.worldToScreen(cx, cy);
-    if (cx < -4 || cy < -4 || cx > (r.world?.width || 1e9) + 4 || cy > (r.world?.height || 1e9) + 4) {
-      if (screen.x < -80 || screen.y < -80 || screen.x > r.canvas.width + 80 || screen.y > r.canvas.height + 80) continue;
+    r.worldToScreenFast(cx, cy, null, screen);
+    if (screen.x < -80 || screen.y < -80 || screen.x > cw + 80 || screen.y > ch + 80) {
+      continue;
     }
     const size = wb.markerSize || wb.soldiers.length || 1;
     const rx = Math.max(10, Math.min(46, size * 2.4)) * (zoom / 20);
@@ -152,20 +356,22 @@ export function renderWarbandMarkers(r) {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const pipCount = Math.min(size, 24);
-    const pipR = Math.max(1.2, zoom * 0.05);
-    const angleStep = (Math.PI * 2) / pipCount;
-    const baseAngle = tick * 0.002;
-    ctx.beginPath();
-    for (let i = 0; i < pipCount; i++) {
-      const ang = baseAngle + i * angleStep;
-      const px = screen.x + Math.cos(ang) * (rx - 3);
-      const py = screen.y + Math.sin(ang) * (ry - 2);
-      ctx.moveTo(px + pipR, py);
-      ctx.arc(px, py, pipR, 0, Math.PI * 2);
+    if (detailed) {
+      const pipCount = Math.min(size, 24);
+      const pipR = Math.max(1.2, zoom * 0.05);
+      const angleStep = (Math.PI * 2) / pipCount;
+      const baseAngle = tick * 0.002;
+      ctx.beginPath();
+      for (let i = 0; i < pipCount; i++) {
+        const ang = baseAngle + i * angleStep;
+        const px = screen.x + Math.cos(ang) * (rx - 3);
+        const py = screen.y + Math.sin(ang) * (ry - 2);
+        ctx.moveTo(px + pipR, py);
+        ctx.arc(px, py, pipR, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = routing ? "#94a3b8" : banner;
+      ctx.fill();
     }
-    ctx.fillStyle = routing ? "#94a3b8" : banner;
-    ctx.fill();
 
     const barW = rx * 1.6;
     const morale = Math.max(0, Math.min(100, wb.markerMorale ?? wb.morale ?? 100));
@@ -174,29 +380,34 @@ export function renderWarbandMarkers(r) {
     ctx.fillStyle = morale > 60 ? "#22c55e" : morale > 30 ? "#f59e0b" : "#ef4444";
     ctx.fillRect(screen.x - barW / 2, screen.y - ry - 12, barW * (morale / 100), 4);
 
-    ctx.font = `bold ${Math.max(9, zoom * 0.45)}px sans-serif`;
-    ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(248, 250, 252, 0.9)";
-    const eraTag = (wb.eraId || 1) >= 10 ? " 🛰️" : (wb.eraId || 1) >= 8 ? " 🚀" : (wb.eraId || 1) === 7 ? " ⚙️" : "";
-    const cargo = wb.plunderCargo ? ((wb.plunderCargo.food || 0) + (wb.plunderCargo.wood || 0) + (wb.plunderCargo.ore || 0)) : 0;
-    const lootTag = cargo > 0 ? ` 💰${cargo}` : "";
-    const raidPrefix = wb.isExternalRaid ? "🏴 " : "";
-    ctx.fillText(`${raidPrefix}${wb.settlementName || "Warband"}${eraTag} (${size})${lootTag}`, screen.x, screen.y - ry - 16);
+    if (detailed || engaging) {
+      ctx.font = `bold ${Math.max(9, zoom * 0.45)}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(248, 250, 252, 0.9)";
+      const eraTag = (wb.eraId || 1) >= 10 ? " 🛰️" : (wb.eraId || 1) >= 8 ? " 🚀" : (wb.eraId || 1) === 7 ? " ⚙️" : "";
+      const cargo = wb.plunderCargo ? ((wb.plunderCargo.food || 0) + (wb.plunderCargo.wood || 0) + (wb.plunderCargo.ore || 0)) : 0;
+      const lootTag = cargo > 0 ? ` 💰${cargo}` : "";
+      const raidPrefix = wb.isExternalRaid ? "🏴 " : "";
+      ctx.fillText(`${raidPrefix}${wb.settlementName || "Warband"}${eraTag} (${size})${lootTag}`, screen.x, screen.y - ry - 16);
+    }
 
     if (engaging) {
       const pulse = 1 + 0.15 * Math.sin(tick * 0.35);
       ctx.font = `${Math.max(14, zoom * 0.8) * pulse}px sans-serif`;
+      ctx.textAlign = "center";
       ctx.fillText(breaching ? "🧱" : "⚔️", screen.x, screen.y + 4);
 
-      for (let s = 0; s < 3; s++) {
-        const phase = ((tick * 0.05) + s * 0.33 + wb.id * 0.17) % 1;
-        const wobble = Math.sin((tick * 0.1) + s * 2.1 + wb.id) * 4;
-        const smX = screen.x + wobble + (s - 1) * rx * 0.4;
-        const smY = screen.y - ry - phase * 26;
-        ctx.beginPath();
-        ctx.arc(smX, smY, 3 + phase * 6, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(120, 120, 128, ${0.45 * (1 - phase)})`;
-        ctx.fill();
+      if (detailed) {
+        for (let s = 0; s < 3; s++) {
+          const phase = ((tick * 0.05) + s * 0.33 + wb.id * 0.17) % 1;
+          const wobble = Math.sin((tick * 0.1) + s * 2.1 + wb.id) * 4;
+          const smX = screen.x + wobble + (s - 1) * rx * 0.4;
+          const smY = screen.y - ry - phase * 26;
+          ctx.beginPath();
+          ctx.arc(smX, smY, 3 + phase * 6, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(120, 120, 128, ${0.45 * (1 - phase)})`;
+          ctx.fill();
+        }
       }
 
       ctx.beginPath();
@@ -212,6 +423,7 @@ export function renderWarbandMarkers(r) {
       ctx.fillStyle = "rgba(100, 116, 139, 0.18)";
       ctx.fill();
       ctx.font = `${Math.max(12, zoom * 0.6)}px sans-serif`;
+      ctx.textAlign = "center";
       ctx.fillText("🏳️", screen.x, screen.y + 4);
     }
 
@@ -224,12 +436,16 @@ export function renderSkullMonuments(r, minX = 0, maxX = Infinity, minY = 0, max
   if (!monuments || monuments.length === 0) return;
   const ctx = r.ctx;
   const zoom = r.camera.zoom;
+  const screen = r._pTmp;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
   ctx.save();
   for (let i = 0; i < monuments.length; i++) {
     const m = monuments[i];
     if (m.x < minX - 2 || m.x > maxX + 2 || m.y < minY - 2 || m.y > maxY + 2) continue;
     const elev = r.getInterpolatedElevation(m.x, m.y);
-    const screen = r.worldToScreen(m.x, m.y, elev);
+    r.worldToScreenFast(m.x, m.y, elev, screen);
+    if (screen.x < -36 || screen.y < -36 || screen.x > cw + 36 || screen.y > ch + 36) continue;
 
     const baseR = Math.max(3, zoom * 0.36);
     ctx.fillStyle = m.kind === "nuke" ? "rgba(132, 204, 22, 0.35)" : "rgba(28, 25, 23, 0.72)";
@@ -257,9 +473,21 @@ export function renderCombatEffects(r) {
   const effects = r.simulation.warfareSystem.combatEffects;
   if (effects.length === 0) return;
   const ctx = r.ctx;
+  const screen = r._pTmp;
+  const pFrom = r._pN;
+  const pTo = r._pE;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
+  const zoom = r.camera.zoom;
   ctx.save();
   for (const eff of effects) {
-    const screen = r.worldToScreen(eff.x, eff.y);
+    r.worldToScreenFast(eff.x, eff.y, null, screen);
+    if (eff.type !== "nuke" && (screen.x < -90 || screen.y < -90 || screen.x > cw + 90 || screen.y > ch + 90)) {
+      continue;
+    }
+    if (zoom < 6 && (eff.type === "resource_gain" || eff.type === "shield_block")) {
+      continue;
+    }
     const maxDur = eff.type === "nuke" ? 55 : eff.type === "spirit" ? 36 : eff.type === "loot" ? 32 : eff.type === "resource_gain" ? 22 : eff.type === "bomb_blast" ? 26 : eff.type === "casualty" ? 25 : eff.type === "wall_breach" ? 24 : eff.type === "catapult_boulder" ? 18 : eff.type === "tank_shell" || eff.type === "air_strafing" ? 16 : 15;
     const progress = Math.max(0, Math.min(1, 1 - (eff.duration / maxDur)));
     const alpha = Math.max(0, 1 - progress);
@@ -297,8 +525,10 @@ export function renderCombatEffects(r) {
       ctx.ellipse(screen.x, screen.y - stemH, capR * 0.35, capR * 0.18, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (eff.type === "catapult_boulder") {
-      const pFrom = (eff.fromX !== undefined && eff.fromY !== undefined) ? r.worldToScreen(eff.fromX, eff.fromY) : screen;
-      const pTo = (eff.toX !== undefined && eff.toY !== undefined) ? r.worldToScreen(eff.toX, eff.toY) : screen;
+      if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
+      else { pFrom.x = screen.x; pFrom.y = screen.y; }
+      if (eff.toX !== undefined && eff.toY !== undefined) r.worldToScreenFast(eff.toX, eff.toY, null, pTo);
+      else { pTo.x = screen.x; pTo.y = screen.y; }
       const arcH = Math.max(18, Math.hypot(pTo.x - pFrom.x, pTo.y - pFrom.y) * 0.35);
       const bx = pFrom.x + (pTo.x - pFrom.x) * progress;
       const by = pFrom.y + (pTo.y - pFrom.y) * progress - Math.sin(progress * Math.PI) * arcH;
@@ -358,8 +588,10 @@ export function renderCombatEffects(r) {
       ctx.arc(screen.x, ey, blastR * 1.15, 0, Math.PI * 2);
       ctx.stroke();
     } else if (eff.type === "air_strafing") {
-      const pFrom = (eff.fromX !== undefined && eff.fromY !== undefined) ? r.worldToScreen(eff.fromX, eff.fromY) : screen;
-      const pTo = (eff.toX !== undefined && eff.toY !== undefined) ? r.worldToScreen(eff.toX, eff.toY) : screen;
+      if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
+      else { pFrom.x = screen.x; pFrom.y = screen.y; }
+      if (eff.toX !== undefined && eff.toY !== undefined) r.worldToScreenFast(eff.toX, eff.toY, null, pTo);
+      else { pTo.x = screen.x; pTo.y = screen.y; }
       const lift = Math.max(22, r.camera.zoom * 2.15);
       ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 2.1;
@@ -372,8 +604,10 @@ export function renderCombatEffects(r) {
       ctx.stroke();
       ctx.setLineDash([]);
     } else if (eff.type === "musket_shot" || eff.type === "tracer_fire" || eff.type === "artillery_shell" || eff.type === "tank_shell") {
-      const pFrom = (eff.fromX !== undefined && eff.fromY !== undefined) ? r.worldToScreen(eff.fromX, eff.fromY) : screen;
-      const pTo = (eff.toX !== undefined && eff.toY !== undefined) ? r.worldToScreen(eff.toX, eff.toY) : screen;
+      if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
+      else { pFrom.x = screen.x; pFrom.y = screen.y; }
+      if (eff.toX !== undefined && eff.toY !== undefined) r.worldToScreenFast(eff.toX, eff.toY, null, pTo);
+      else { pTo.x = screen.x; pTo.y = screen.y; }
       ctx.strokeStyle = eff.type === "tracer_fire" ? "#38bdf8" : eff.type === "tank_shell" ? "#facc15" : eff.type === "artillery_shell" ? "#f97316" : "#fbbf24";
       ctx.lineWidth = eff.type === "artillery_shell" || eff.type === "tank_shell" ? 3.2 : 1.6;
       ctx.beginPath();
@@ -406,8 +640,9 @@ export function renderCombatEffects(r) {
       }
     } else if (eff.type === "arrow") {
       if (eff.fromX !== undefined && eff.fromY !== undefined) {
-        const pFrom = r.worldToScreen(eff.fromX, eff.fromY);
-        const pTo = (eff.toX !== undefined && eff.toY !== undefined) ? r.worldToScreen(eff.toX, eff.toY) : screen;
+        r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
+        if (eff.toX !== undefined && eff.toY !== undefined) r.worldToScreenFast(eff.toX, eff.toY, null, pTo);
+        else { pTo.x = screen.x; pTo.y = screen.y; }
         const ax = pFrom.x + (pTo.x - pFrom.x) * progress;
         const ay = pFrom.y - 10 + (pTo.y - pFrom.y) * progress - Math.sin(progress * Math.PI) * 14;
         ctx.strokeStyle = "#fde68a";
@@ -776,6 +1011,7 @@ export function renderSpectralSpirits(r) {
   const ctx = r.ctx;
   const zoom = r.camera.zoom;
   const now = r._frameNow;
+  const screen = r._pTmp;
 
   ctx.save();
   if (zoom >= 9) {
@@ -786,7 +1022,7 @@ export function renderSpectralSpirits(r) {
   for (let i = 0; i < spirits.length; i++) {
     const sp = spirits[i];
     if (!sp) continue;
-    const screen = r.worldToScreen(sp.x, sp.y);
+    r.worldToScreenFast(sp.x, sp.y, null, screen);
     if (screen.x < -60 || screen.y < -60 || screen.x > r.canvas.width + 60 || screen.y > r.canvas.height + 60) {
       continue;
     }

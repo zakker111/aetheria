@@ -8,6 +8,12 @@ export function render25DAnimal(r, a, screen, elev) {
   const zoom = r.camera.zoom;
   const s = Math.max(2, zoom * 0.42);
 
+  if (zoom < 5.5) {
+    ctx.fillStyle = a.species === "deer" ? "#b45309" : a.species === "boar" ? "#57534e" : "#94a3b8";
+    ctx.fillRect(screen.x - s * 0.7, screen.y - s * 0.85, s * 1.4, s * 0.7);
+    return;
+  }
+
   ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
   ctx.beginPath();
   ctx.ellipse(screen.x, screen.y + 1, s * 0.8, s * 0.32, 0, 0, Math.PI * 2);
@@ -90,15 +96,17 @@ export function render25DVessel(r, v, screen, elev) {
   const zoom = r.camera.zoom;
   const now = r._frameNow;
   const s = Math.max(4, zoom * 0.56);
-  const bob = Math.sin(now * 0.006 + (v.id || 0) * 1.7) * 1.6;
+  const bob = zoom >= 5.5 ? Math.sin(now * 0.006 + (v.id || 0) * 1.7) * 1.6 : 0;
   const facing = v.facing || 1;
 
-  const wakePulse = 0.28 + 0.14 * Math.sin(now * 0.008 + (v.id || 0));
-  ctx.strokeStyle = `rgba(186, 230, 253, ${wakePulse})`;
-  ctx.lineWidth = 1.3;
-  ctx.beginPath();
-  ctx.ellipse(screen.x, screen.y + 1, s * 1.15, s * 0.48, 0, 0, Math.PI * 2);
-  ctx.stroke();
+  if (zoom >= 5.5) {
+    const wakePulse = 0.28 + 0.14 * Math.sin(now * 0.008 + (v.id || 0));
+    ctx.strokeStyle = `rgba(186, 230, 253, ${wakePulse.toFixed(2)})`;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.ellipse(screen.x, screen.y + 1, s * 1.15, s * 0.48, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   if (facing === -1) {
     ctx.save();
@@ -107,7 +115,155 @@ export function render25DVessel(r, v, screen, elev) {
     ctx.translate(-screen.x, -screen.y);
   }
 
-  if (v.kind === "raid") {
+  if (v.kind === "warship") {
+    const tier = v.warshipTier || (v.eraId >= 8 ? "destroyer" : v.eraId >= 7 ? "ironclad" : v.eraId >= 6 ? "frigate" : v.eraId >= 3 ? "galley" : "longship");
+    const scaleMult = tier === "destroyer" ? 1.32 : tier === "ironclad" ? 1.24 : tier === "frigate" ? 1.22 : tier === "galley" ? 1.12 : 1.05;
+    const ws = s * scaleMult;
+    const vy = screen.y - ws * 0.24 + bob;
+    const banner = v.bannerColor || "#38bdf8";
+
+    if (tier === "destroyer") {
+      // Sleek steel hull, stealth bridge, twin missile/rail turret + radar mast
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ws * 1.25, vy - ws * 0.08);
+      ctx.lineTo(screen.x - ws * 0.95, vy + ws * 0.36);
+      ctx.lineTo(screen.x + ws * 0.92, vy + ws * 0.36);
+      ctx.lineTo(screen.x + ws * 1.38, vy - ws * 0.14);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(screen.x - ws * 0.48, vy - ws * 0.56, ws * 0.72, ws * 0.48);
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(screen.x + ws * 0.36, vy - ws * 0.34, ws * 0.34, ws * 0.24);
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillRect(screen.x + ws * 0.68, vy - ws * 0.28, ws * 0.44, Math.max(2, ws * 0.09));
+
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ws * 0.15, vy - ws * 0.56);
+      ctx.lineTo(screen.x - ws * 0.15, vy - ws * 1.15);
+      ctx.stroke();
+
+      ctx.fillStyle = banner;
+      ctx.fillRect(screen.x - ws * 0.14, vy - ws * 1.1, ws * 0.42, ws * 0.22);
+    } else if (tier === "ironclad") {
+      // Riveted iron hull, central gun casemate, smokestack with animated plume
+      ctx.fillStyle = "#334155";
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ws * 1.18, vy - ws * 0.08);
+      ctx.lineTo(screen.x - ws * 0.88, vy + ws * 0.38);
+      ctx.lineTo(screen.x + ws * 0.88, vy + ws * 0.38);
+      ctx.lineTo(screen.x + ws * 1.24, vy - ws * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(screen.x - ws * 0.55, vy - ws * 0.48, ws * 1.05, ws * 0.38);
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(screen.x - ws * 0.12, vy - ws * 1.05, ws * 0.22, ws * 0.58);
+      const puff = ((now * 0.004 + (v.id || 0)) % 1);
+      ctx.fillStyle = `rgba(148, 163, 184, ${(0.5 * (1 - puff)).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(screen.x - ws * (0.04 + puff * 0.55), vy - ws * (1.15 + puff * 0.55), ws * (0.16 + puff * 0.24), 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = banner;
+      ctx.fillRect(screen.x - ws * 0.5, vy - ws * 0.32, ws * 0.95, ws * 0.11);
+    } else if (tier === "frigate") {
+      // Tall timber warship, gunport stripe & twin billowing sails
+      ctx.fillStyle = "#7c2d12";
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ws * 1.15, vy - ws * 0.1);
+      ctx.lineTo(screen.x - ws * 0.82, vy + ws * 0.38);
+      ctx.lineTo(screen.x + ws * 0.82, vy + ws * 0.38);
+      ctx.lineTo(screen.x + ws * 1.22, vy - ws * 0.18);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#f59e0b";
+      ctx.fillRect(screen.x - ws * 0.72, vy + ws * 0.04, ws * 1.44, ws * 0.1);
+
+      ctx.strokeStyle = "#451a03";
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ws * 0.25, vy);
+      ctx.lineTo(screen.x - ws * 0.25, vy - ws * 1.45);
+      ctx.moveTo(screen.x + ws * 0.32, vy);
+      ctx.lineTo(screen.x + ws * 0.32, vy - ws * 1.62);
+      ctx.stroke();
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ws * 0.25, vy - ws * 1.38);
+      ctx.quadraticCurveTo(screen.x + ws * 0.22, vy - ws * 1.0, screen.x + ws * 0.08, vy - ws * 0.45);
+      ctx.lineTo(screen.x - ws * 0.25, vy - ws * 0.48);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = banner;
+      ctx.beginPath();
+      ctx.moveTo(screen.x + ws * 0.32, vy - ws * 1.56);
+      ctx.quadraticCurveTo(screen.x + ws * 0.88, vy - ws * 1.08, screen.x + ws * 0.7, vy - ws * 0.42);
+      ctx.lineTo(screen.x + ws * 0.32, vy - ws * 0.48);
+      ctx.closePath();
+      ctx.fill();
+    } else if (tier === "galley") {
+      // Bronze-rammed galley with oar strokes & square war sail
+      ctx.fillStyle = "#6d2809";
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ws * 1.08, vy - ws * 0.08);
+      ctx.lineTo(screen.x - ws * 0.8, vy + ws * 0.34);
+      ctx.lineTo(screen.x + ws * 0.84, vy + ws * 0.34);
+      ctx.lineTo(screen.x + ws * 1.24, vy + ws * 0.12);
+      ctx.lineTo(screen.x + ws * 0.96, vy - ws * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#d97706";
+      ctx.fillRect(screen.x + ws * 0.94, vy - ws * 0.04, ws * 0.3, ws * 0.16);
+
+      ctx.strokeStyle = "#5c2c16";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(screen.x, vy);
+      ctx.lineTo(screen.x, vy - ws * 1.42);
+      ctx.stroke();
+
+      ctx.fillStyle = banner;
+      ctx.fillRect(screen.x - ws * 0.04, vy - ws * 1.36, ws * 0.65, ws * 0.68);
+    } else {
+      // War Longship with carved prow & shields
+      ctx.fillStyle = "#451a03";
+      ctx.beginPath();
+      ctx.moveTo(screen.x - ws * 1.12, vy - ws * 0.1);
+      ctx.lineTo(screen.x - ws * 0.82, vy + ws * 0.35);
+      ctx.lineTo(screen.x + ws * 0.82, vy + ws * 0.35);
+      ctx.lineTo(screen.x + ws * 1.18, vy - ws * 0.18);
+      ctx.lineTo(screen.x + ws * 0.96, vy - ws * 0.38);
+      ctx.lineTo(screen.x + ws * 0.72, vy);
+      ctx.lineTo(screen.x - ws * 0.75, vy);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "#78350f";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(screen.x, vy);
+      ctx.lineTo(screen.x, vy - ws * 1.45);
+      ctx.stroke();
+
+      ctx.fillStyle = banner;
+      ctx.beginPath();
+      ctx.moveTo(screen.x, vy - ws * 1.38);
+      ctx.quadraticCurveTo(screen.x + ws * 0.74, vy - ws * 0.95, screen.x + ws * 0.54, vy - ws * 0.42);
+      ctx.lineTo(screen.x, vy - ws * 0.48);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (v.kind === "raid") {
     const vy = screen.y - s * 0.25 + bob;
     ctx.fillStyle = "#451a03";
     ctx.beginPath();
@@ -206,6 +362,17 @@ export function render25DVessel(r, v, screen, elev) {
   if (facing === -1) {
     ctx.restore();
   }
+
+  // Health bar for warships and any damaged vessels
+  if (v.hp != null && v.maxHp > 0 && (v.kind === "warship" || v.hp < v.maxHp)) {
+    const barW = Math.max(16, s * 1.5);
+    const ratio = Math.max(0, Math.min(1, v.hp / v.maxHp));
+    const barY = screen.y - s * 1.9 + bob;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.fillRect(screen.x - barW * 0.5 - 1, barY - 1, barW + 2, 4.5);
+    ctx.fillStyle = ratio > 0.5 ? "#38bdf8" : ratio > 0.25 ? "#f59e0b" : "#ef4444";
+    ctx.fillRect(screen.x - barW * 0.5, barY, barW * ratio, 2.5);
+  }
 }
 
 export function drawThoughtIcon(r, x, y, icon, facing = 1) {
@@ -233,13 +400,52 @@ export function render25DAgent(r, agent, screen, elev) {
   const zoom = r.camera.zoom;
   const now = r._frameNow;
   const s = Math.max(3, zoom * 0.48);
+  const isSelected = Boolean(r.selectedEntity && (r.selectedEntity.id === agent.id || r.selectedEntity.entity?.id === agent.id));
+  const combatRole = agent.combatRole || agent.combat?.weaponType;
+  const weaponType = agent.combat?.weaponType;
+  const isFlying = combatRole === "plane" || weaponType === "plane" || weaponType === "drone" || weaponType === "orbital_striker" || Boolean(agent.combat?.isFlying);
+
+  // Strategic zoom (< 5.5): render lightweight faction/role pips for background citizens
+  // while preserving tanks, aircraft, monarchs, and selected units at full clarity.
+  if (zoom < 5.5 && !isSelected && !agent.isMonarch && combatRole !== "tank" && !isFlying) {
+    let pipColor = "#fbbf24";
+    if (agent.isExternalRaider) pipColor = "#7f1d1d";
+    else if (weaponType === "exo_trooper") pipColor = "#e2e8f0";
+    else if (agent.militaryDuty || agent.job === "soldier") pipColor = "#dc2626";
+    else if (agent.role === "scholar" || agent.job === "scholar") pipColor = "#6366f1";
+    else if (agent.role === "priest" || agent.job === "priest") pipColor = "#f59e0b";
+    else if (agent.role === "builder" || agent.job === "builder") pipColor = "#b45309";
+    else if (agent.role === "lumberjack" || agent.job === "lumberjack") pipColor = "#15803d";
+    else if (agent.role === "hunter" || agent.job === "hunter") pipColor = "#047857";
+    else if (agent.role === "miner" || agent.job === "miner") pipColor = "#475569";
+    else if (agent.role === "farmer" || agent.job === "farmer") pipColor = "#84cc16";
+    if (agent.visuals && agent.visuals.flashRed > 0) {
+      agent.visuals.flashRed--;
+      pipColor = "#f87171";
+    }
+    ctx.fillStyle = pipColor;
+    ctx.fillRect(screen.x - s * 0.36, screen.y - s * 1.15, s * 0.72, s * 0.9);
+    ctx.fillStyle = "#fed7aa";
+    ctx.fillRect(screen.x - s * 0.24, screen.y - s * 1.55, s * 0.48, s * 0.38);
+    if (agent.militaryDuty) {
+      const curHealth = agent.combat?.health ?? agent.health ?? 100;
+      const maxHealth = agent.combat?.maxHealth ?? agent.maxHealth ?? 100;
+      if (curHealth < maxHealth) {
+        const barW = Math.max(8, s * 1.1);
+        const ratio = Math.max(0, Math.min(1, curHealth / maxHealth));
+        ctx.fillStyle = ratio > 0.5 ? "#22c55e" : ratio > 0.25 ? "#f59e0b" : "#ef4444";
+        ctx.fillRect(screen.x - barW * 0.5, screen.y - s * 1.9, barW * ratio, 2);
+      }
+    }
+    return;
+  }
 
   ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
   ctx.beginPath();
   ctx.ellipse(screen.x, screen.y + 1, s * 0.7, s * 0.3, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  if (r.selectedEntity && (r.selectedEntity.id === agent.id || r.selectedEntity.entity?.id === agent.id)) {
+  if (isSelected) {
     ctx.strokeStyle = "#38bdf8";
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -285,9 +491,6 @@ export function render25DAgent(r, agent, screen, elev) {
   const headBob = (isMoving ? Math.abs(walk) * -1.8 : 0) + limpBob;
 
   const facing = agent._facing || 1;
-  const combatRole = agent.combatRole || agent.combat?.weaponType;
-  const weaponType = agent.combat?.weaponType;
-  const isFlying = combatRole === "plane" || weaponType === "plane" || weaponType === "drone" || weaponType === "orbital_striker" || Boolean(agent.combat?.isFlying);
 
   if (combatRole === "tank") {
     const ts = Math.max(5, s * 1.45);
@@ -737,40 +940,42 @@ export function render25DAgent(r, agent, screen, elev) {
     }
   }
 
-  if (actType === "reproduce") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "❤️", facing);
-  } else if (actType === "gather_at_hearth") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🔥", facing);
-  } else if (actType === "visit_market") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🛍️", facing);
-  } else if (actType === "pray_at_temple") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🙏", facing);
-  } else if (actType === "conjure_fallen") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "👻", facing);
-  } else if (actType === "watch_crafts") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🔨", facing);
-  } else if (actType === "train_at_barracks" || actType === "patrol_settlement") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🛡️", facing);
-  } else if (actType === "play_in_town") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🪁", facing);
-  } else if (actType === "fetch_town_water") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🪣", facing);
-  } else if (actType === "tend_town_farm" || actType === "farm" || actType === "gather_food") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🌾", facing);
-  } else if (actType === "chop_wood") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🪵", facing);
-  } else if (actType === "mine_ore") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "⛏️", facing);
-  } else if (actType === "deposit_to_stockpile") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "📦", facing);
-  } else if (actType === "eat_from_stockpile" || actType === "eat_from_inventory") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🍞", facing);
-  } else if (actType === "visit_neighbor" || actType === "wander_to_town" || actType === "socialize") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "💬", facing);
-  } else if (actType === "combat") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "⚔️", facing);
-  } else if (actType === "rest" || actType === "go_home_and_rest") {
-    drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "💤", facing);
+  if (zoom >= 8.5) {
+    if (actType === "reproduce") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "❤️", facing);
+    } else if (actType === "gather_at_hearth") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🔥", facing);
+    } else if (actType === "visit_market") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🛍️", facing);
+    } else if (actType === "pray_at_temple") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🙏", facing);
+    } else if (actType === "conjure_fallen") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "👻", facing);
+    } else if (actType === "watch_crafts") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🔨", facing);
+    } else if (actType === "train_at_barracks" || actType === "patrol_settlement") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🛡️", facing);
+    } else if (actType === "play_in_town") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🪁", facing);
+    } else if (actType === "fetch_town_water") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🪣", facing);
+    } else if (actType === "tend_town_farm" || actType === "farm" || actType === "gather_food") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🌾", facing);
+    } else if (actType === "chop_wood") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🪵", facing);
+    } else if (actType === "mine_ore") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "⛏️", facing);
+    } else if (actType === "deposit_to_stockpile") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "📦", facing);
+    } else if (actType === "eat_from_stockpile" || actType === "eat_from_inventory") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "🍞", facing);
+    } else if (actType === "visit_neighbor" || actType === "wander_to_town" || actType === "socialize") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "💬", facing);
+    } else if (actType === "combat") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "⚔️", facing);
+    } else if (actType === "rest" || actType === "go_home_and_rest") {
+      drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "💤", facing);
+    }
   }
 
   if (facing === -1) {
