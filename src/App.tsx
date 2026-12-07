@@ -13,6 +13,7 @@ import { NotificationToast } from './components/NotificationToast';
 import { MiniMapRadar } from './components/MiniMapRadar';
 import { MapHoverTooltip } from './components/MapHoverTooltip';
 import { MapLensBar } from './components/MapLensBar';
+import { MapLensLegend } from './components/MapLensLegend';
 import { StartScreen, SavedWorldMeta } from './components/StartScreen';
 import { soundManager } from './systems/audio';
 import {
@@ -1665,7 +1666,7 @@ export const App: React.FC = () => {
           <div className="absolute top-3 left-3 right-3 bottom-[74px] flex flex-col gap-2.5 pointer-events-none z-20">
             {/* Row 1: Top-Left Telemetry & Top-Right Controls */}
             <div className="flex flex-col md:flex-row justify-between items-stretch md:items-start gap-2 md:gap-3 shrink-0">
-              <div className="shrink-0 flex flex-col items-start gap-1.5">
+              <div className="min-w-0 max-w-full flex flex-col items-start gap-1.5">
                 <TopBar
                   time={timeState}
                   season={season}
@@ -1693,6 +1694,14 @@ export const App: React.FC = () => {
                     soundManager.playClick();
                     setMapOverlayMode(nextLens);
                     rendererRef.current?.setMapOverlayMode?.(nextLens);
+                  }}
+                />
+                <MapLensLegend
+                  mode={mapOverlayMode}
+                  onResetStandard={() => {
+                    soundManager.playClick();
+                    setMapOverlayMode('standard');
+                    rendererRef.current?.setMapOverlayMode?.('standard');
                   }}
                 />
               </div>

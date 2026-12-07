@@ -36,7 +36,39 @@ export type ToolType =
 
 export type TerrainProfile = 'continents' | 'archipelago' | 'highlands';
 export type ResourceRichness = 'sparse' | 'balanced' | 'abundant';
-export type MapOverlayMode = 'standard' | 'diplomacy' | 'epochs' | 'trade_naval';
+export type MapOverlayMode =
+  | 'standard'
+  | 'diplomacy'
+  | 'epochs'
+  | 'trade_naval'
+  | 'density'
+  | 'prosperity'
+  | 'creed';
+
+export interface LensSummaryTelemetry {
+  mode: MapOverlayMode;
+  tick: number;
+  paused: boolean;
+  totalPop: number;
+  activeRealms: number;
+  activeWars: number;
+  alliances: number;
+  topEpochName: string;
+  topEpochIcon: string;
+  tradeRoutes: number;
+  vesselsCount: number;
+  denseClusters: number;
+  prosperousCount: number;
+  strainedCount: number;
+  famineCount: number;
+  goldenAgeCount: number;
+  creedCount: number;
+  schismCount: number;
+  dominantCreedName: string;
+  dominantCreedIcon: string;
+  dominantCreedColor: string;
+  badgeCount: number;
+}
 
 export interface WorldConfig {
   seedInput: string;

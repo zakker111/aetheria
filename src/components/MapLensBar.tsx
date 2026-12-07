@@ -41,6 +41,27 @@ const LENS_ITEMS: Array<{
     title: 'Commerce & Fleet lens: trade routes, shipping lanes, docks & patrol vectors (M)',
     activeClass: 'bg-cyan-500/25 text-cyan-200 border-cyan-400/55',
   },
+  {
+    id: 'density',
+    label: 'Density',
+    icon: '👥',
+    title: 'Population & Traffic heatmap: citizen hubs, road corridors & crowded zones (M)',
+    activeClass: 'bg-orange-500/25 text-orange-200 border-orange-400/55',
+  },
+  {
+    id: 'prosperity',
+    label: 'Prosperity',
+    icon: '🌾',
+    title: 'Wealth, Granary & Crisis heatmap: thriving realms, shortages & famine alerts (M)',
+    activeClass: 'bg-emerald-500/25 text-emerald-200 border-emerald-400/55',
+  },
+  {
+    id: 'creed',
+    label: 'Creed',
+    icon: '🕯️',
+    title: 'Faith & Influence lens: dominant creeds, shrines & doctrinal harmony/schism (M)',
+    activeClass: 'bg-violet-500/25 text-violet-200 border-violet-400/55',
+  },
 ];
 
 export const MapLensBar: React.FC<MapLensBarProps> = ({ mode, onChangeMode }) => {
@@ -67,7 +88,7 @@ export const MapLensBar: React.FC<MapLensBarProps> = ({ mode, onChangeMode }) =>
                 : 'border-transparent text-slate-300 hover:bg-slate-800/90 hover:text-slate-100'
             }`}
           >
-            <span>{item.icon}</span>
+            <span aria-hidden="true">{item.icon}</span>
             <span>{item.label}</span>
           </button>
         );

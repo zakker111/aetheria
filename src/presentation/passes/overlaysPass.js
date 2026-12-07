@@ -1,4 +1,10 @@
-// Map Overlays, Territories, Diplomacy Lines, Warbands, Monuments, Combat FX & Atmosphere Pass.
+// Map Overlays, Heatmaps, Kingdom Action Badges, Diplomacy Lines, Warbands, Monuments, Combat FX & Atmosphere Pass.
+import {
+  LENS_CELL_SIZE,
+  DENSITY_LEVEL_FILLS,
+  PROSPERITY_LEVEL_FILLS,
+  updateMapLensCache,
+} from "./mapLensEngine.js";
 
 const _rgbaCache = new Map();
 
@@ -125,8 +131,125 @@ export function renderDiplomacyLines(r) {
   if (saved) ctx.restore();
 }
 
+function renderQuantizedLensGrid(r, cache, mode) {
+  const ctx = r.ctx;
+  const is25D = r.camera.is25D;
+  const zoom = r.camera.zoom;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
+  const cols = cache.cols;
+  const rows = cache.rows;
+  const bins = mode === "density" ? cache.densityBins : cache.prosperityBins;
+  const keys = mode === "density" ? [1, 2, 3, 4] : [-3, -2, -1, 1, 2, 3];
+  const fills = mode === "density" ? DENSITY_LEVEL_FILLS : PROSPERITY_LEVEL_FILLS;
+
+  let minCx = 0;
+  let maxCx = cols - 1;
+  let minCy = 0;
+  let maxCy = rows - 1;
+
+  if (!is25D) {
+    const startX = Math.max(0, Math.floor(r.camera.x - cw / 2 / zoom));
+    const startY = Math.max(0, Math.floor(r.camera.y - ch / 2 / zoom));
+    const endX = Math.min(cache.w, Math.ceil(r.camera.x + cw / 2 / zoom));
+    const endY = Math.min(cache.h, Math.ceil(r.camera.y + ch / 2 / zoom));
+    minCx = Math.max(0, (startX / LENS_CELL_SIZE) | 0);
+    maxCx = Math.min(cols - 1, (endX / LENS_CELL_SIZE) | 0);
+    minCy = Math.max(0, (startY / LENS_CELL_SIZE) | 0);
+    maxCy = Math.min(rows - 1, (endY / LENS_CELL_SIZE) | 0);
+
+    const centerX = cw * 0.5;
+    const centerY = ch * 0.5;
+    const camX = r.camera.x;
+    const camY = r.camera.y;
+    const cellPx = LENS_CELL_SIZE * zoom + 0.6;
+
+    for (let k = 0; k < keys.length; k++) {
+      const level = keys[k];
+      const fill = fills[level];
+      if (!fill) continue;
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      let any = false;
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const wy = cy * LENS_CELL_SIZE;
+        const sy = centerY + (wy - camY) * zoom;
+        const rowOff = cy * cols;
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          if (bins[rowOff + cx] !== level) continue;
+          const wx = cx * LENS_CELL_SIZE;
+          const sx = centerX + (wx - camX) * zoom;
+          ctx.rect(sx, sy, cellPx, cellPx);
+          any = true;
+        }
+      }
+      if (any) ctx.fill();
+    }
+    return;
+  }
+
+  // 2.5D Isometric batched diamonds hugging terrain elevation
+  const p0 = r._pN;
+  const p1 = r._pE;
+  const p2 = r._pS;
+  const p3 = r._pW;
+  const pad = Math.max(60, zoom * LENS_CELL_SIZE * 2.5);
+
+  if (typeof r.screenToWorld === "function") {
+    const cTL = r.screenToWorld(0, 0);
+    const cTR = r.screenToWorld(cw, 0);
+    const cBL = r.screenToWorld(0, ch);
+    const cBR = r.screenToWorld(cw, ch);
+    const minWX = Math.max(0, Math.min(cTL.x, cTR.x, cBL.x, cBR.x) - LENS_CELL_SIZE);
+    const maxWX = Math.min(cache.w, Math.max(cTL.x, cTR.x, cBL.x, cBR.x) + LENS_CELL_SIZE);
+    const minWY = Math.max(0, Math.min(cTL.y, cTR.y, cBL.y, cBR.y) - LENS_CELL_SIZE);
+    const maxWY = Math.min(cache.h, Math.max(cTL.y, cTR.y, cBL.y, cBR.y) + LENS_CELL_SIZE);
+    minCx = Math.max(0, (minWX / LENS_CELL_SIZE) | 0);
+    maxCx = Math.min(cols - 1, (maxWX / LENS_CELL_SIZE) | 0);
+    minCy = Math.max(0, (minWY / LENS_CELL_SIZE) | 0);
+    maxCy = Math.min(rows - 1, (maxWY / LENS_CELL_SIZE) | 0);
+  }
+
+  for (let k = 0; k < keys.length; k++) {
+    const level = keys[k];
+    const fill = fills[level];
+    if (!fill) continue;
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    let any = false;
+
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      const wy0 = cy * LENS_CELL_SIZE;
+      const wy1 = Math.min(cache.h, wy0 + LENS_CELL_SIZE);
+      const rowOff = cy * cols;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        if (bins[rowOff + cx] !== level) continue;
+        const wx0 = cx * LENS_CELL_SIZE;
+        const wx1 = Math.min(cache.w, wx0 + LENS_CELL_SIZE);
+
+        r.worldToScreenFast(wx0, wy0, null, p0);
+        if (p0.x < -pad || p0.x > cw + pad || p0.y < -pad || p0.y > ch + pad) {
+          continue;
+        }
+        r.worldToScreenFast(wx1, wy0, null, p1);
+        r.worldToScreenFast(wx1, wy1, null, p2);
+        r.worldToScreenFast(wx0, wy1, null, p3);
+
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.closePath();
+        any = true;
+      }
+    }
+    if (any) ctx.fill();
+  }
+}
+
 export function renderMapLensOverlay(r) {
   const mode = r.mapOverlayMode || "standard";
+  const cache = updateMapLensCache(r);
   if (mode === "standard") return;
 
   const sim = r.simulation;
@@ -137,6 +260,7 @@ export function renderMapLensOverlay(r) {
   const is25D = r.camera.is25D;
   const radScale = is25D ? r.camera.zoom * 1.4 : r.camera.zoom;
   const zoom = r.camera.zoom;
+  const screen = r._pTmp;
 
   ctx.save();
 
@@ -311,6 +435,278 @@ export function renderMapLensOverlay(r) {
         ctx.fillText(label, vp.x, vp.y - 15);
       }
     }
+  } else if (mode === "density" && cache) {
+    renderQuantizedLensGrid(r, cache, "density");
+
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "center";
+    const cw = r.canvas.width;
+    const ch = r.canvas.height;
+    for (const meta of cache.settlementMeta.values()) {
+      const s = meta.settlement;
+      r.worldToScreenFast(s.center.x, s.center.y, null, screen);
+      const rad = (s.radius || 8) * radScale;
+      const cullPad = rad + 110;
+      if (screen.x < -cullPad || screen.x > cw + cullPad || screen.y < -cullPad || screen.y > ch + cullPad) {
+        continue;
+      }
+      const tierTag = meta.pop >= 32 ? "Dense Hub" : meta.pop >= 16 ? "Active Town" : "Outpost";
+      const label = `👥 ${meta.pop} · ${tierTag}`;
+      const tw = ctx.measureText(label).width + 12;
+      const boxY = screen.y + Math.min(26, rad * 0.35);
+
+      ctx.strokeStyle = meta.pop >= 32 ? "rgba(239, 68, 68, 0.78)" : "rgba(245, 158, 11, 0.65)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+      ctx.fillRect(screen.x - tw * 0.5, boxY, tw, 17);
+      ctx.strokeStyle = meta.pop >= 32 ? "#ef4444" : "#f59e0b";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(screen.x - tw * 0.5, boxY, tw, 17);
+      ctx.fillStyle = "#fef3c7";
+      ctx.fillText(label, screen.x, boxY + 12);
+    }
+  } else if (mode === "prosperity" && cache) {
+    renderQuantizedLensGrid(r, cache, "prosperity");
+
+    // Highlight active trade routes lightly so supply links read clearly
+    const routes = sim.tradeSystem?.tradeRoutes || [];
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.55)";
+    for (let i = 0; i < routes.length; i++) {
+      const rt = routes[i];
+      if (!rt?.active) continue;
+      const s1 = settlements.get(rt.from);
+      const s2 = settlements.get(rt.to);
+      if (!s1?.center || !s2?.center || s1.ruined || s2.ruined) continue;
+      r.worldToScreenFast(s1.center.x, s1.center.y, null, r._pN);
+      r.worldToScreenFast(s2.center.x, s2.center.y, null, r._pE);
+      ctx.beginPath();
+      ctx.moveTo(r._pN.x, r._pN.y);
+      ctx.lineTo(r._pE.x, r._pE.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "center";
+    const cw = r.canvas.width;
+    const ch = r.canvas.height;
+    for (const meta of cache.settlementMeta.values()) {
+      const s = meta.settlement;
+      r.worldToScreenFast(s.center.x, s.center.y, null, screen);
+      const rad = (s.radius || 8) * radScale;
+      const cullPad = rad + 110;
+      if (screen.x < -cullPad || screen.x > cw + cullPad || screen.y < -cullPad || screen.y > ch + cullPad) {
+        continue;
+      }
+
+      let ringCol = "#10b981";
+      let statusWord = "Thriving";
+      let textCol = "#a7f3d0";
+      if (meta.prosperityTier === "famine") {
+        ringCol = "#ef4444";
+        statusWord = "Famine";
+        textCol = "#fecaca";
+      } else if (meta.prosperityTier === "strained") {
+        ringCol = "#f59e0b";
+        statusWord = "Strained";
+        textCol = "#fde68a";
+      } else if (meta.prosperityTier === "booming") {
+        ringCol = "#facc15";
+        statusWord = meta.isGoldenAge ? "Golden Age" : "Booming";
+        textCol = "#fef08a";
+      }
+
+      ctx.strokeStyle = ringCol;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const label = `🌾 ${meta.foodPerCapita.toFixed(1)}f/p · ${statusWord}`;
+      const tw = ctx.measureText(label).width + 12;
+      const boxY = screen.y + Math.min(26, rad * 0.35);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.fillRect(screen.x - tw * 0.5, boxY, tw, 17);
+      ctx.strokeStyle = ringCol;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(screen.x - tw * 0.5, boxY, tw, 17);
+      ctx.fillStyle = textCol;
+      ctx.fillText(label, screen.x, boxY + 12);
+    }
+  } else if (mode === "creed" && cache) {
+    // 1. Creed territory spheres
+    const cw = r.canvas.width;
+    const ch = r.canvas.height;
+    for (const meta of cache.settlementMeta.values()) {
+      const s = meta.settlement;
+      const col = meta.creed.color || "#a855f7";
+      r.worldToScreenFast(s.center.x, s.center.y, null, screen);
+      const rad = (s.radius || 8) * radScale;
+      const cullPad = rad + 110;
+      if (screen.x < -cullPad || screen.x > cw + cullPad || screen.y < -cullPad || screen.y > ch + cullPad) {
+        continue;
+      }
+
+      ctx.fillStyle = hexToRgba(col, 0.19);
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = hexToRgba(col, 0.82);
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 2. Temple & Shrine radiance halos
+    const buildings = sim.buildings || [];
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (!b || b.isRuined || !b.complete) continue;
+      if (b.buildingType !== "temple" && b.buildingType !== "shrine" && b.buildingType !== "church") continue;
+      const ownerMeta = b.settlementId != null ? cache.settlementMeta.get(b.settlementId) : null;
+      const col = ownerMeta?.creed?.color || "#a855f7";
+      r.worldToScreenFast(b.x, b.y, null, screen);
+      const haloR = Math.max(9, zoom * 1.15);
+      ctx.fillStyle = hexToRgba(col, 0.22);
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y, haloR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = hexToRgba(col, 0.85);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y, haloR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 3. Doctrinal Schism / Concord chords
+    ctx.font = "bold 9.5px sans-serif";
+    ctx.textAlign = "center";
+    for (let i = 0; i < cache.creedLinks.length; i++) {
+      const link = cache.creedLinks[i];
+      r.worldToScreenFast(link.a.center.x, link.a.center.y, null, r._pN);
+      r.worldToScreenFast(link.b.center.x, link.b.center.y, null, r._pE);
+      const isSchism = link.kind === "schism";
+      ctx.strokeStyle = isSchism ? "rgba(244, 63, 94, 0.82)" : "rgba(56, 189, 248, 0.72)";
+      ctx.lineWidth = isSchism ? 2.2 : 1.6;
+      ctx.setLineDash(isSchism ? [7, 5] : [3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(r._pN.x, r._pN.y);
+      ctx.lineTo(r._pE.x, r._pE.y);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      const midX = (r._pN.x + r._pE.x) * 0.5;
+      const midY = (r._pN.y + r._pE.y) * 0.5;
+      const tag = isSchism ? "⚡ SCHISM" : "🕊️ CONCORD";
+      const tw = ctx.measureText(tag).width + 10;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+      ctx.fillRect(midX - tw * 0.5, midY - 8, tw, 15);
+      ctx.fillStyle = isSchism ? "#fda4af" : "#7dd3fc";
+      ctx.fillText(tag, midX, midY + 3);
+    }
+
+    // 4. Settlement dominant creed labels
+    ctx.font = "bold 10px sans-serif";
+    for (const meta of cache.settlementMeta.values()) {
+      const s = meta.settlement;
+      r.worldToScreenFast(s.center.x, s.center.y, null, screen);
+      const rad = (s.radius || 8) * radScale;
+      const label = `${meta.creed.icon} ${meta.creed.name} · ${meta.creed.sharePct}%`;
+      const tw = ctx.measureText(label).width + 12;
+      const boxY = screen.y + Math.min(26, rad * 0.35);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.fillRect(screen.x - tw * 0.5, boxY, tw, 17);
+      ctx.strokeStyle = meta.creed.color || "#a855f7";
+      ctx.lineWidth = 1.1;
+      ctx.strokeRect(screen.x - tw * 0.5, boxY, tw, 17);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(label, screen.x, boxY + 12);
+    }
+  }
+
+  ctx.restore();
+}
+
+export function renderKingdomActionBadges(r) {
+  const cache = updateMapLensCache(r);
+  if (!cache || cache.orderedBadges.length === 0) return;
+
+  const zoom = r.camera.zoom;
+  const isPaused = Boolean(r._isFrozen || (r._simSpeed ?? 1) === 0);
+  // Auto-appear at mid/far zoom (< 8.5) OR whenever paused for static world inspection
+  if (!isPaused && zoom >= 8.5) return;
+
+  const ctx = r.ctx;
+  const is25D = r.camera.is25D;
+  const radScale = is25D ? zoom * 1.4 : zoom;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
+  const screen = r._pTmp;
+
+  if (!r._badgeWidthCache) r._badgeWidthCache = new Map();
+  const widthCache = r._badgeWidthCache;
+  const boxes = cache.badgeBoxes;
+  boxes.length = 0;
+
+  ctx.save();
+  ctx.font = "600 10.5px sans-serif";
+  ctx.textAlign = "center";
+  ctx.lineWidth = 1;
+
+  for (let i = 0; i < cache.orderedBadges.length; i++) {
+    const meta = cache.orderedBadges[i];
+    const s = meta.settlement;
+    const act = meta.action;
+    if (!s?.center || !act) continue;
+
+    r.worldToScreenFast(s.center.x, s.center.y, null, screen);
+    const rad = (s.radius || 8) * radScale;
+    const plaqueY = is25D ? screen.y - rad - 20 : screen.y - Math.min(rad, 42) - 22;
+    const badgeY = plaqueY + 24;
+    if (screen.x < -120 || screen.x > cw + 120 || badgeY < -30 || badgeY > ch + 30) {
+      continue;
+    }
+
+    const txt = `${act.icon} ${act.label}`;
+    let tw = widthCache.get(txt);
+    if (tw === undefined) {
+      tw = Math.ceil(ctx.measureText(txt).width) + 14;
+      if (widthCache.size > 256) widthCache.clear();
+      widthCache.set(txt, tw);
+    }
+
+    const bx1 = screen.x - tw * 0.5;
+    const bx2 = bx1 + tw;
+    const by1 = badgeY;
+    const by2 = badgeY + 18;
+
+    // Screen-space collision avoidance (urgent/capital badges already sorted first)
+    let overlaps = false;
+    for (let j = 0; j < boxes.length; j++) {
+      const b = boxes[j];
+      if (bx1 < b.x2 + 4 && bx2 > b.x1 - 4 && by1 < b.y2 + 3 && by2 > b.y1 - 3) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) continue;
+    boxes.push({ x1: bx1, y1: by1, x2: bx2, y2: by2 });
+
+    ctx.fillStyle = act.bgColor;
+    ctx.fillRect(bx1, by1, tw, 18);
+    ctx.strokeStyle = act.borderColor;
+    ctx.strokeRect(bx1, by1, tw, 18);
+    ctx.fillStyle = act.textColor;
+    ctx.fillText(txt, screen.x, by1 + 12.5);
   }
 
   ctx.restore();

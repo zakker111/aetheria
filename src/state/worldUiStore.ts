@@ -1,6 +1,6 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import type { WorldHudSnapshot } from '../simulation/worldSnapshot';
-import type { InspectedEntityData } from '../types';
+import type { InspectedEntityData, LensSummaryTelemetry } from '../types';
 
 export interface GodEffectEvent {
   type: 'bless' | 'bounty' | 'smite' | 'nuke' | 'blizzard' | 'flood' | 'earthquake';
@@ -50,10 +50,37 @@ export const EMPTY_HUD_SNAPSHOT: WorldHudSnapshot = {
   activeCrises: [],
 };
 
+export const EMPTY_LENS_TELEMETRY: LensSummaryTelemetry = {
+  mode: 'standard',
+  tick: 0,
+  paused: false,
+  totalPop: 0,
+  activeRealms: 0,
+  activeWars: 0,
+  alliances: 0,
+  topEpochName: 'Stone Age',
+  topEpochIcon: '🪨',
+  tradeRoutes: 0,
+  vesselsCount: 0,
+  denseClusters: 0,
+  prosperousCount: 0,
+  strainedCount: 0,
+  famineCount: 0,
+  goldenAgeCount: 0,
+  creedCount: 0,
+  schismCount: 0,
+  dominantCreedName: 'Solar Creed',
+  dominantCreedIcon: '☀️',
+  dominantCreedColor: '#f59e0b',
+  badgeCount: 0,
+};
+
 let currentHudSnapshot: WorldHudSnapshot = EMPTY_HUD_SNAPSHOT;
 let currentHoverPreview: HoverPreviewData | null = null;
+let currentLensTelemetry: LensSummaryTelemetry = EMPTY_LENS_TELEMETRY;
 const hudListeners = new Set<() => void>();
 const hoverPreviewListeners = new Set<() => void>();
+const lensTelemetryListeners = new Set<() => void>();
 const godEffectListeners = new Set<Listener<GodEffectEvent>>();
 const notificationListeners = new Set<Listener<string>>();
 const inspectListeners = new Set<Listener<InspectedEntityData | null>>();
@@ -68,11 +95,15 @@ export function publishWorldHudSnapshot(next: WorldHudSnapshot): void {
 
 export function resetWorldHudSnapshot(): void {
   currentHudSnapshot = EMPTY_HUD_SNAPSHOT;
+  currentLensTelemetry = EMPTY_LENS_TELEMETRY;
   if (currentHoverPreview !== null) {
     currentHoverPreview = null;
     for (const listener of hoverPreviewListeners) {
       listener();
     }
+  }
+  for (const listener of lensTelemetryListeners) {
+    listener();
   }
   for (const listener of hudListeners) {
     listener();
@@ -137,6 +168,51 @@ export function subscribeHoverPreview(listener: () => void): () => void {
 
 export function useHoverPreview(): HoverPreviewData | null {
   return useSyncExternalStore(subscribeHoverPreview, getHoverPreview, getHoverPreview);
+}
+
+export function emitLensTelemetry(next: LensSummaryTelemetry): void {
+  const prev = currentLensTelemetry;
+  if (
+    prev.mode === next.mode &&
+    prev.paused === next.paused &&
+    prev.totalPop === next.totalPop &&
+    prev.activeRealms === next.activeRealms &&
+    prev.activeWars === next.activeWars &&
+    prev.alliances === next.alliances &&
+    prev.topEpochName === next.topEpochName &&
+    prev.tradeRoutes === next.tradeRoutes &&
+    prev.vesselsCount === next.vesselsCount &&
+    prev.denseClusters === next.denseClusters &&
+    prev.prosperousCount === next.prosperousCount &&
+    prev.strainedCount === next.strainedCount &&
+    prev.famineCount === next.famineCount &&
+    prev.goldenAgeCount === next.goldenAgeCount &&
+    prev.creedCount === next.creedCount &&
+    prev.schismCount === next.schismCount &&
+    prev.dominantCreedName === next.dominantCreedName &&
+    prev.badgeCount === next.badgeCount
+  ) {
+    return;
+  }
+  currentLensTelemetry = next;
+  for (const listener of lensTelemetryListeners) {
+    listener();
+  }
+}
+
+export function getLensTelemetry(): LensSummaryTelemetry {
+  return currentLensTelemetry;
+}
+
+export function subscribeLensTelemetry(listener: () => void): () => void {
+  lensTelemetryListeners.add(listener);
+  return () => {
+    lensTelemetryListeners.delete(listener);
+  };
+}
+
+export function useLensTelemetry(): LensSummaryTelemetry {
+  return useSyncExternalStore(subscribeLensTelemetry, getLensTelemetry, getLensTelemetry);
 }
 
 export function emitGodEffect(effect: GodEffectEvent): void {

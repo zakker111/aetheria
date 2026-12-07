@@ -2,7 +2,7 @@
 import { getBiomeColor } from "./terrainPass.js";
 import { render25DResource, render25DBuilding, render25DGroundItem } from "./structuresPass.js";
 import { render25DAnimal, render25DVessel, render25DAgent } from "./entitiesPass.js";
-import { renderSkullMonuments, renderWarbandMarkers, renderCombatEffects, renderSettlementTerritories, renderDiplomacyLines, renderMapLensOverlay, renderSpectralSpirits } from "./overlaysPass.js";
+import { renderSkullMonuments, renderWarbandMarkers, renderCombatEffects, renderSettlementTerritories, renderDiplomacyLines, renderMapLensOverlay, renderKingdomActionBadges, renderSpectralSpirits } from "./overlaysPass.js";
 
 const HAZARD_STEPS = 16;
 const TD_SCORCH_FILLS = Array.from({ length: HAZARD_STEPS }, (_, i) => {
@@ -354,4 +354,5 @@ export function render2DScene(r) {
   renderSkullMonuments(r, startX, endX, startY, endY);
   renderWarbandMarkers(r);
   renderCombatEffects(r);
+  renderKingdomActionBadges(r);
 }

@@ -30,6 +30,7 @@ import {
   renderSettlementTerritories,
   renderDiplomacyLines,
   renderMapLensOverlay,
+  renderKingdomActionBadges,
   renderWarbandMarkers,
   renderSkullMonuments,
   renderCombatEffects,
@@ -39,6 +40,7 @@ import {
   renderVisualEffects,
   renderSpectralSpirits
 } from "./passes/overlaysPass.js";
+import { updateMapLensCache } from "./passes/mapLensEngine.js";
 import { render2DScene } from "./passes/topDownPass.js";
 import { buildWarsPanelRows, renderHUD, renderSelectionReticle } from "./passes/hudPass.js";
 import { emitHoverPreview, emitNotification, emitWorldClick, subscribeGodEffects } from "../state/worldUiStore";
@@ -159,13 +161,15 @@ export class CanvasRenderer {
 
   setMapOverlayMode(mode = "standard") {
     this.mapOverlayMode = mode;
+    updateMapLensCache(this, true);
     return this.mapOverlayMode;
   }
 
   cycleMapOverlayMode() {
-    const modes = ["standard", "diplomacy", "epochs", "trade_naval"];
+    const modes = ["standard", "diplomacy", "epochs", "trade_naval", "density", "prosperity", "creed"];
     const idx = modes.indexOf(this.mapOverlayMode || "standard");
     this.mapOverlayMode = modes[(idx + 1) % modes.length];
+    updateMapLensCache(this, true);
     return this.mapOverlayMode;
   }
 
@@ -656,12 +660,28 @@ export class CanvasRenderer {
       }
       if (bestSet) {
         const ageInfo = sim.civilizationAgeSystem?.getSettlementAge?.(bestSet.id);
+        const lensMeta = this._lensCache?.settlementMeta?.get(bestSet.id);
+        const baseMeta = ageInfo ? `${ageInfo.icon || ""} Epoch ${ageInfo.ageId} · ${ageInfo.name}` : "";
+        let lensLine = "";
+        if (lensMeta) {
+          const actTxt = `${lensMeta.action.icon} ${lensMeta.action.label}`;
+          if (this.mapOverlayMode === "prosperity") {
+            lensLine = `${actTxt} · 🌾 ${lensMeta.foodPerCapita.toFixed(1)}f/pop (${lensMeta.prosperityTier})`;
+          } else if (this.mapOverlayMode === "creed") {
+            lensLine = `${actTxt} · ${lensMeta.creed.icon} ${lensMeta.creed.name} (${lensMeta.creed.sharePct}%)`;
+          } else if (this.mapOverlayMode === "density") {
+            lensLine = `${actTxt} · 👥 ${lensMeta.pop} citizens`;
+          } else {
+            lensLine = actTxt;
+          }
+        }
+        const combinedMeta = [baseMeta, lensLine].filter(Boolean).join(" · ");
         emitHoverPreview({
           kind: "settlement",
           title: bestSet.name || "Settlement",
           subtitle: `${bestSet.tier || "Settlement"} · Pop ${bestSet.population ?? bestSet.agentIds?.size ?? 0}`,
-          meta: ageInfo ? `${ageInfo.icon || ""} Epoch ${ageInfo.ageId} · ${ageInfo.name}` : undefined,
-          badgeColor: bestSet.color || "#fbbf24",
+          meta: combinedMeta || undefined,
+          badgeColor: lensMeta?.action?.color || bestSet.color || "#fbbf24",
           screenX: e.clientX,
           screenY: e.clientY,
         });
@@ -683,6 +703,8 @@ export class CanvasRenderer {
     }
     this._terrainCacheBytes = 0;
     this._cloudSprite = null;
+    this._lensCache = null;
+    this._badgeWidthCache = null;
     emitHoverPreview(null);
     if (this._unsubGodEffects) {
       this._unsubGodEffects();
@@ -1209,6 +1231,7 @@ export class CanvasRenderer {
     renderSkullMonuments(this, minX, maxX, minY, maxY);
     renderWarbandMarkers(this);
     renderCombatEffects(this);
+    renderKingdomActionBadges(this);
   }
 
   focusNextBattle() {
