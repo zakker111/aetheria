@@ -22,5 +22,7 @@ jobs:
         run: npm run lint
       - name: Build with Vite
         run: npm run build
-      - name: Run Test Suites
-        run: npm test
+      - name: Run Fast Test Suites
+        run: npm run test:fast
+      - name: Run Deep Endurance Suites
+        run: npm run test:deep

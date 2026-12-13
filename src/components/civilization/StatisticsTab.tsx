@@ -1,8 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { HistoricalTrendChart } from './HistoricalTrendChart';
+import type {
+  EconomicTelemetrySnapshot,
+  HistoryChartSample,
+  HistoryEventPin,
+  TradeRouteTelemetry,
+} from '../../types';
 
 interface StatisticsTabProps {
   simulation: any;
   onRenameSettlement?: (settlementId: number, newName: string) => void;
+  onSelectSettlement?: (settlementId: number) => void;
+  onSelectAgent?: (agentId: number) => void;
+  onOpenWar?: (settlementId?: number | null) => void;
   onPanTo?: (x: number, y: number) => void;
   onClose: () => void;
 }
@@ -88,14 +98,7 @@ const DonutChartPanel: React.FC<DonutChartPanelProps> = ({
         <div className="flex flex-col sm:flex-row items-center gap-4">
           <div className="relative w-[156px] h-[156px] shrink-0">
             <svg viewBox="0 0 160 160" className="w-full h-full overflow-visible" role="img" aria-label={title}>
-              <circle
-                cx="80"
-                cy="80"
-                r="56"
-                fill="none"
-                stroke="#1e293b"
-                strokeWidth="20"
-              />
+              <circle cx="80" cy="80" r="56" fill="none" stroke="#1e293b" strokeWidth="20" />
               {segments.length === 1 ? (
                 <circle
                   cx="80"
@@ -173,45 +176,37 @@ const DonutChartPanel: React.FC<DonutChartPanelProps> = ({
   );
 };
 
-type TrendCategory = 'demographics' | 'stockpiles' | 'military';
+type LedgerSortKey =
+  | 'population'
+  | 'wealth'
+  | 'netFoodPerYear'
+  | 'craftedStock'
+  | 'tradeVolume'
+  | 'buildingsCount'
+  | 'soldiersCount'
+  | 'renown'
+  | 'activeWars';
 
-interface HistorySeriesDef {
-  key: string;
-  label: string;
-  color: string;
+function formatResourceLabel(res: string): string {
+  return res.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
-
-const TREND_SERIES: Record<TrendCategory, HistorySeriesDef[]> = {
-  demographics: [
-    { key: 'population', label: 'Living Pop', color: '#38bdf8' },
-    { key: 'births', label: 'Cum. Births', color: '#22c55e' },
-    { key: 'deaths', label: 'Cum. Deaths', color: '#ef4444' },
-  ],
-  stockpiles: [
-    { key: 'food', label: 'Food Stock', color: '#f59e0b' },
-    { key: 'wood', label: 'Timber Stock', color: '#84cc16' },
-    { key: 'ore', label: 'Ore Stock', color: '#a855f7' },
-  ],
-  military: [
-    { key: 'buildings', label: 'Structures', color: '#10b981' },
-    { key: 'soldiers', label: 'Soldiers', color: '#f43f5e' },
-    { key: 'activeWars', label: 'Active Wars', color: '#fbbf24' },
-  ],
-};
 
 export const StatisticsTab: React.FC<StatisticsTabProps> = ({
   simulation,
   onRenameSettlement,
+  onSelectSettlement,
+  onSelectAgent,
+  onOpenWar,
   onPanTo,
   onClose,
 }) => {
   const [selectedSettlementId, setSelectedSettlementId] = useState<string>('all');
-  const [trendCategory, setTrendCategory] = useState<TrendCategory>('demographics');
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [liveTick, setLiveTick] = useState<number>(() => simulation?.clock?.tick ?? 0);
   const [editingSid, setEditingSid] = useState<number | null>(null);
   const [draftRealmName, setDraftRealmName] = useState('');
   const [renameRev, setRenameRev] = useState(0);
+  const [sortKey, setSortKey] = useState<LedgerSortKey>('population');
+  const [sortDesc, setSortDesc] = useState(true);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -229,19 +224,18 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
     return simulation.getStatisticsSnapshot(filterId);
   }, [simulation, selectedSettlementId, liveTick, renameRev]);
 
-  const activeSeries = TREND_SERIES[trendCategory];
-  const history = useMemo(() => stats?.history ?? [], [stats]);
+  const settlements = useMemo(() => stats?.settlements ?? [], [stats]);
 
-  const maxTrendVal = useMemo(() => {
-    let maxV = 10;
-    for (const pt of history) {
-      for (const s of activeSeries) {
-        const v = Number(pt?.[s.key] ?? 0);
-        if (v > maxV) maxV = v;
-      }
-    }
-    return Math.ceil(maxV * 1.12);
-  }, [history, activeSeries]);
+  const sortedSettlements = useMemo(() => {
+    const list = [...settlements];
+    list.sort((a: any, b: any) => {
+      const va = Number(a?.[sortKey] ?? 0);
+      const vb = Number(b?.[sortKey] ?? 0);
+      if (va !== vb) return sortDesc ? vb - va : va - vb;
+      return a.id - b.id;
+    });
+    return list;
+  }, [settlements, sortKey, sortDesc]);
 
   if (!stats) {
     return (
@@ -251,8 +245,18 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
     );
   }
 
-  const { demographics, causesOfDeath, ageBrackets, religions, professions, settlements } = stats;
+  const {
+    demographics,
+    causesOfDeath,
+    ageBrackets,
+    religions,
+    professions,
+    history = [] as HistoryChartSample[],
+    milestones = [] as HistoryEventPin[],
+    economy = null as EconomicTelemetrySnapshot | null,
+  } = stats;
 
+  const totalWealth = settlements.reduce((s: number, r: any) => s + (r.wealth || 0), 0);
   const totalFood = settlements.reduce((s: number, r: any) => s + r.food, 0);
   const totalWood = settlements.reduce((s: number, r: any) => s + r.wood, 0);
   const totalOre = settlements.reduce((s: number, r: any) => s + r.ore, 0);
@@ -265,16 +269,48 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
     color: r.color,
   }));
 
-  const chartW = 720;
-  const chartH = 190;
-  const padL = 42;
-  const padR = 16;
-  const padT = 14;
-  const padB = 26;
-  const plotW = chartW - padL - padR;
-  const plotH = chartH - padT - padB;
+  const handleSort = (key: LedgerSortKey) => {
+    if (sortKey === key) {
+      setSortDesc((d) => !d);
+    } else {
+      setSortKey(key);
+      setSortDesc(true);
+    }
+  };
 
-  const hoveredPoint = hoverIdx != null && history[hoverIdx] ? history[hoverIdx] : null;
+  const sortIndicator = (key: LedgerSortKey) =>
+    sortKey === key ? (sortDesc ? ' ↓' : ' ↑') : '';
+
+  const flows = economy?.flows;
+  const stock = economy?.stockpileBreakdown;
+  const workshops = economy?.workshops;
+  const trade = economy?.trade;
+
+  const balanceRows = flows
+    ? [
+        {
+          label: 'Food & Rations',
+          prod: flows.foodProducedPerYear,
+          cons: flows.foodConsumedPerYear,
+          net: flows.netFoodPerYear,
+          color: '#34d399',
+        },
+        {
+          label: 'Timber & Lumber',
+          prod: flows.woodProducedPerYear,
+          cons: flows.woodConsumedPerYear,
+          net: flows.netWoodPerYear,
+          color: '#84cc16',
+        },
+        {
+          label: 'Ore & Minerals',
+          prod: flows.oreProducedPerYear,
+          cons: flows.oreConsumedPerYear,
+          net: flows.netOrePerYear,
+          color: '#a78bfa',
+        },
+      ]
+    : [];
 
   return (
     <div className="w-full h-full overflow-y-auto p-4 md:p-6 flex flex-col gap-5 bg-slate-950/60">
@@ -282,10 +318,10 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
         <div>
           <h2 className="m-0 text-base font-bold text-slate-50 font-display">
-            World Telemetry, Demographics &amp; Historical Charts
+            World Telemetry, Economy &amp; Historical Trends
           </h2>
           <div className="text-xs text-slate-400">
-            Tick {liveTick} · Year {Math.floor(liveTick / 400) + 1} · Periodic census &amp; mortality analytics
+            Tick {liveTick} · Year {Math.floor(liveTick / 400) + 1} · Census, resource flows &amp; trade analytics
           </div>
         </div>
 
@@ -353,9 +389,9 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
         </div>
 
         <div className="p-3">
-          <div className="text-[11px] text-slate-400">Realm Stockpiles</div>
-          <div className="text-lg font-bold text-lime-300 font-mono-tabular mt-0.5">
-            {totalFood + totalWood + totalOre}
+          <div className="text-[11px] text-slate-400">Wealth &amp; Stockpiles</div>
+          <div className="text-lg font-bold text-amber-300 font-mono-tabular mt-0.5">
+            {totalWealth}
           </div>
           <div className="text-[11px] text-slate-500 font-mono-tabular">
             {totalFood}F · {totalWood}W · {totalOre}O
@@ -363,16 +399,284 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
         </div>
 
         <div className="p-3">
-          <div className="text-[11px] text-slate-400">Civic &amp; Culture</div>
+          <div className="text-[11px] text-slate-400">Civic &amp; Trade</div>
           <div className="text-lg font-bold text-slate-100 font-mono-tabular mt-0.5">
-            {totalBuildings}
+            {totalBuildings} built
           </div>
           <div className="text-[11px] text-slate-500 font-mono-tabular">
-            {settlements.length} realms · {demographics.totalFestivalsHeld || 0} feasts
-            {(demographics.activeGoldenAges || 0) > 0 ? ` · ✨ ${demographics.activeGoldenAges} Golden` : ''}
+            {trade ? `${trade.totalRoutes} routes · ${trade.totalCargoMoved} cargo` : `${settlements.length} realms`}
           </div>
         </div>
       </div>
+
+      {/* Interactive Historical Time-Series SVG Explorer */}
+      <HistoricalTrendChart
+        history={history}
+        milestones={milestones}
+        onSelectSettlement={onSelectSettlement}
+        onOpenWar={onOpenWar}
+        onPanTo={onPanTo}
+        onClose={onClose}
+      />
+
+      {/* Deep Economic, Trade & Resource Flow Breakdown */}
+      {economy && (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+            {/* 1. Annual Production vs Consumption Balance Sheet */}
+            <div className="rounded-xl border border-white/10 bg-slate-900/75 p-4 flex flex-col gap-3">
+              <div className="flex items-baseline justify-between gap-2 border-b border-white/8 pb-2">
+                <div>
+                  <h3 className="m-0 text-sm font-bold text-slate-100">Annual Resource Flow</h3>
+                  <div className="text-[11px] text-slate-400">Estimated production vs. upkeep per year</div>
+                </div>
+                <span className="text-[11px] font-mono-tabular text-violet-300 whitespace-nowrap">
+                  +{flows?.craftedPerYear || 0} crafted/yr
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-3">
+                {balanceRows.map((row) => {
+                  const maxBar = Math.max(10, row.prod, row.cons);
+                  const prodPct = Math.min(100, (row.prod / maxBar) * 100);
+                  const consPct = Math.min(100, (row.cons / maxBar) * 100);
+                  return (
+                    <div key={row.label} className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-200 font-medium">{row.label}</span>
+                        <span
+                          className={`font-mono-tabular font-semibold ${
+                            row.net > 0 ? 'text-emerald-400' : row.net < 0 ? 'text-rose-400' : 'text-slate-300'
+                          }`}
+                        >
+                          {row.net >= 0 ? '+' : ''}
+                          {row.net}/yr
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <div className="h-1.5 w-full rounded bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded"
+                            style={{ width: `${prodPct}%`, backgroundColor: row.color }}
+                          />
+                        </div>
+                        <div className="h-1.5 w-full rounded bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded bg-rose-400/70"
+                            style={{ width: `${consPct}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-between text-[10px] text-slate-400 font-mono-tabular">
+                        <span>Produced: {row.prod}/yr</span>
+                        <span>Upkeep: {row.cons}/yr</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Raw vs Crafted Supply Chain & Workshops */}
+            <div className="rounded-xl border border-white/10 bg-slate-900/75 p-4 flex flex-col gap-3">
+              <div className="flex items-baseline justify-between gap-2 border-b border-white/8 pb-2">
+                <div>
+                  <h3 className="m-0 text-sm font-bold text-slate-100">Supply Chain &amp; Workshops</h3>
+                  <div className="text-[11px] text-slate-400">Raw harvests converted into finished goods</div>
+                </div>
+                <span className="text-[11px] font-mono-tabular text-sky-300 whitespace-nowrap">
+                  {workshops?.activeWorkshops || 0}/{workshops?.totalWorkshops || 0} active
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-lg border border-white/8 bg-slate-950/60 p-2.5 flex flex-col gap-1">
+                  <div className="text-[11px] font-semibold text-amber-300 uppercase tracking-wider">Raw Stockpiles</div>
+                  <div className="flex justify-between text-slate-300 font-mono-tabular">
+                    <span>Grain &amp; Food</span>
+                    <strong>{stock?.raw.food ?? 0}</strong>
+                  </div>
+                  <div className="flex justify-between text-slate-300 font-mono-tabular">
+                    <span>Timber</span>
+                    <strong>{stock?.raw.wood ?? 0}</strong>
+                  </div>
+                  <div className="flex justify-between text-slate-300 font-mono-tabular">
+                    <span>Raw Ore</span>
+                    <strong>{stock?.raw.ore ?? 0}</strong>
+                  </div>
+                  <div className="flex justify-between text-slate-300 font-mono-tabular">
+                    <span>Quarried Stone</span>
+                    <strong>{stock?.raw.stone ?? 0}</strong>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-white/8 bg-slate-950/60 p-2.5 flex flex-col gap-1">
+                  <div className="text-[11px] font-semibold text-violet-300 uppercase tracking-wider">Crafted Goods</div>
+                  <div className="flex justify-between text-slate-300 font-mono-tabular">
+                    <span>Baked Bread</span>
+                    <strong>{stock?.crafted.bread ?? 0}</strong>
+                  </div>
+                  <div className="flex justify-between text-slate-300 font-mono-tabular">
+                    <span>Sawmill Planks</span>
+                    <strong>{stock?.crafted.plank ?? 0}</strong>
+                  </div>
+                  <div className="flex justify-between text-slate-300 font-mono-tabular">
+                    <span>Ingots &amp; Tech</span>
+                    <strong>{stock?.crafted.ingots ?? 0}</strong>
+                  </div>
+                  <div className="flex justify-between text-slate-300 font-mono-tabular">
+                    <span>Arms &amp; Luxury</span>
+                    <strong>{(stock?.crafted.gear ?? 0) + (stock?.crafted.luxury ?? 0) + (stock?.crafted.other ?? 0)}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono-tabular border-t border-white/8 pt-2">
+                <span>Workers Assigned: <strong className="text-slate-200">{workshops?.assignedWorkers ?? 0}</strong></span>
+                <span>Queued: <strong className="text-slate-200">{workshops?.queuedTasks ?? 0}</strong></span>
+                <span>Lifetime Crafted: <strong className="text-emerald-300">{workshops?.totalCrafted ?? 0}</strong></span>
+              </div>
+            </div>
+
+            {/* 3. Trade Network Summary & Top Traded Commodities */}
+            <div className="rounded-xl border border-white/10 bg-slate-900/75 p-4 flex flex-col gap-3">
+              <div className="flex items-baseline justify-between gap-2 border-b border-white/8 pb-2">
+                <div>
+                  <h3 className="m-0 text-sm font-bold text-slate-100">Commerce &amp; Maritime Trade</h3>
+                  <div className="text-[11px] text-slate-400">Overland caravans, river barges &amp; trade fairs</div>
+                </div>
+                <span className="text-[11px] font-mono-tabular text-emerald-300 whitespace-nowrap">
+                  {trade?.totalCargoMoved ?? 0} units moved
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs font-mono-tabular">
+                <div className="rounded-lg border border-white/8 bg-slate-950/60 px-2.5 py-2">
+                  <div className="text-[10px] text-slate-400">Land Caravans</div>
+                  <div className="text-sm font-bold text-slate-100 mt-0.5">
+                    {trade?.activeCaravans ?? 0} active · {trade?.landRoutes ?? 0} routes
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/8 bg-slate-950/60 px-2.5 py-2">
+                  <div className="text-[10px] text-slate-400">Sea Barges</div>
+                  <div className="text-sm font-bold text-sky-300 mt-0.5">
+                    {trade?.activeBarges ?? 0} sailing · {trade?.bargeRoutes ?? 0} routes
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/8 bg-slate-950/60 px-2.5 py-2">
+                  <div className="text-[10px] text-slate-400">Trade Deliveries</div>
+                  <div className="text-sm font-bold text-amber-300 mt-0.5">
+                    {trade?.totalTrades ?? 0} trips ({trade?.fairExchanges ?? 0} fairs)
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/8 bg-slate-950/60 px-2.5 py-2">
+                  <div className="text-[10px] text-slate-400">Maritime Harvest</div>
+                  <div className="text-sm font-bold text-teal-300 mt-0.5">
+                    {trade?.fishCaught ?? 0} fish · {trade?.bargeDeliveries ?? 0} barge runs
+                  </div>
+                </div>
+              </div>
+
+              {trade && trade.goodsTraded.length > 0 ? (
+                <div className="text-[11px] text-slate-300 border-t border-white/8 pt-2">
+                  <span className="text-slate-400 mr-1.5">Top Exports:</span>
+                  {trade.goodsTraded.slice(0, 4).map((g: { resource: string; amount: number }, idx: number) => (
+                    <span key={g.resource} className="font-mono-tabular">
+                      {idx > 0 ? ' · ' : ''}
+                      {formatResourceLabel(g.resource)} ({g.amount})
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-500 border-t border-white/8 pt-2">
+                  Caravans and sea barges exchange surpluses once friendly towns accumulate extra goods.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Active Trade Routes Table */}
+          {trade && trade.routes.length > 0 && (
+            <div className="rounded-xl border border-white/10 bg-slate-900/75 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between">
+                <div>
+                  <h3 className="m-0 text-sm font-bold text-slate-100">Active Trade Corridors</h3>
+                  <div className="text-[11px] text-slate-400">
+                    Click either partner settlement to center camera &amp; open its realm inspector
+                  </div>
+                </div>
+                <span className="text-[11px] text-slate-400 font-mono-tabular">
+                  {trade.routes.length} routes
+                </span>
+              </div>
+              <div className="overflow-x-auto max-h-[220px] overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-[11px] text-slate-400 bg-slate-950/50">
+                      <th className="py-2 px-3 font-semibold">Corridor</th>
+                      <th className="py-2 px-3 font-semibold">Mode</th>
+                      <th className="py-2 px-3 font-semibold text-right">Distance</th>
+                      <th className="py-2 px-3 font-semibold text-right">Trips</th>
+                      <th className="py-2 px-3 font-semibold text-right">Cargo Moved</th>
+                      <th className="py-2 px-3 font-semibold">Last Cargo</th>
+                      <th className="py-2 px-3 font-semibold text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/6">
+                    {trade.routes.map((r: TradeRouteTelemetry) => (
+                      <tr key={r.id} className="hover:bg-slate-800/60 h-9">
+                        <td className="py-1.5 px-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onSelectSettlement?.(r.fromId)}
+                            className="bg-transparent border-0 p-0 text-sky-300 hover:text-sky-200 underline decoration-white/20 underline-offset-2 font-semibold cursor-pointer text-xs"
+                          >
+                            {r.fromName}
+                          </button>
+                          <span className="mx-1.5 text-slate-500">↔</span>
+                          <button
+                            type="button"
+                            onClick={() => onSelectSettlement?.(r.toId)}
+                            className="bg-transparent border-0 p-0 text-sky-300 hover:text-sky-200 underline decoration-white/20 underline-offset-2 font-semibold cursor-pointer text-xs"
+                          >
+                            {r.toName}
+                          </button>
+                        </td>
+                        <td className="py-1.5 px-3 text-slate-300 whitespace-nowrap">
+                          {r.transportMode === 'barge' ? '⛴️ Sea Barge' : '🐪 Caravan'}
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono-tabular text-slate-300">
+                          {r.distance} tiles
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono-tabular text-slate-200">
+                          {r.tripsCompleted}
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono-tabular text-emerald-300 font-semibold">
+                          {r.cargoMoved}
+                        </td>
+                        <td className="py-1.5 px-3 text-slate-300 whitespace-nowrap">
+                          {r.lastResource ? formatResourceLabel(r.lastResource) : '—'}
+                        </td>
+                        <td
+                          className={`py-1.5 px-3 text-right font-semibold whitespace-nowrap ${
+                            r.status === 'Active'
+                              ? 'text-emerald-400'
+                              : r.status === 'Disrupted'
+                                ? 'text-rose-400'
+                                : 'text-amber-300'
+                          }`}
+                        >
+                          {r.status}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 2x2 Interactive SVG Donut / Pie Charts */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -413,196 +717,14 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
         />
       </div>
 
-      {/* Historical Time-Series SVG Line Chart */}
-      <div className="rounded-xl border border-white/10 bg-slate-900/75 p-4 flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-2.5">
-          <div>
-            <h3 className="m-0 text-sm font-bold text-slate-100">Historical World Trajectory</h3>
-            <div className="text-[11px] text-slate-400">
-              Sampled deterministically every 20 simulation ticks ({history.length} points stored)
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 bg-slate-950/80 p-1 rounded-lg border border-white/10">
-            {(
-              [
-                ['demographics', 'Population'],
-                ['stockpiles', 'Stockpiles'],
-                ['military', 'Civic & War'],
-              ] as Array<[TrendCategory, string]>
-            ).map(([cat, label]) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => {
-                  setTrendCategory(cat);
-                  setHoverIdx(null);
-                }}
-                className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                  trendCategory === cat
-                    ? 'bg-sky-500 text-slate-950'
-                    : 'bg-transparent text-slate-300 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-4 flex-wrap">
-            {activeSeries.map((s) => (
-              <div key={s.key} className="flex items-center gap-1.5 text-slate-300">
-                <span className="w-3 h-0.5 inline-block" style={{ backgroundColor: s.color }} />
-                <span>{s.label}</span>
-                {hoveredPoint && (
-                  <span className="font-mono-tabular text-slate-100 font-semibold">
-                    {hoveredPoint[s.key] ?? 0}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-          <div className="text-[11px] text-slate-400 font-mono-tabular">
-            {hoveredPoint
-              ? `Year ${hoveredPoint.year} · Tick ${hoveredPoint.tick}`
-              : history.length > 0
-                ? `Ticks ${history[0].tick}–${history[history.length - 1].tick}`
-                : 'Awaiting samples'}
-          </div>
-        </div>
-
-        {history.length < 2 ? (
-          <div className="h-[150px] flex items-center justify-center text-xs text-slate-400 text-center px-4">
-            Awaiting at least 2 simulation snapshots (unpause or advance 20 ticks to plot historical trends).
-          </div>
-        ) : (
-          <div className="w-full overflow-hidden">
-            <svg
-              viewBox={`0 0 ${chartW} ${chartH}`}
-              className="w-full h-[190px]"
-              onMouseLeave={() => setHoverIdx(null)}
-            >
-              {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-                const y = padT + plotH * (1 - frac);
-                const val = Math.round(maxTrendVal * frac);
-                return (
-                  <g key={frac}>
-                    <line
-                      x1={padL}
-                      y1={y}
-                      x2={chartW - padR}
-                      y2={y}
-                      stroke="#1e293b"
-                      strokeDasharray="3 3"
-                    />
-                    <text
-                      x={padL - 6}
-                      y={y + 3}
-                      textAnchor="end"
-                      fill="#64748b"
-                      fontSize="10"
-                      className="font-mono-tabular"
-                    >
-                      {val}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {activeSeries.map((s) => {
-                const pts = history.map((pt: any, idx: number) => {
-                  const x = padL + (idx / Math.max(1, history.length - 1)) * plotW;
-                  const y = padT + plotH - (Number(pt[s.key] ?? 0) / maxTrendVal) * plotH;
-                  return `${x.toFixed(1)},${y.toFixed(1)}`;
-                });
-                return (
-                  <polyline
-                    key={s.key}
-                    fill="none"
-                    stroke={s.color}
-                    strokeWidth="2.2"
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    points={pts.join(' ')}
-                  />
-                );
-              })}
-
-              {hoverIdx != null && history[hoverIdx] && (
-                <line
-                  x1={padL + (hoverIdx / Math.max(1, history.length - 1)) * plotW}
-                  y1={padT}
-                  x2={padL + (hoverIdx / Math.max(1, history.length - 1)) * plotW}
-                  y2={padT + plotH}
-                  stroke="#475569"
-                  strokeWidth="1"
-                />
-              )}
-
-              {hoverIdx != null && history[hoverIdx] && activeSeries.map((s) => {
-                const x = padL + (hoverIdx / Math.max(1, history.length - 1)) * plotW;
-                const y = padT + plotH - (Number(history[hoverIdx][s.key] ?? 0) / maxTrendVal) * plotH;
-                return (
-                  <circle
-                    key={`dot-${s.key}`}
-                    cx={x}
-                    cy={y}
-                    r="3.5"
-                    fill={s.color}
-                    stroke="#0f172a"
-                    strokeWidth="1.5"
-                  />
-                );
-              })}
-
-              {history.map((pt: any, idx: number) => {
-                const sliceW = plotW / Math.max(1, history.length - 1);
-                const x = padL + idx * sliceW - sliceW / 2;
-                return (
-                  <rect
-                    key={`hit-${pt.tick}-${idx}`}
-                    x={Math.max(padL, x)}
-                    y={padT}
-                    width={Math.max(4, sliceW)}
-                    height={plotH}
-                    fill="transparent"
-                    onMouseEnter={() => setHoverIdx(idx)}
-                  />
-                );
-              })}
-
-              <text
-                x={padL}
-                y={chartH - 6}
-                fill="#64748b"
-                fontSize="10"
-                className="font-mono-tabular"
-              >
-                Y{history[0].year} (t{history[0].tick})
-              </text>
-              <text
-                x={chartW - padR}
-                y={chartH - 6}
-                textAnchor="end"
-                fill="#64748b"
-                fontSize="10"
-                className="font-mono-tabular"
-              >
-                Y{history[history.length - 1].year} (t{history[history.length - 1].tick})
-              </text>
-            </svg>
-          </div>
-        )}
-      </div>
-
-      {/* Realm Ledger Comparison Table */}
+      {/* Sortable & Clickable Realm Economy & Ledger Comparison Table */}
       <div className="rounded-xl border border-white/10 bg-slate-900/75 overflow-hidden">
-        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+        <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="m-0 text-sm font-bold text-slate-100">Realm Ledger Comparison</h3>
-            <div className="text-[11px] text-slate-400">Click any settlement row to center the world camera</div>
+            <h3 className="m-0 text-sm font-bold text-slate-100">Realm Economy &amp; Ledger Comparison</h3>
+            <div className="text-[11px] text-slate-400">
+              Click column headers to sort · Click any Realm, Monarch, or War count to jump directly there
+            </div>
           </div>
           <span className="text-[11px] text-slate-400 font-mono-tabular">{settlements.length} active</span>
         </div>
@@ -612,32 +734,79 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
             <thead>
               <tr className="border-b border-white/10 text-[11px] text-slate-400 bg-slate-950/50">
                 <th className="py-2 px-3 font-semibold">Realm</th>
-                <th className="py-2 px-3 font-semibold">Era</th>
-                <th className="py-2 px-3 font-semibold">Dominant Creed</th>
-                <th className="py-2 px-3 font-semibold text-right">Pop</th>
-                <th className="py-2 px-3 font-semibold text-right">Food</th>
-                <th className="py-2 px-3 font-semibold text-right">Wood</th>
-                <th className="py-2 px-3 font-semibold text-right">Ore</th>
-                <th className="py-2 px-3 font-semibold text-right">Built</th>
-                <th className="py-2 px-3 font-semibold text-right">Troops</th>
-                <th className="py-2 px-3 font-semibold text-right">Renown</th>
-                <th className="py-2 px-3 font-semibold text-right">Refugees</th>
-                <th className="py-2 px-3 font-semibold text-right">Wars</th>
+                <th className="py-2 px-3 font-semibold">Monarch / Ruler</th>
+                <th className="py-2 px-3 font-semibold">Era · Creed</th>
+                <th
+                  onClick={() => handleSort('population')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Pop{sortIndicator('population')}
+                </th>
+                <th
+                  onClick={() => handleSort('wealth')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Wealth{sortIndicator('wealth')}
+                </th>
+                <th
+                  onClick={() => handleSort('netFoodPerYear')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Net Food/yr{sortIndicator('netFoodPerYear')}
+                </th>
+                <th
+                  onClick={() => handleSort('craftedStock')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Crafted{sortIndicator('craftedStock')}
+                </th>
+                <th
+                  onClick={() => handleSort('tradeVolume')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Trade Vol{sortIndicator('tradeVolume')}
+                </th>
+                <th
+                  onClick={() => handleSort('buildingsCount')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Built{sortIndicator('buildingsCount')}
+                </th>
+                <th
+                  onClick={() => handleSort('soldiersCount')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Troops{sortIndicator('soldiersCount')}
+                </th>
+                <th
+                  onClick={() => handleSort('renown')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Renown{sortIndicator('renown')}
+                </th>
+                <th
+                  onClick={() => handleSort('activeWars')}
+                  className="py-2 px-3 font-semibold text-right cursor-pointer hover:text-slate-100 select-none whitespace-nowrap"
+                >
+                  Wars{sortIndicator('activeWars')}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/6">
-              {settlements.length === 0 ? (
+              {sortedSettlements.length === 0 ? (
                 <tr>
                   <td colSpan={12} className="py-6 text-center text-slate-400">
                     No active settlements currently exist in the world.
                   </td>
                 </tr>
               ) : (
-                settlements.map((s: any) => (
+                sortedSettlements.map((s: any) => (
                   <tr
                     key={s.id}
                     onClick={() => {
-                      if (onPanTo) {
+                      if (onSelectSettlement) {
+                        onSelectSettlement(s.id);
+                      } else if (onPanTo) {
                         onPanTo(s.x, s.y);
                         onClose();
                       }
@@ -683,7 +852,13 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
                         </div>
                       ) : (
                         <span className="inline-flex items-center gap-1.5">
-                          <span>{s.tierIcon} {s.name}</span>
+                          <span
+                            className="w-2 h-2 rounded-xs shrink-0"
+                            style={{ backgroundColor: s.bannerColor || '#38bdf8' }}
+                          />
+                          <span className="text-sky-300 hover:text-sky-200 underline decoration-white/15 underline-offset-2">
+                            {s.tierIcon} {s.name}
+                          </span>
                           {onRenameSettlement && (
                             <button
                               type="button"
@@ -701,41 +876,76 @@ export const StatisticsTab: React.FC<StatisticsTabProps> = ({
                         </span>
                       )}
                     </td>
-                    <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
-                      {s.eraIcon} {s.eraName}
+
+                    <td className="py-2 px-3 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
+                      {s.monarchId != null && onSelectAgent ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectAgent(s.monarchId)}
+                          className="bg-transparent border-0 p-0 text-amber-300 hover:text-amber-200 underline decoration-amber-400/30 underline-offset-2 cursor-pointer text-xs font-medium"
+                        >
+                          👑 {s.monarchName || 'Ruler'}
+                        </button>
+                      ) : (
+                        <span className="text-slate-400">{s.monarchName || '—'}</span>
+                      )}
                     </td>
+
                     <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
-                      {s.creedIcon} {s.creedName}
+                      {s.eraIcon} {s.eraName} · {s.creedIcon} {s.creedName}
                     </td>
+
                     <td className="py-2 px-3 text-right font-mono-tabular text-sky-300 font-semibold">
                       {s.population}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono-tabular text-slate-200">{s.food}</td>
-                    <td className="py-2 px-3 text-right font-mono-tabular text-slate-200">{s.wood}</td>
-                    <td className="py-2 px-3 text-right font-mono-tabular text-slate-200">{s.ore}</td>
+                    <td className="py-2 px-3 text-right font-mono-tabular text-amber-300 font-semibold">
+                      {s.wealth ?? 0}
+                    </td>
+                    <td
+                      className={`py-2 px-3 text-right font-mono-tabular font-semibold whitespace-nowrap ${
+                        (s.netFoodPerYear ?? 0) > 0
+                          ? 'text-emerald-400'
+                          : (s.netFoodPerYear ?? 0) < 0
+                            ? 'text-rose-400'
+                            : 'text-slate-300'
+                      }`}
+                      title={`Produced ${s.foodProducedPerYear ?? 0}/yr · Consumed ${s.foodConsumedPerYear ?? 0}/yr`}
+                    >
+                      {(s.netFoodPerYear ?? 0) >= 0 ? '+' : ''}
+                      {s.netFoodPerYear ?? 0}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono-tabular text-violet-300">
+                      {s.craftedStock ?? 0}
+                    </td>
+                    <td
+                      className="py-2 px-3 text-right font-mono-tabular text-slate-200"
+                      title={`Exports ${s.exports ?? 0} · Imports ${s.imports ?? 0} · ${s.tradeRoutesCount ?? 0} routes`}
+                    >
+                      {s.tradeVolume ?? 0}
+                    </td>
                     <td className="py-2 px-3 text-right font-mono-tabular text-emerald-300">{s.buildingsCount}</td>
                     <td className="py-2 px-3 text-right font-mono-tabular text-slate-200">{s.soldiersCount}</td>
                     <td
-                      title={`${s.prestigeTier || 'Nascent'} · ${s.festivalsHeld || 0} festivals`}
+                      title={`${s.prestigeTier || 'Nascent'} · ${s.festivalsHeld || 0} festivals · ${s.economicStatus || 'Balanced'}`}
                       className={`py-2 px-3 text-right font-mono-tabular whitespace-nowrap ${
                         s.goldenAgeActive ? 'text-amber-300 font-semibold' : 'text-slate-200'
                       }`}
                     >
-                      {s.goldenAgeActive ? '✨ ' : ''}{s.renown ?? 10} · {s.prestigeTier || 'Nascent'}
+                      {s.goldenAgeActive ? '✨ ' : ''}
+                      {s.renown ?? 10}
                     </td>
-                    <td
-                      className={`py-2 px-3 text-right font-mono-tabular whitespace-nowrap ${
-                        (s.refugeesReceived || 0) > 0 || (s.refugeesSent || 0) > 0 ? 'text-sky-300' : 'text-slate-500'
-                      }`}
-                    >
-                      +{s.refugeesReceived || 0} / -{s.refugeesSent || 0}
-                    </td>
-                    <td
-                      className={`py-2 px-3 text-right font-mono-tabular font-semibold ${
-                        s.activeWars > 0 ? 'text-rose-400' : 'text-slate-500'
-                      }`}
-                    >
-                      {s.activeWars}
+                    <td className="py-2 px-3 text-right font-mono-tabular" onClick={(ev) => ev.stopPropagation()}>
+                      {s.activeWars > 0 && onOpenWar ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenWar(s.id)}
+                          className="bg-rose-500/15 border border-rose-500/35 rounded px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/25 font-semibold cursor-pointer text-xs font-mono-tabular"
+                        >
+                          ⚔️ {s.activeWars}
+                        </button>
+                      ) : (
+                        <span className="text-slate-500">{s.activeWars}</span>
+                      )}
                     </td>
                   </tr>
                 ))

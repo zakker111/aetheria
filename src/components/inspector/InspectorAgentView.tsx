@@ -14,6 +14,7 @@ interface InspectorAgentViewProps {
   dossier: AgentDossier | null;
   isAlive: boolean;
   onSelectAgent?: (agentId: number) => void;
+  onSelectSettlement?: (settlementId: number) => void;
   onSelectBuilding?: (buildingId: number) => void;
   onPanTo?: (x: number, y: number) => void;
 }
@@ -23,6 +24,7 @@ export const InspectorAgentView: React.FC<InspectorAgentViewProps> = ({
   dossier,
   isAlive,
   onSelectAgent,
+  onSelectSettlement,
   onSelectBuilding,
   onPanTo,
 }) => {
@@ -78,7 +80,18 @@ export const InspectorAgentView: React.FC<InspectorAgentViewProps> = ({
               {dossier?.deathTick != null ? ` · Tick ${dossier.deathTick}` : ''}
             </div>
             <div className="text-[10px] text-red-300 mt-0.5 font-mono-tabular">
-              Legacy: {dossier?.kills ?? e.kills ?? 0} Kills · {dossier?.battlesFought ?? e.battlesFought ?? 0} Battles · {dossier?.buildingsBuilt ?? e.buildingsBuilt ?? 0} Built · {dossier?.settlementName || 'Wilds'}
+              Legacy: {dossier?.kills ?? e.kills ?? 0} Kills · {dossier?.battlesFought ?? e.battlesFought ?? 0} Battles · {dossier?.buildingsBuilt ?? e.buildingsBuilt ?? 0} Built ·{' '}
+              {(dossier?.settlementId ?? e.settlementId) != null && onSelectSettlement ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectSettlement(dossier?.settlementId ?? e.settlementId)}
+                  className="bg-transparent border-0 p-0 text-sky-300 hover:text-sky-200 underline cursor-pointer text-[10px]"
+                >
+                  {dossier?.settlementName || 'Realm'}
+                </button>
+              ) : (
+                dossier?.settlementName || 'Wilds'
+              )}
             </div>
             {dossier?.biography && (
               <div className="text-[10px] text-slate-100 mt-1 italic leading-snug border-t border-red-400/20 pt-1">
@@ -93,15 +106,51 @@ export const InspectorAgentView: React.FC<InspectorAgentViewProps> = ({
             <div className="flex justify-between items-center mb-1.5 font-mono-tabular">
               <span className={`text-[11px] font-bold ${isAlive ? 'text-emerald-300' : 'text-red-300'}`}>
                 {isAlive ? `${e.lifeStage || 'adult'} · Age ${Math.floor(e.age || 0)}` : 'Deceased'}
-                {dossier?.settlementName ? ` · ${dossier.settlementName}` : ''}
+                {dossier?.settlementName && (
+                  <>
+                    {' · '}
+                    {(dossier?.settlementId ?? e.settlementId) != null && onSelectSettlement ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSettlement(dossier?.settlementId ?? e.settlementId)}
+                        className="bg-transparent border-0 p-0 text-sky-300 hover:text-sky-200 underline decoration-sky-400/40 underline-offset-2 cursor-pointer text-[11px] font-semibold"
+                      >
+                        {dossier.settlementName}
+                      </button>
+                    ) : (
+                      dossier.settlementName
+                    )}
+                  </>
+                )}
               </span>
               <span className="text-amber-400 font-semibold text-[11px]">
-                {dossier?.jobTitle || e.job || 'Civilian'}
+                {dossier?.politicalRole || dossier?.jobTitle || e.politicalRole || e.job || 'Civilian'}
               </span>
             </div>
 
+            {(dossier?.ambition || e.ambition) && (() => {
+              const amb = dossier?.ambition || e.ambition;
+              const roleLabel = dossier?.politicalRole || e.politicalRole;
+              return (
+                <div className="text-[10px] text-slate-200 bg-slate-800/55 border border-white/10 px-2 py-1.5 rounded-md mb-2 leading-snug">
+                  <div className="flex items-center justify-between gap-2 font-semibold text-amber-300">
+                    <span>
+                      {amb.icon || '🎭'} {roleLabel ? `${roleLabel} · ` : ''}{amb.label}
+                    </span>
+                    <span className="font-mono-tabular text-sky-300 shrink-0">
+                      {Math.round(amb.progress || 0)}%
+                      {amb.loyalty != null ? ` · Loyalty ${Math.round(amb.loyalty)}%` : ''}
+                    </span>
+                  </div>
+                  {amb.summary && (
+                    <div className="text-slate-300 mt-0.5">{amb.summary}</div>
+                  )}
+                </div>
+              );
+            })()}
+
             {isAlive && dossier?.biography && (
-              <div className="text-[10px] text-slate-300 bg-slate-800/50 border-l-2 border-sky-400/50 px-2 py-1 rounded-r mb-2 leading-snug">
+              <div className="text-[10px] text-slate-300 bg-slate-800/50 border border-white/10 px-2 py-1.5 rounded-md mb-2 leading-snug">
                 {dossier.biography}
               </div>
             )}
@@ -282,6 +331,8 @@ export const InspectorAgentView: React.FC<InspectorAgentViewProps> = ({
                   commander: 'Commander',
                   tank: 'Battle Tank',
                   plane: 'Strike Aircraft',
+                  drone: 'Stealth Drone',
+                  orbital_striker: 'Orbital Gunship',
                   artillery: 'Rocket Artillery',
                   exo_trooper: 'Exo-Trooper',
                   rifleman: 'Rifleman',
@@ -312,6 +363,11 @@ export const InspectorAgentView: React.FC<InspectorAgentViewProps> = ({
                   ⚔️ Stats: DMG {Math.round(e.combat.damage || 10)} · DEF {Math.round((e.combat.defense || 0) * 100)}% · RNG {Number(e.combat.range || e.combat.attackRange || 1.5).toFixed(1)} · SPD {Number(e.combat.speedMultiplier || e.combat.speedMult || 1).toFixed(2)}x
                   {(e.combat.blockChance || 0) > 0 ? ` · 🛡️ Block ${Math.round(e.combat.blockChance * 100)}%` : ''}
                   {e.combat.isFlying ? ' · ✈️ Air Overflight' : e.combat.weaponType === 'tank' ? ' · 🛡️ Heavy Armor' : ''}
+                </div>
+              )}
+              {isAlive && (e.combat?.isFlying || e.combat?.weaponType === 'plane' || e.combat?.weaponType === 'drone' || e.combat?.weaponType === 'orbital_striker') && (
+                <div className="mt-1 px-2 py-1 rounded bg-sky-500/12 border border-sky-400/25 text-sky-200 text-[10px]">
+                  {e.combat?.weaponType === 'orbital_striker' ? '🛰️ Orbital Wing' : e.combat?.weaponType === 'drone' ? '🛸 Autonomous Drone' : '✈️ Air Squadron'} · Sortie Range {Number(e.combat?.range || 4.5).toFixed(1)} · Speed {Number(e.combat?.speedMultiplier || 1.75).toFixed(2)}x
                 </div>
               )}
               <div>⭐ Reputation: {dossier?.reputation ?? Math.round(e.reputation || 0)}</div>

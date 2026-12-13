@@ -4,9 +4,11 @@ interface DynastiesTabProps {
   simulation: any;
   dynasties: any[];
   settlements: any[];
+  focusDynastyId?: number | null;
   onRenameSettlement?: (settlementId: number, newName: string) => void;
   onRenameAgent?: (agentId: number, newName: string) => void;
   onSelectAgent?: (agentId: number) => void;
+  onSelectSettlement?: (settlementId: number) => void;
   onPanTo?: (x: number, y: number) => void;
   onClose?: () => void;
   onRefresh: () => void;
@@ -16,25 +18,40 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
   simulation,
   dynasties,
   settlements,
+  focusDynastyId = null,
   onRenameSettlement,
   onRenameAgent,
   onSelectAgent,
+  onSelectSettlement,
   onPanTo,
   onClose,
   onRefresh,
 }) => {
-  const [selectedDynastyId, setSelectedDynastyId] = useState<number | null>(null);
+  const [selectedDynastyId, setSelectedDynastyId] = useState<number | null>(focusDynastyId);
+  const [lastFocusDynastyId, setLastFocusDynastyId] = useState<number | null>(focusDynastyId);
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
   const [marriageTargetDynastyId, setMarriageTargetDynastyId] = useState<number | null>(null);
   const [editKind, setEditKind] = useState<'monarch' | 'settlement' | null>(null);
   const [draftName, setDraftName] = useState('');
   const [treeZoom, setTreeZoom] = useState<number>(1);
 
+  if (lastFocusDynastyId !== focusDynastyId) {
+    setLastFocusDynastyId(focusDynastyId);
+    if (focusDynastyId != null) {
+      setSelectedDynastyId(focusDynastyId);
+      setSelectedNodeId(null);
+    }
+  }
+
   const currentDynasty = selectedDynastyId
     ? dynasties.find((d) => d.id === selectedDynastyId) || dynasties[0]
     : dynasties[0];
 
   const currentSettlement = settlements.find((s) => s.id === currentDynasty?.settlementId);
+  const currentPolitics =
+    currentSettlement && simulation?.politicsSystem
+      ? simulation.politicsSystem.getSettlementPolitics(currentSettlement.id)
+      : null;
 
   const handleArrangeMarriage = (dynAId: number, dynBId: number) => {
     if (!simulation.dynastySystem) return;
@@ -187,6 +204,15 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
               <div className="min-w-0">
                 <div className="text-base font-bold text-slate-50 truncate">{currentDynasty.name}</div>
                 <div className="text-xs italic text-slate-300">"{currentDynasty.motto}"</div>
+                {currentDynasty.settlementId != null && onSelectSettlement && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSettlement(currentDynasty.settlementId)}
+                    className="mt-1 bg-transparent border-0 p-0 text-[11px] font-semibold text-sky-300 hover:underline cursor-pointer"
+                  >
+                    Realm: {currentDynasty.settlementName} →
+                  </button>
+                )}
               </div>
             </div>
 
@@ -236,7 +262,20 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
               ) : (
                 <div className="flex items-center justify-between gap-2 mt-0.5">
                   <div className="text-sm font-bold text-slate-50 truncate">
-                    {currentDynasty.monarchTitle} {currentDynasty.monarchName}
+                    {onSelectAgent && currentDynasty.monarchId != null ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectAgent(currentDynasty.monarchId);
+                          onClose?.();
+                        }}
+                        className="bg-transparent border-0 p-0 text-sm font-bold text-amber-200 hover:underline cursor-pointer text-left"
+                      >
+                        {currentDynasty.monarchTitle} {currentDynasty.monarchName}
+                      </button>
+                    ) : (
+                      `${currentDynasty.monarchTitle} ${currentDynasty.monarchName}`
+                    )}
                   </div>
                   {onRenameAgent && currentDynasty.monarchId != null && (
                     <button
@@ -282,13 +321,39 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
               <div className="p-2 bg-slate-900/50 rounded-md">
                 <div className="text-[10px] text-slate-500">ROYAL CONSORT</div>
                 <div className="font-semibold text-slate-50 truncate">
-                  {currentDynasty.consortName || 'Unmarried'}
+                  {onSelectAgent && currentDynasty.consortId != null ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectAgent(currentDynasty.consortId);
+                        onClose?.();
+                      }}
+                      className="bg-transparent border-0 p-0 text-slate-100 font-semibold hover:text-sky-300 hover:underline cursor-pointer truncate max-w-full"
+                    >
+                      {currentDynasty.consortName || 'Consort'}
+                    </button>
+                  ) : (
+                    currentDynasty.consortName || 'Unmarried'
+                  )}
                 </div>
               </div>
               <div className="p-2 bg-slate-900/50 rounded-md">
                 <div className="text-[10px] text-slate-500">DESIGNATED HEIR</div>
                 <div className="font-semibold text-sky-400 truncate">
-                  {currentDynasty.heirName || 'None'}
+                  {onSelectAgent && currentDynasty.heirId != null ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectAgent(currentDynasty.heirId);
+                        onClose?.();
+                      }}
+                      className="bg-transparent border-0 p-0 text-sky-400 font-semibold hover:underline cursor-pointer truncate max-w-full"
+                    >
+                      {currentDynasty.heirName || 'Heir'}
+                    </button>
+                  ) : (
+                    currentDynasty.heirName || 'None'
+                  )}
                 </div>
               </div>
             </div>
@@ -345,9 +410,22 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
                   <div className="text-[11px] text-slate-400">
                     <div>
                       Rival Claimant:{' '}
-                      <span className="text-slate-200 font-semibold">
-                        {currentDynasty.pretenderName || 'None'}
-                      </span>
+                      {onSelectAgent && currentDynasty.pretenderId != null ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectAgent(currentDynasty.pretenderId);
+                            onClose?.();
+                          }}
+                          className="bg-transparent border-0 p-0 text-amber-300 font-semibold hover:underline cursor-pointer"
+                        >
+                          {currentDynasty.pretenderName || 'Claimant'}
+                        </button>
+                      ) : (
+                        <span className="text-slate-200 font-semibold">
+                          {currentDynasty.pretenderName || 'None'}
+                        </span>
+                      )}
                     </div>
                     <div className="font-mono-tabular">
                       Unrest: {Math.round(currentDynasty.crisisTension || 0)}%
@@ -517,15 +595,24 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
                     </button>
                   )
                 )}
+                {onSelectSettlement && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSettlement(currentSettlement.id)}
+                    className="py-1.5 px-3 bg-sky-400/15 border border-sky-400/40 text-sky-300 rounded-md text-xs font-semibold cursor-pointer hover:bg-sky-400/25 whitespace-nowrap shrink-0"
+                  >
+                    Inspect {currentSettlement.name}
+                  </button>
+                )}
                 {onPanTo && (
                   <button
                     onClick={() => {
                       onPanTo(currentSettlement.center.x, currentSettlement.center.y);
                       onClose?.();
                     }}
-                    className="py-1.5 px-3 bg-sky-400/15 border border-sky-400/40 text-sky-400 rounded-md text-xs font-semibold cursor-pointer hover:bg-sky-400/25 whitespace-nowrap shrink-0"
+                    className="py-1.5 px-3 bg-slate-800 border border-white/15 text-slate-200 rounded-md text-xs font-semibold cursor-pointer hover:bg-slate-700 whitespace-nowrap shrink-0"
                   >
-                    📍 Pan to Capital ({currentSettlement.name})
+                    📍 Pan to Capital
                   </button>
                 )}
               </>
@@ -734,6 +821,162 @@ export const DynastiesTab: React.FC<DynastiesTabProps> = ({
                   Inspect Dossier
                 </button>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Royal Court, Lords & Vassal Towns */}
+        {currentPolitics && (
+          <div className="mt-3 p-4 rounded-xl bg-slate-900/75 border border-white/10 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="m-0 text-sm font-bold text-slate-50">
+                  Royal Court, Lords &amp; Vassal Towns
+                </h3>
+                <div className="text-xs text-slate-400 mt-0.5 font-mono-tabular">
+                  {currentPolitics.regimeLabel} · {currentPolitics.sovereignTitle} {currentPolitics.sovereignName}
+                  {currentPolitics.sovereignAmbition
+                    ? ` · ${currentPolitics.sovereignAmbition.icon} ${currentPolitics.sovereignAmbition.label} (${currentPolitics.sovereignAmbition.progress}%)`
+                    : ''}
+                </div>
+              </div>
+              {currentPolitics.overlord && (
+                <div className="text-xs text-amber-300 font-mono-tabular">
+                  {currentPolitics.overlord.vassalTitle} under{' '}
+                  {onSelectSettlement ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSettlement(currentPolitics.overlord.overlordId)}
+                      className="bg-transparent border-0 p-0 text-amber-200 underline cursor-pointer font-semibold"
+                    >
+                      {currentPolitics.overlord.overlordName}
+                    </button>
+                  ) : (
+                    currentPolitics.overlord.overlordName
+                  )}
+                  {' · '}Fealty {currentPolitics.overlord.fealty}%
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 pt-2 border-t border-white/8">
+              {/* Court Lords */}
+              <div className="flex flex-col gap-1.5">
+                <div className="text-xs font-semibold text-slate-300">
+                  Court Lords &amp; Ministers ({currentPolitics.courtLords?.length || 0})
+                </div>
+                {Array.isArray(currentPolitics.courtLords) && currentPolitics.courtLords.length > 0 ? (
+                  <div className="divide-y divide-white/6">
+                    {currentPolitics.courtLords.map((lord: any) => (
+                      <div
+                        key={`cl_${lord.agentId}`}
+                        className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-slate-100 font-semibold truncate">
+                            {lord.officeTitle}{' '}
+                            {onSelectAgent ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelectAgent(lord.agentId);
+                                  onClose?.();
+                                }}
+                                className="bg-transparent border-0 p-0 text-sky-300 hover:underline cursor-pointer font-semibold"
+                              >
+                                {lord.agentName}
+                              </button>
+                            ) : (
+                              lord.agentName
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {lord.ambitionIcon} {lord.ambitionLabel} ({lord.progress}%)
+                          </div>
+                        </div>
+                        <div className="font-mono-tabular text-[11px] shrink-0 text-slate-300">
+                          Loyalty{' '}
+                          <span
+                            className={
+                              lord.loyalty >= 65
+                                ? 'text-emerald-300 font-semibold'
+                                : lord.loyalty >= 40
+                                  ? 'text-amber-300 font-semibold'
+                                  : 'text-rose-300 font-semibold'
+                            }
+                          >
+                            {lord.loyalty}%
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-500">No titled court lords appointed yet.</div>
+                )}
+              </div>
+
+              {/* Vassal Towns */}
+              <div className="flex flex-col gap-1.5">
+                <div className="text-xs font-semibold text-slate-300">
+                  Sworn Vassal Towns ({currentPolitics.vassals?.length || 0})
+                </div>
+                {Array.isArray(currentPolitics.vassals) && currentPolitics.vassals.length > 0 ? (
+                  <div className="divide-y divide-white/6">
+                    {currentPolitics.vassals.map((v: any) => (
+                      <div
+                        key={`vt_${v.settlementId}`}
+                        className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-slate-100 font-semibold truncate">
+                            {onSelectSettlement ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectSettlement(v.settlementId)}
+                                className="bg-transparent border-0 p-0 text-amber-300 hover:underline cursor-pointer font-semibold"
+                              >
+                                {v.settlementName}
+                              </button>
+                            ) : (
+                              v.settlementName
+                            )}
+                            {v.vassalLordName ? (
+                              <span className="text-slate-300 font-normal">
+                                {' · '}
+                                {v.vassalTitle} {v.vassalLordName}
+                              </span>
+                            ) : null}
+                          </div>
+                          {v.ambitionLabel && (
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {v.ambitionIcon || '🎭'} {v.ambitionLabel}
+                            </div>
+                          )}
+                        </div>
+                        <div className="font-mono-tabular text-[11px] shrink-0">
+                          Fealty{' '}
+                          <span
+                            className={
+                              v.fealty >= 60
+                                ? 'text-emerald-300 font-semibold'
+                                : v.fealty >= 35
+                                  ? 'text-amber-300 font-semibold'
+                                  : 'text-rose-300 font-semibold'
+                            }
+                          >
+                            {v.fealty}%
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-500">
+                    No subject towns currently sworn to {currentSettlement?.name || 'this realm'}.
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}

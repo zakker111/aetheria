@@ -57,54 +57,125 @@ export class Interaction {
     switch(this.currentTool) {
       case "inspect": {
         soundManager.playClick();
-        // Find nearest agent first, then building, then resource
         let closest = null;
-        let minDist = 4.0;
-        
+
+        let minAgentDist = 2.6;
         for (const agent of this.simulation.agents) {
           if (!agent.alive) continue;
           const d = Math.hypot(agent.x - x, agent.y - y);
-          if (d < minDist) {
-            minDist = d;
+          const isFlying = agent.combat?.isFlying || agent.combatRole === "plane" || agent.combat?.weaponType === "plane" || agent.combat?.weaponType === "drone" || agent.combat?.weaponType === "orbital_striker";
+          const limit = isFlying ? 3.2 : minAgentDist;
+          if (d < limit && (d < minAgentDist || isFlying)) {
+            minAgentDist = d;
             closest = { entity: agent, kind: "agent" };
           }
         }
-        
+
+        if (!closest && this.simulation.infrastructureSystem?.railConvoys?.length > 0) {
+          let minTrainDist = 2.4;
+          for (const c of this.simulation.infrastructureSystem.railConvoys) {
+            if (!c || c.state === "wrecked") continue;
+            const d = Math.hypot((c.x ?? 0) - x, (c.y ?? 0) - y);
+            if (d < minTrainDist) {
+              minTrainDist = d;
+              closest = { entity: c, kind: "train" };
+            }
+          }
+        }
+
+        if (!closest && this.simulation.navalSystem?.vessels?.length > 0) {
+          let minVesselDist = 2.2;
+          for (const v of this.simulation.navalSystem.vessels) {
+            if (!v || v._sunk) continue;
+            const d = Math.hypot((v.x ?? 0) - x, (v.y ?? 0) - y);
+            if (d < minVesselDist) {
+              minVesselDist = d;
+              closest = { entity: v, kind: "vessel" };
+            }
+          }
+        }
+
+        if (!closest && this.simulation.warfareSystem?.warbands) {
+          let minWbDist = 2.5;
+          for (const wb of this.simulation.warfareSystem.warbands.values()) {
+            if (!wb || !wb.active || wb.state === "destroyed") continue;
+            let cx = wb.centroidX ?? wb.x;
+            let cy = wb.centroidY ?? wb.y;
+            if ((cx === undefined || cy === undefined) && Array.isArray(wb.soldiers) && wb.soldiers.length > 0) {
+              let sx = 0, sy = 0, cnt = 0;
+              for (let i = 0; i < wb.soldiers.length; i++) {
+                const sid = wb.soldiers[i];
+                const ag = this.simulation._agentById?.(sid) || this.simulation.agents?.find((a) => a && a.id === sid);
+                if (ag && ag.alive) {
+                  sx += ag.x;
+                  sy += ag.y;
+                  cnt++;
+                }
+              }
+              if (cnt > 0) {
+                cx = sx / cnt;
+                cy = sy / cnt;
+              }
+            }
+            if (cx === undefined || cy === undefined) continue;
+            const d = Math.hypot(cx - x, cy - y);
+            if (d < minWbDist) {
+              minWbDist = d;
+              closest = { entity: { ...wb, x: cx, y: cy, centroidX: cx, centroidY: cy }, kind: "warband" };
+            }
+          }
+        }
+
+        if (!closest && this.simulation.animalSystem?.animals?.length > 0) {
+          let minAnimalDist = 1.8;
+          for (const animal of this.simulation.animalSystem.animals) {
+            if (!animal || animal.alive === false) continue;
+            const d = Math.hypot((animal.x ?? 0) - x, (animal.y ?? 0) - y);
+            if (d < minAnimalDist) {
+              minAnimalDist = d;
+              closest = { entity: animal, kind: "animal" };
+            }
+          }
+        }
+
         if (!closest) {
+          let minBldDist = 2.2;
           for (const b of this.simulation.buildings) {
             const d = Math.hypot(b.x - x, b.y - y);
-            if (d < minDist) {
-              minDist = d;
+            if (d < minBldDist) {
+              minBldDist = d;
               closest = { entity: b, kind: "building" };
             }
           }
         }
 
         if (!closest) {
+          let minResDist = 1.8;
           for (const r of this.simulation.resources) {
             const d = Math.hypot(r.x - x, r.y - y);
-            if (d < minDist) {
-              minDist = d;
+            if (d < minResDist) {
+              minResDist = d;
               closest = { entity: r, kind: "resource" };
             }
           }
         }
 
         if (!closest && this.simulation.settlementSystem) {
+          let minSetDist = 4.0;
           for (const s of this.simulation.settlementSystem.settlements.values()) {
             if (!s.center) continue;
             const d = Math.hypot(s.center.x - x, s.center.y - y);
             const tierRadius = s.tier === "City" ? 25 : s.tier === "Town" ? 20 : s.tier === "Village" ? 16 : 12;
             if (d < 6.0 || d < tierRadius * 0.6) {
-              if (d < minDist || !closest) {
-                minDist = d;
-                closest = { 
+              if (d < minSetDist || !closest) {
+                minSetDist = d;
+                closest = {
                   entity: {
                     ...s,
                     x: s.center.x,
                     y: s.center.y
-                  }, 
-                  kind: "settlement" 
+                  },
+                  kind: "settlement"
                 };
               }
             }
@@ -355,6 +426,48 @@ export class Interaction {
         soundManager.playBless();
         emitGodEffect({ type: "bless", x, y, duration: 1000 });
         this.notify(`🙏 Sacred revelation inspired ${res.inspired} citizens${res.converted > 0 ? ` (${res.converted} converted)` : ''}!`);
+        break;
+      }
+
+      case "inspire_wonder": {
+        const res = this.simulation.inspireWonderAt?.(x, y);
+        if (res?.ok) {
+          soundManager.playBless();
+          emitGodEffect({ type: "inspire_wonder", x, y, duration: 1100 });
+          this.notify(`🏛️ Inspired ${res.label} in ${res.settlementName}!`);
+        } else {
+          this.notify(res?.reason || "Click closer to a living settlement to inspire a Wonder!");
+        }
+        break;
+      }
+
+      case "raise_terrain": {
+        const res = this.simulation.sculptTerrainAt?.(x, y, 18);
+        if (res?.changedTiles > 0) {
+          this.renderer?.invalidateTerrainAt?.(tx, ty, 3);
+          soundManager.playBuild();
+          emitGodEffect({ type: "raise_terrain", x, y, duration: 900 });
+          this.notify(
+            `🏔️ Elevated terrain at (${tx}, ${ty}) (${res.changedTiles} tiles${res.waterCrossings > 0 ? `, ${res.waterCrossings} raised from sea` : ""})!`
+          );
+        } else {
+          this.notify("Terrain already at maximum elevation or protected settlement core!");
+        }
+        break;
+      }
+
+      case "lower_terrain": {
+        const res = this.simulation.sculptTerrainAt?.(x, y, -18);
+        if (res?.changedTiles > 0) {
+          this.renderer?.invalidateTerrainAt?.(tx, ty, 3);
+          soundManager.playBuild();
+          emitGodEffect({ type: "lower_terrain", x, y, duration: 900 });
+          this.notify(
+            `🕳️ Excavated basin at (${tx}, ${ty}) (${res.changedTiles} tiles${res.waterCrossings > 0 ? `, ${res.waterCrossings} flooded` : ""})!`
+          );
+        } else {
+          this.notify("Terrain already at ocean depth or protected settlement core!");
+        }
         break;
       }
 

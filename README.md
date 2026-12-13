@@ -1,6 +1,6 @@
 # 🌍 Aetheria — 2.5D Emergent Civilization & History Simulator
 
-[![Build & Tests](https://img.shields.io/badge/tests-38%2F38%20passing-brightgreen)](#-automated-test-suites)
+[![Build & Tests](https://img.shields.io/badge/tests-41%2F41%20passing-brightgreen)](#-automated-test-suites)
 [![React 19](https://img.shields.io/badge/React-19.3-blue)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.x-blue)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.x-purple)](https://vitejs.dev/)
@@ -58,6 +58,10 @@
 - **Living World History, Named Wars, Multi-Gen Lineages, Great Figures & Game-Feel Polish (Phase 24 · v1.25.0)**: Added deterministic **Named Wars Archive** (`250` concluded wars with historical titles, years, nuclear tallies, and battle summaries), persistent `600`-entry **World Timeline Milestones**, dynamic **Multi-Generation Dynasty Pedigree Trees** (SVG lineage with zoom, consorts, usurpers, and Noble Dossier inspect), zero-RNG **Great Historical Figures** across 5 disciplines (*Monarch*, *General*, *Architect*, *Scholar*, *Prophet*), and an all-time **World Records** showcase inside Chancellery (`C`)—paired with cooldown-gated WebAudio event SFX, trauma camera shake, spatial-grid hover preview tooltips, and direct `Pause / 0.5x / 1x / 2x / 4x / 8x` speed controls.
 - **Naval Fleet Warfare, Era Warships & Interactive Map Lenses (Phase 25 · v1.26.0)**: Coastal and lakeside Docks commission **5 Era-scaled Warship Classes** (*War Longship*, *Armored Galley*, *Broadside Frigate*, *Steam Ironclad*, *Missile Destroyer*) that patrol waters, fight fleet battles with broadside SFX and Chronicle logs, intercept amphibious raid longboats, plunder hostile trade barges, and support land armies with coastal bombardment—paired with the **Map Lens Bar (`M`)**, MiniMap fleet blips, and vessel hover tooltips.
 - **Live Map Heatmaps, Kingdom Action Badges & Engine Performance Pass (Phase 26 · v1.27.0)**: Expanded the `M`-hotkey **Map Lens Bar** to **7 live lenses** (`Standard`, `Diplomacy`, `Epochs`, `Trade & Sea`, **`Density`**, **`Prosperity`**, **`Creed`**) backed by a tick-cached, zero-RNG heatmap engine across both 2.5D isometric and 2D top-down views alongside a compact **Corner Lens Legend** with paired color/text swatches and live world telemetry; added automatic **Kingdom Action Badges** (*Under Siege*, *Famine*, *Crisis*, *Marching to War*, *Unrest*, *Golden Age*, *Wonder %*, *Epoch Ready*, *Trade Boom*) appearing over settlements at mid/far zoom or when paused with enriched hover previews; and delivered mip-cached terrain chunks, zoom-adaptive LOD, batched canvas rendering, scalar threat caching, and a raised `420` late-game population carrying capacity.
+- **Epoch 1–10 Dwell Pacing, Strategic Infrastructure, MAD Balance & World Summary (Phase 27 · v1.27.0)**: Enforced minimum `EPOCH_MIN_DWELL_TICKS` consolidation windows and 35% knowledge carryover caps so civilizations step cleanly through every Epoch without cascading jumps, prioritized Epoch 7–10 strategic infrastructure (`factory`, `research_lab`, `rail_depot`, `nuclear_plant`, `radar_station`, `missile_silo`, `data_hub`, `fusion_lab`) ahead of duplicate housing, rotated spy sabotage targets (`_pickSabotageOp`) alongside `nuclear_stand_down` ultimatums for tense MAD deterrence, added queued non-blocking **Epoch & Wonder Celebration Banners**, the **`🌌 Summary` World Summary Modal** (with live epoch milestones, Wonders, Hall of Legends, and Epoch 10 auto-showcase), inspector **MAD Deterrence** & **Epochs →** controls, and collision-culled zoomed-out settlement plaques and action badges.
+- **Smooth Keyboard Camera Navigation & Inspectable/Followable Fleets, Warbands & Wildlife (Phase 28 · v1.27.0)**: Added smooth frame-time-scaled screen-space `Arrow Keys` camera panning (+ `Shift` 2× sprint boost) in both 2.5D Isometric and 2D Top-Down views with automatic modal gating, separated `+ / -` keyboard zoom from `[ / ]` simulation speed controls, expanded live click-to-inspect, hover tooltips, and **Follow Camera** tracking to **Naval Vessels** (warships, trade barges, fishing boats, amphibious raid boats), **Army Warbands** (with morale, plunder cargo, and clickable squad rosters), and **Wildlife** (deer, boars, wolves) backed by 60fps themed selection reticles.
+- **Tactical Rail Convoys, SAM Radar Shield, Night Cityscapes, Ambient Soundscapes & Curated Scenarios (Phase 29 · v1.28.0)**: Added live Epoch 7–10 **Rail Convoys** (*Steam Freight* → *Electric Maglev*) with wartime raiding and clickable **Follow Camera** Train Inspectors, active **Radar Station** SAM air-defense interception against aircraft/drones and incoming nuclear warheads (bypassed only by divine strikes), orbital laser & SAM intercept visual telemetry, warm era-evolving **Night City Lights**, toggleable procedural **Ambient Soundscapes** (`🎧 Ambient`), **🏔️ Raise / 🕳️ Lower Terrain** sculpting & **🏛️ Inspire Wonder** divine powers, and **5 Curated Start Screen Scenarios** (`Warring Kingdoms`, `Island Armada`, `Atomic Cold War`, `Golden Renaissance`, `Shattered Tribes`).
+- **Kings, Court Lords, Vassals, Personal Ambitions & Dynamic Regimes (`politicsSystem.js`)**: Every realm appoints a Sovereign and 2–4 titled **Court Lords** (*Lord Marshal*, *Grand Chancellor*, *High Steward*, *Margrave*) alongside **Vassal Dukes** in captured/tributary towns—each driven by deterministic **Personal Ambitions** (*Usurp the Crown*, *Seize Dictatorial Rule*, *Found a Republic*, *Win Democratic Suffrage*, *Restore the Monarchy*, *Win Sovereignty*, *Build Immortal Wonders*, *Steward Prosperity*, *Expand the Borders*, *Loyalist Shield*). Overlords automatically defend attacked vassals while loyal vassals honor war levies (and disloyal ones defy summons and wage *Wars of Independence*), realms shift dynamically between **Monarchies**, **Republics**, **Democracies** (scheduled & snap elections), and **Dictatorships** (wartime coups & civic revolutions), and political history surfaces across the Chronicle, Diplomacy Map Lens, City Chronicles, and Inspector panels.
 
 ### ⚓ Coastal, River & Bridge Engineering
 - **Great Lakes & Connected River Watersheds**: Procedural worlds carve expansive organic lakes (up to 28 tiles across) linked naturally high-to-low by meandering 2–4 tile wide rivers, flared lake inlets/outlets, highland feeder tributaries, and gentle riparian valley banks.
@@ -81,15 +85,17 @@
 
 | Action | Control / Hotkey | Description |
 | :--- | :--- | :--- |
-| **Pan Camera** | `Right-Click Drag` or `WASD` / `Arrow Keys` | Move the camera across the world map |
-| **Zoom View** | `Mouse Wheel` or `+` / `-` | Zoom in and out |
-| **Inspect Entity** | `Left-Click` on citizen, building, or town | Opens detailed telemetry in the Inspector Panel |
+| **Pan Camera** | `Drag` or `Arrow Keys` (+ `Shift` sprint) | Smoothly move the camera across the world map |
+| **Zoom View** | `Mouse Wheel` or `+` / `-` | Zoom in and out smoothly |
+| **Inspect & Follow** | `Left-Click` on citizen, train, ship, warband, beast, building, or town | Opens live telemetry & Follow Camera in the Inspector Panel |
 | **Jump to Front Line** | Click on `⚔️ Battle Banner` in HUD | Centers camera directly on active battlefield |
 | **Toggle Wars Panel** | `W` or click **Wars** in TopBar | View active wars, casualties, casus belli, and treaties |
 | **Toggle Chancellery** | `C` or click **Chancellery** in TopBar | Browse Dynasties, Diplomacy, **People & Legends**, Houses, Heirlooms, and Archives |
 | **Toggle Societies Panel** | Click **Societies** in TopBar | Inspect kingdoms, populations, leaders, and stockpile reserves |
+| **World Summary** | Click **🌌 Summary** in Controls | Review Epoch milestones, Great Wonders, Sovereign Realms, and Hall of Legends |
 | **Toggle Chronicle** | Click **Chronicle** in TopBar | Browse world history, declarations, and great deeds |
-| **Close Modal / Overlay** | `Escape` | Close open Chancellery or Guide modals |
+| **Toggle Ambient Audio** | Click **🎧 Ambient** in Controls | Enable or mute subtle era-reactive wind & harmonic soundscapes |
+| **Close Modal / Overlay** | `Escape` | Close open World Summary, Chancellery, or Guide modals |
 | **Pause / Resume** | `Spacebar` | Toggle simulation time pause |
 | **Speed Controls** | `⏸`, `0.5x`–`8x` buttons or `[` / `]` | Direct simulation clock pacing from Pause up to 8x blitz |
 | **Toggle 2.5D Mode** | Click `📐 2.5D View` button | Toggle between 2.5D Isometric and 2D Top-Down rendering |
@@ -97,11 +103,12 @@
 | **Cycle Map Lenses** | `M` or click Map Lens Bar | Switch between `Standard`, `Diplomacy`, `Epochs`, `Trade & Sea`, `Density`, `Prosperity`, and `Creed` map overlays |
 
 ### ⚡ Divine Powers Dock (Hotkeys `1`–`0`)
-- **`1` Inspect**: Inspect any citizen, building, resource node, or territory.
+- **`1` Inspect**: Inspect any citizen, train, ship, warband, beast, building, resource node, or territory.
 - **`2` Citizen**: Spawn a new autonomous citizen with randomized traits.
 - **`3` Food / `4` Water**: Create fertile berry bushes or freshwater springs.
 - **`5` Wood / `6` Ore**: Plant ancient groves or seed rich iron veins.
 - **`7` House / `8` Workshop / `9` Farm / `⚓` Dock / `🌉` Bridge / `🧱` Wall / `🗼` Tower**: Place building foundations (`⚓ Dock` snaps to shorelines; `🌉 Bridge` spans 1–10 tile rivers; `🧱 Wall` builds/toggles gates or repairs breaches; `🗼 Tower` erects active defensive watchtowers).
+- **`🏔️` Raise / `🕳️` Lower / `🏛️` Inspire Wonder**: Sculpt coastlines/hills (protecting town cores) or accelerate Great Wonders & scholarly breakthroughs.
 - **`0` Bless / Smite**: Bestow divine abundance or cast lightning down upon heretics.
 - **`Remove` Tool**: Cleanly erase structures, resource nodes, fortification wall/gate segments, or bridges.
 - **Provoke War / Enforce Peace**: Instigate casus belli or compel belligerents to sign a peace concordat.
@@ -134,13 +141,13 @@ Open your browser and navigate to `http://localhost:3000`.
 
 ## 🧪 Automated Test Suites
 
-Aetheria maintains 38 comprehensive automated test suites enforcing 100% save/load determinism, the full 10-Epoch Human History progression, Scholar Knowledge, Governments & Laws, Era Crises, economic loops, living ecology, deeper structures, Lv 1–3 upgradable buildings, enduring heritage landmarks, continuous city expansion, historical agent lives, heirlooms, Named Wars, Milestone Timelines, Multi-Generation Lineages, Great Historical Figures, World Records, Naval Fleet Warfare, tactical weapon classes, formidable military mustering, lopsided peace treaties, Atomic Deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and high-population performance:
+Aetheria maintains 41 comprehensive automated test suites enforcing 100% save/load determinism, the full 10-Epoch Human History progression, Scholar Knowledge, Governments & Laws, Politics/Lords/Vassals/Dynamic Regimes, Era Crises, rail logistics, radar SAM deterrence, terrain sculpting, curated scenarios, economic loops, living ecology, deeper structures, Lv 1–3 upgradable buildings, enduring heritage landmarks, continuous city expansion, historical agent lives, heirlooms, Named Wars, Milestone Timelines, Multi-Generation Lineages, Great Historical Figures, World Records, Naval Fleet Warfare, inspectable/followable entities, tactical weapon classes, formidable military mustering, lopsided peace treaties, Atomic Deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and high-population performance:
 
 ```bash
-# Run all 38 automated test suites (CI parity)
+# Run all 41 automated test suites (CI parity)
 npm test
 
-# Run fast verification & determinism tier (26 rapid suites)
+# Run fast verification & determinism tier (29 rapid suites)
 npm run test:fast
 
 # Run deep multi-thousand-tick endurance tier (12 suites)
@@ -196,6 +203,9 @@ npm run build
 | **Lopsided Peace, Nuclear Targeting & Weapons** | `tests/peace_nukes_weapons.mjs` | Lopsided war surrender/peace negotiation, nuclear targeting of enemy housing & attacking warbands, and tactical weapon class stats/counters |
 | **World History, Lineages & Great Figures** | `tests/phase24_history_and_feel.mjs` | Named Wars archive (>20 retained), persistent Milestones timeline & backfill, multi-gen lineage metadata, deterministic Great Figures & World Records, and determinism |
 | **Naval Warfare & Map Overlays** | `tests/phase25_naval_overlays.mjs` | Era 1–10 warship blueprints, naval fleet combat, barge & raid interception, shore bombardment, Chronicle entries, and mid-battle save/load determinism |
+| **Camera Navigation & Inspectables** | `tests/phase28_camera_and_inspectables.mjs` | Inspect payloads, live refresh/death/sink/disband cleanup, and click hit-testing across naval vessels, warbands, and wildlife |
+| **Tactical Logistics, Radar, Sculpting & v1.28** | `tests/phase29_tactical_world_v128.mjs` | Rail convoys & wartime raiding, Radar SAM warhead interception & save/load parity, Terrain sculpting & Wonder boost, and all 5 Curated Scenarios |
+| **Kings, Court Lords, Vassals & Dynamic Regimes** | `tests/politics_lords_vassals_regimes.mjs` | Sovereign/court lord/vassal offices & ambitions, overlord defense & vassal war levies/rebellions, Republic/Democracy elections, military coups, civic revolutions, Chronicle logs & save/load determinism |
 
 ---
 
@@ -250,11 +260,12 @@ git push -u origin main
 │   │   ├── tradeSystem.js      # Commercial trade routes and caravan logistics
 │   │   ├── civilizationAgeSystem.js # 10 Epochs, Scholar Knowledge, Wonders & Atomic deterrence
 │   │   ├── governanceSystem.js # Historical governments, 3-slot social laws & stability
+│   │   ├── politicsSystem.js   # Kings, court lords, vassals, ambitions, elections, coups & revolutions
 │   │   ├── crisisSystem.js     # World-shaping Era Crises & interactive countermeasures
 │   │   ├── chronicleSystem.js  # Living historical chronicle and event logger
 │   │   └── religionSystem.js   # Beliefs, temples, missionaries, and inquisitions
 │   └── utils/             # Deterministic PRNG, math, spatial hashing & gzipped IndexedDB saveStorage.ts
-├── tests/                 # 38 automated regression & determinism test suites
+├── tests/                 # 41 automated regression & determinism test suites
 ├── index.html             # HTML5 entry point
 ├── package.json           # Scripts and dependencies
 └── vite.config.ts         # Vite bundler configuration (relative base for Pages)

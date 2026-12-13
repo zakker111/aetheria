@@ -83,6 +83,14 @@ export class WorldState {
     this._blockCounts = new Uint16Array(numBlocks);
     this._agentBlockCounts = new Uint16Array(numBlocks);
     this._resBlockCounts = new Uint16Array(numBlocks);
+    this._animalBlockCounts = new Uint16Array(numBlocks);
+    this._resSpatialSeq = 0;
+    this._bldSpatialSeq = 0;
+    this._staticBucketCache = new Map();
+    this._staticBucketResSeq = -1;
+    this._staticBucketBldSeq = -1;
+    this._persistentResCache = new Map();
+    this._persistentResSeq = -1;
     this._radActiveCount = -1;
     // Sim clock is wired by Simulation after construction; used only to bound
     // cache growth across ticks (stale-by-epoch entries are pruned, never read).
@@ -1047,6 +1055,93 @@ export class WorldState {
     return true;
   }
 
+  /**
+   * Sculpt terrain elevation in a smooth diamond/radial brush and recalculate biomes cleanly.
+   * Preserves active settlement center tiles from drowning abruptly into deep water.
+   */
+  sculptTerrain(cx, cy, delta, radius = 2.5, protectedCenters = []) {
+    const W = this.width;
+    const H = this.height;
+    const tx0 = Math.floor(cx);
+    const ty0 = Math.floor(cy);
+    const rCeil = Math.max(1, Math.ceil(radius));
+    let changedTiles = 0;
+    let raisedToLand = 0;
+    let loweredToWater = 0;
+
+    for (let dy = -rCeil; dy <= rCeil; dy++) {
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        const x = tx0 + dx;
+        const y = ty0 + dy;
+        if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
+        const dist = Math.hypot(dx, dy);
+        if (dist > radius + 0.35) continue;
+
+        const falloff = Math.max(0.25, 1 - dist / (radius + 0.65));
+        const idx = y * W + x;
+        const prevElev = this.elevation[idx] ?? 25;
+        const prevBiome = this.biome[idx];
+
+        let protectedCenter = false;
+        if (delta < 0 && Array.isArray(protectedCenters)) {
+          for (let p = 0; p < protectedCenters.length; p++) {
+            const pc = protectedCenters[p];
+            if (pc && Math.hypot(pc.x - x, pc.y - y) <= 2.2) {
+              protectedCenter = true;
+              break;
+            }
+          }
+        }
+
+        const minElev = protectedCenter ? 18 : 2;
+        const nextElev = Math.max(minElev, Math.min(98, prevElev + delta * falloff));
+        this.elevation[idx] = nextElev;
+
+        const moist = this.moisture[idx] ?? 0.5;
+        const temp = this.temperature[idx] ?? 0.5;
+
+        if (nextElev < 14 && !protectedCenter) {
+          this.waterLevel[idx] = Math.max(2.0, 2.2 - nextElev * 0.04);
+          this.biome[idx] = 'water';
+          if (this.roadTiles) this.roadTiles[idx] = 0;
+          if (prevBiome !== 'water') loweredToWater++;
+        } else {
+          this.waterLevel[idx] = 0;
+          if (this.riverFlow) this.riverFlow[idx] = 0;
+          if (this.lakeTiles) this.lakeTiles[idx] = 0;
+          if (this.iceTiles) this.iceTiles[idx] = 0;
+
+          if (nextElev < 18) this.biome[idx] = 'beach';
+          else if (nextElev > 80) this.biome[idx] = temp < 0.3 ? 'snow' : 'mountain';
+          else if (nextElev > 62) this.biome[idx] = 'highland';
+          else if (moist < 0.2) this.biome[idx] = temp > 0.6 ? 'desert' : 'tundra';
+          else if (moist > 0.66) this.biome[idx] = temp > 0.6 ? 'jungle' : 'forest';
+          else this.biome[idx] = 'grassland';
+
+          if (prevBiome === 'water' && this.biome[idx] !== 'water') raisedToLand++;
+        }
+
+        if (Math.abs(nextElev - prevElev) >= 0.05 || prevBiome !== this.biome[idx]) {
+          changedTiles++;
+        }
+      }
+    }
+
+    if (changedTiles > 0) {
+      this._tilesCache = null;
+      this._scanEpoch = (this._scanEpoch + 1) | 0;
+    }
+
+    return {
+      changedTiles,
+      raisedToLand,
+      loweredToWater,
+      centerX: tx0,
+      centerY: ty0,
+      radius: rCeil,
+    };
+  }
+
   // Road network accessors (persistent ground layer: 1 = dirt road, 2 = paved stone road)
   isRoad(x, y) {
     if (x < 0 || x >= this.width || y < 0 || y >= this.height) return false;
@@ -1587,7 +1682,9 @@ export class WorldState {
     // without scanning. Must stay in sync with every add/remove path.
     if (entity) {
       if (entity.type === 'agent') this._agentBlockCounts[bIdx]++;
-      else if (entity.type === 'resource') this._resBlockCounts[bIdx]++;
+      else if (entity.type === 'resource') { this._resBlockCounts[bIdx]++; this._resSpatialSeq++; }
+      else if (entity.type === 'building') { this._bldSpatialSeq++; }
+      else if (entity.type === 'animal') { this._animalBlockCounts[bIdx]++; }
       entity._sx = fx;
       entity._sy = fy;
     }
@@ -1613,7 +1710,14 @@ export class WorldState {
       if (this._blockCounts[bIdx] > 0) this._blockCounts[bIdx]--;
       if (entity) {
         if (entity.type === 'agent' && this._agentBlockCounts[bIdx] > 0) this._agentBlockCounts[bIdx]--;
-        else if (entity.type === 'resource' && this._resBlockCounts[bIdx] > 0) this._resBlockCounts[bIdx]--;
+        else if (entity.type === 'resource') {
+          if (this._resBlockCounts[bIdx] > 0) this._resBlockCounts[bIdx]--;
+          this._resSpatialSeq++;
+        } else if (entity.type === 'building') {
+          this._bldSpatialSeq++;
+        } else if (entity.type === 'animal' && this._animalBlockCounts[bIdx] > 0) {
+          this._animalBlockCounts[bIdx]--;
+        }
       }
     }
     if (cell.length === 0) {
@@ -1659,6 +1763,9 @@ export class WorldState {
     this._blockCounts.fill(0);
     this._agentBlockCounts.fill(0);
     this._resBlockCounts.fill(0);
+    this._animalBlockCounts.fill(0);
+    this._resSpatialSeq++;
+    this._bldSpatialSeq++;
     for (const agent of agents) {
       if (agent.alive !== false) this.addToSpatialIndex(Math.floor(agent.x), Math.floor(agent.y), agent);
     }
@@ -1750,18 +1857,76 @@ export class WorldState {
 
   // Type-partitioned canonical scan cache: traverses 4x4 blocks directly into
   // { agents, resources, buildings, animals } without allocating an intermediate list.
+  // Static resources and buildings persist across agent-movement invalidations via
+  // _staticBucketCache until a resource or building actually enters/leaves the spatial index.
   _getScanBuckets(x, y, r) {
     const key = ((y * this.width + x) << 6) | (r & 63);
     let buckets = this._scanBucketCache.get(key);
     if (buckets !== undefined) return buckets;
 
-    const agents = [];
-    const resources = [];
-    const buildings = [];
-    const animals = [];
-    const cachedFull = this._scanCache.get(key);
+    if (this._staticBucketResSeq !== this._resSpatialSeq || this._staticBucketBldSeq !== this._bldSpatialSeq) {
+      if (this._staticBucketCache.size > 0) this._staticBucketCache.clear();
+      this._staticBucketResSeq = this._resSpatialSeq;
+      this._staticBucketBldSeq = this._bldSpatialSeq;
+    }
 
-    if (cachedFull !== undefined) {
+    const staticPair = this._staticBucketCache.get(key);
+    const agents = [];
+    const animals = [];
+    let resources;
+    let buildings;
+
+    const cachedFull = staticPair === undefined ? this._scanCache.get(key) : undefined;
+
+    if (staticPair !== undefined) {
+      resources = staticPair.resources;
+      buildings = staticPair.buildings;
+      const ir = Math.max(0, r | 0);
+      const minX = Math.max(0, x - ir), maxX = Math.min(this.width - 1, x + ir);
+      const minY = Math.max(0, y - ir), maxY = Math.min(this.height - 1, y + ir);
+      const rSq = r * r;
+      const w = this.width;
+      const grid = this.spatialGrid;
+      const aCounts = this._agentBlockCounts;
+      const aniCounts = this._animalBlockCounts;
+      const bCols = this._blockCols;
+      const minBy = minY >> 2, maxBy = maxY >> 2;
+      const minBx = minX >> 2, maxBx = maxX >> 2;
+
+      for (let by = minBy; by <= maxBy; by++) {
+        const bRowOffset = by * bCols;
+        const yStart = Math.max(minY, by << 2);
+        const yEnd = Math.min(maxY, (by << 2) + 3);
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          const bIdx = bRowOffset + bx;
+          if (aCounts[bIdx] === 0 && aniCounts[bIdx] === 0) continue;
+          const xStart = Math.max(minX, bx << 2);
+          const xEnd = Math.min(maxX, (bx << 2) + 3);
+          for (let cy = yStart; cy <= yEnd; cy++) {
+            const dy = cy - y;
+            const dySq = dy * dy;
+            const rowOffset = cy * w;
+            for (let cx = xStart; cx <= xEnd; cx++) {
+              const dx = cx - x;
+              if (dx * dx + dySq > rSq) continue;
+              const cell = grid[rowOffset + cx];
+              if (cell && cell.length > 0) {
+                for (let i = 0; i < cell.length; i++) {
+                  const e = cell[i];
+                  const t = e.type;
+                  if (t === 'agent') agents.push(e);
+                  else if (t === 'animal' && e.alive !== false) animals.push(e);
+                }
+              }
+            }
+          }
+        }
+      }
+      if (agents.length > 1) agents.sort((a, b) => a.id - b.id);
+      if (animals.length > 1) animals.sort(_cmpEntityId);
+    } else if (cachedFull !== undefined) {
+      resources = [];
+      buildings = [];
       for (let i = 0; i < cachedFull.length; i++) {
         const e = cachedFull[i];
         const t = e.type;
@@ -1770,7 +1935,11 @@ export class WorldState {
         else if (t === 'building') buildings.push(e);
         else if (t === 'animal' && e.alive !== false) animals.push(e);
       }
+      if (this._staticBucketCache.size > 4096) this._staticBucketCache.clear();
+      this._staticBucketCache.set(key, { resources, buildings });
     } else {
+      resources = [];
+      buildings = [];
       const ir = Math.max(0, r | 0);
       const minX = Math.max(0, x - ir), maxX = Math.min(this.width - 1, x + ir);
       const minY = Math.max(0, y - ir), maxY = Math.min(this.height - 1, y + ir);
@@ -1816,6 +1985,8 @@ export class WorldState {
       if (resources.length > 1) resources.sort(_cmpEntityId);
       if (buildings.length > 1) buildings.sort(_cmpEntityId);
       if (animals.length > 1) animals.sort(_cmpEntityId);
+      if (this._staticBucketCache.size > 4096) this._staticBucketCache.clear();
+      this._staticBucketCache.set(key, { resources, buildings });
     }
 
     buckets = { agents, resources, buildings, animals };
@@ -1890,13 +2061,27 @@ export class WorldState {
 
   _getResourceScan(x, y, r) {
     const key = ((y * this.width + x) << 6) | (r & 63);
-    let resources = this._resourceScanCache.get(key);
+    if (this._persistentResSeq !== this._resSpatialSeq) {
+      if (this._persistentResCache.size > 0) this._persistentResCache.clear();
+      this._persistentResSeq = this._resSpatialSeq;
+    }
+    let resources = this._persistentResCache.get(key);
     if (resources !== undefined) return resources;
 
     const cachedBucket = this._scanBucketCache.get(key);
     if (cachedBucket !== undefined) {
-      this._resourceScanCache.set(key, cachedBucket.resources);
+      if (this._persistentResCache.size > 4096) this._persistentResCache.clear();
+      this._persistentResCache.set(key, cachedBucket.resources);
       return cachedBucket.resources;
+    }
+
+    if (this._staticBucketResSeq === this._resSpatialSeq) {
+      const staticPair = this._staticBucketCache.get(key);
+      if (staticPair !== undefined) {
+        if (this._persistentResCache.size > 4096) this._persistentResCache.clear();
+        this._persistentResCache.set(key, staticPair.resources);
+        return staticPair.resources;
+      }
     }
 
     resources = [];
@@ -1947,7 +2132,8 @@ export class WorldState {
       if (resources.length > 1) resources.sort(_cmpEntityId);
     }
 
-    this._resourceScanCache.set(key, resources);
+    if (this._persistentResCache.size > 4096) this._persistentResCache.clear();
+    this._persistentResCache.set(key, resources);
     return resources;
   }
 

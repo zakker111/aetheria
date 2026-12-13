@@ -13,6 +13,7 @@ const MILESTONE_KINDS = new Set([
   'famine',
   'ruin',
   'dynasty',
+  'politics',
   'figure'
 ]);
 
@@ -76,6 +77,8 @@ export class ChronicleSystem {
       if (category && category !== 'all') {
         if (category === 'war') {
           if (m.kind !== 'war' && m.kind !== 'peace') return false;
+        } else if (category === 'politics') {
+          if (m.kind !== 'politics' && m.kind !== 'dynasty') return false;
         } else if (category === 'crisis') {
           if (m.kind !== 'plague' && m.kind !== 'famine' && m.kind !== 'ruin' && m.kind !== 'fire') return false;
         } else if (category === 'culture') {
@@ -286,6 +289,10 @@ export class ChronicleSystem {
       });
     });
     bus.on('SETTLEMENT_PLUNDERED', (d) => {
+      if (d.mode === 'capture') {
+        this.add('war', `🏛️ ${d.attackerName || 'Victors'} captured ${d.defenderName || 'a town'} intact and requisitioned ${Math.round(d.food || 0)} food, ${Math.round(d.wood || 0)} wood.`);
+        return;
+      }
       this.add('war', `${d.attackerName || 'Raiders'} plundered ${d.defenderName || 'a town'} — ${Math.round(d.food || 0)} food, ${Math.round(d.wood || 0)} wood seized.`);
       this._cityHistory(d.defenderId, {
         category: 'war',
@@ -419,15 +426,149 @@ export class ChronicleSystem {
     });
     bus.on('GOVERNMENT_CHANGED', (d) => {
       if (!d) return;
-      this.add('era', `${d.icon || '⚖️'} ${d.settlementName || 'A realm'} adopted ${d.governmentName || 'new governance'}.`, {
-        icon: d.icon || '⚖️',
+      if (!d.organicRegime) {
+        this.add('era', `${d.icon || '⚖️'} ${d.settlementName || 'A realm'} adopted ${d.governmentName || 'new governance'}.`, {
+          icon: d.icon || '⚖️',
+          settlementId: d.settlementId,
+        });
+        this._cityHistory(d.settlementId, {
+          category: 'war',
+          icon: d.icon || '⚖️',
+          title: `Chartered ${d.governmentName}`,
+          detail: `Reorganized state governance under ${d.governmentName}.`,
+          tick: d.tick,
+        });
+      }
+    });
+    bus.on('ELECTION_HELD', (d) => {
+      if (!d) return;
+      const margin = d.runnerUpName ? ` defeating ${d.runnerUpName} (${d.runnerUpShare || 0}%)` : '';
+      const upsetTag = d.isUpset ? ' in a dramatic upset' : '';
+      this.add('politics', `🗳️ ${d.settlementName} Ballot (Term #${d.termNumber || 1}): ${d.winnerTitle || 'Leader'} ${d.winnerName} (${d.winnerParty || 'Civic'}) won ${d.voteShare || 50}% of votes${upsetTag}${margin}.`, {
+        icon: '🗳️',
+        milestone: Boolean(d.isUpset || d.firstElection),
         settlementId: d.settlementId,
+        agentId: d.winnerId ?? null,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'civic',
+        icon: '🗳️',
+        title: `Election #${d.termNumber || 1}: ${d.winnerName}`,
+        detail: `Won ${d.voteShare || 50}% for ${d.winnerParty || 'Civic'}${margin}.`,
+        tick: d.tick,
+      });
+    });
+    bus.on('REGIME_COUP', (d) => {
+      if (!d) return;
+      this.add('politics', `🦅 COUP D'ETAT! ${d.title || 'Supreme Commander'} ${d.coupLeaderName} overthrew ${d.deposedName || 'the ruling council'} in ${d.settlementName} and proclaimed a Dictatorship (${d.reason || 'Military Coup'}).`, {
+        icon: '🦅',
+        milestone: true,
+        settlementId: d.settlementId,
+        agentId: d.coupLeaderId ?? null,
+        x: d.x,
+        y: d.y,
       });
       this._cityHistory(d.settlementId, {
         category: 'war',
-        icon: d.icon || '⚖️',
-        title: `Chartered ${d.governmentName}`,
-        detail: `Reorganized state governance under ${d.governmentName}.`,
+        icon: '🦅',
+        title: `Dictatorship Coup by ${d.coupLeaderName}`,
+        detail: `Ousted ${d.deposedName || 'prior regime'}; ${d.reason || 'seized emergency rule'}.`,
+        tick: d.tick,
+      });
+    });
+    bus.on('REVOLUTION_OCCURRED', (d) => {
+      if (!d) return;
+      const icon = d.kind === 'monarchy' ? '👑' : d.kind === 'democracy' ? '🗳️' : '🏛️';
+      const verb = d.kind === 'monarchy' ? 'restored the Monarchy' : `proclaimed a ${d.newGovernmentName || d.kind}`;
+      this.add('politics', `${icon} REVOLUTION! Led by ${d.leaderName}, citizens of ${d.settlementName} toppled ${d.deposedName || 'the old regime'} and ${verb} (${d.reason || 'civic upheaval'}).`, {
+        icon,
+        milestone: true,
+        settlementId: d.settlementId,
+        agentId: d.leaderId ?? null,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.settlementId, {
+        category: 'civic',
+        icon,
+        title: `${d.newGovernmentName || 'New Regime'} Proclaimed`,
+        detail: `${d.leaderName} toppled ${d.deposedName || 'the prior regime'} (${d.reason || 'revolution'}).`,
+        tick: d.tick,
+      });
+    });
+    bus.on('VASSAL_OATH_SWORN', (d) => {
+      if (!d) return;
+      const gift = d.foodGift ?? d.grainTribute ?? 0;
+      const tribute = gift > 0 ? ` and sent ${gift} grain tribute` : '';
+      this.add('politics', `🏰 ${d.vassalTitle || 'Vassal Lord'} ${d.lordName || 'of ' + d.vassalName} reaffirmed fealty from ${d.vassalName} to ${d.overlordName}${tribute}.`, {
+        icon: '🏰',
+        milestone: false,
+        settlementId: d.vassalId,
+        settlementIds: [d.vassalId, d.overlordId].filter((id) => id != null),
+        agentId: d.lordId ?? null,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.vassalId, {
+        category: 'civic',
+        icon: '🏰',
+        title: `Swore Fealty to ${d.overlordName}`,
+        detail: `${d.vassalTitle || 'Vassal Lord'} ${d.lordName || ''} rendered${tribute || ' homage'}.`,
+        tick: d.tick,
+      });
+      this._cityHistory(d.overlordId, {
+        category: 'civic',
+        icon: '👑',
+        title: `Tribute from ${d.vassalName}`,
+        detail: `${d.vassalTitle || 'Vassal'} ${d.lordName || d.vassalName} reaffirmed vassalage${tribute}.`,
+        tick: d.tick,
+      });
+    });
+    bus.on('VASSAL_REBELLION', (d) => {
+      if (!d) return;
+      this.add('war', `🔥 VASSAL REBELLION! ${d.vassalTitle || 'Vassal Lord'} ${d.lordName || ''} renounced ${d.overlordName}'s rule and declared ${d.vassalName}'s War of Independence!`, {
+        icon: '🔥',
+        milestone: true,
+        settlementId: d.vassalId,
+        attackerId: d.vassalId,
+        defenderId: d.overlordId,
+        settlementIds: [d.vassalId, d.overlordId].filter((id) => id != null),
+        agentId: d.lordId ?? null,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.vassalId, {
+        category: 'war',
+        icon: '🔥',
+        title: `Declared Independence from ${d.overlordName}`,
+        detail: d.reason || `${d.vassalTitle || 'Lord'} ${d.lordName} broke oaths of fealty.`,
+        tick: d.tick,
+      });
+      this._cityHistory(d.overlordId, {
+        category: 'war',
+        icon: '🔥',
+        title: `Vassal Uprising: ${d.vassalName}`,
+        detail: `${d.vassalTitle || 'Vassal'} ${d.lordName} rose in rebellion.`,
+        tick: d.tick,
+      });
+    });
+    bus.on('COURT_INTRIGUE', (d) => {
+      if (!d) return;
+      this.add('politics', `🎭 ${d.settlementName}: ${d.title} — ${d.detail}`, {
+        icon: '🎭',
+        milestone: Boolean(d.milestone),
+        settlementId: d.settlementId,
+        agentId: d.actorId ?? null,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.settlementId, {
+        category: d.intrigueKind === 'border_claim' || d.intrigueKind === 'court_purge' ? 'war' : 'civic',
+        icon: '🎭',
+        title: d.title,
+        detail: d.detail,
         tick: d.tick,
       });
     });
@@ -681,6 +822,36 @@ export class ChronicleSystem {
         title: `Launched Atomic Strike on ${tgt}`,
         detail: d.reason || `Detonated nuclear weapon over ${tgt}.`,
         tick: d.tick,
+        x: d.x,
+        y: d.y,
+      });
+    });
+    bus.on('RADAR_INTERCEPT', (d) => {
+      if (!d) return;
+      if (d.kind === 'warhead') {
+        this.add('war', `📡 SAM INTERCEPTION! ${d.settlementName || 'Air Defense'}'s radar battery shot down an incoming ${d.attackerName || 'hostile'} nuclear warhead mid-flight!`, {
+          icon: '📡',
+          milestone: true,
+          settlementId: d.settlementId,
+          x: d.x,
+          y: d.y,
+        });
+        this._cityHistory(d.settlementId, {
+          category: 'war',
+          icon: '📡',
+          title: `Warhead Intercepted Mid-Flight`,
+          detail: `Radar SAM defense neutralized an atomic warhead from ${d.attackerName || 'a hostile power'}.`,
+          tick: d.tick,
+          x: d.x,
+          y: d.y,
+        });
+      }
+    });
+    bus.on('RAIL_CONVOY_RAIDED', (d) => {
+      if (!d) return;
+      this.add('war', `🚂 Freight Raid! Hostile forces ambushed ${d.name || 'a rail convoy'} bound from ${d.originName || 'the depot'}.`, {
+        icon: '🚂',
+        settlementId: d.originId,
         x: d.x,
         y: d.y,
       });

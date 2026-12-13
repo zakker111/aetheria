@@ -674,7 +674,9 @@ export class FortificationSystem {
       let dmg = 0;
       if (b.buildingType === 'radar_station') {
         const targetAir = Boolean(target.combatRole === 'plane' || target.combat?.isFlying);
-        dmg = Math.round((targetAir ? 42 : 16) * (1 + (lvl - 1) * 0.42));
+        dmg = Math.round((targetAir ? 46 : 18) * (1 + (lvl - 1) * 0.42));
+        b.radarIntercepts = (b.radarIntercepts || 0) + 1;
+        b.lastInterceptTick = tick;
       } else {
         const baseDmg = eraId >= 6 ? 30 : eraId >= 5 ? 24 : eraId >= 3 ? 18 : 13;
         dmg = Math.round(baseDmg * wonderMult * levelMult * (b.buildingType === 'castle' ? 1.2 : 1.0));
@@ -689,6 +691,7 @@ export class FortificationSystem {
       if (nextHp <= 35 && nextHp > 0) target.wounded = true;
 
       if (Array.isArray(combatEffects)) {
+        const targetAir = Boolean(target.combatRole === 'plane' || target.combat?.isFlying);
         combatEffects.push({
           x: target.x,
           y: target.y,
@@ -696,12 +699,23 @@ export class FortificationSystem {
           fromY: b.y + 0.5,
           toX: target.x,
           toY: target.y,
-          type: b.buildingType === 'radar_station' ? 'tracer_fire' : (eraId >= 6 ? 'tracer_fire' : eraId >= 5 ? 'musket_shot' : 'arrow'),
-          duration: 12,
+          type: b.buildingType === 'radar_station' ? (targetAir ? 'sam_intercept' : 'tracer_fire') : (eraId >= 6 ? 'tracer_fire' : eraId >= 5 ? 'musket_shot' : 'arrow'),
+          duration: b.buildingType === 'radar_station' && targetAir ? 15 : 12,
         });
       }
 
       if (nextHp <= 0) {
+        if (b.buildingType === 'radar_station') {
+          this.sim?.eventBus?.emit('RADAR_INTERCEPT', {
+            kind: 'aircraft',
+            settlementId: b.settlementId,
+            buildingId: b.id,
+            targetName: target.fullName || target.name || target.combat?.weaponType || 'Hostile Aircraft',
+            x: target.x,
+            y: target.y,
+            tick,
+          });
+        }
         if (warfare && typeof warfare._recordCombatKill === 'function') {
           let homeGuard = null;
           const town = this.sim.settlementSystem?.settlements?.get(b.settlementId);
@@ -723,6 +737,101 @@ export class FortificationSystem {
         }
       }
     }
+  }
+
+  /**
+   * Attempt deterministic Radar Air-Defense interception of an incoming hostile missile/nuke strike.
+   * Uses a deterministic hash (zero RNG stream mutation) and per-station cooldown so saturation strikes can break through.
+   */
+  tryInterceptNuclearStrike(cx, cy, attackerSettlementId = null, targetSettlementId = null, isGodPower = false) {
+    if (isGodPower || !this.sim || !Array.isArray(this.sim.buildings)) return { intercepted: false };
+    const tick = this.sim.clock?.tick ?? 0;
+    const defenders = new Set();
+    if (targetSettlementId != null) {
+      defenders.add(targetSettlementId);
+      const allies = this.sim.diplomacySystem?.getAllies?.(targetSettlementId) || [];
+      for (const aId of allies) defenders.add(aId);
+    }
+
+    const candidates = [];
+    for (let i = 0; i < this.sim.buildings.length; i++) {
+      const b = this.sim.buildings[i];
+      if (!b || b.buildingType !== 'radar_station' || !b.complete || b.isRuined) continue;
+      if ((b.health !== undefined && b.health <= 0) || b.settlementId == null) continue;
+      if (attackerSettlementId != null && b.settlementId === attackerSettlementId) continue;
+      if (defenders.size > 0 && !defenders.has(b.settlementId)) continue;
+      if ((b.lastMissileInterceptTick ?? -999) > tick - 35) continue;
+      const lvl = b.level || 1;
+      const radius = 18 + (lvl - 1) * 4;
+      if (Math.hypot(b.x + 0.5 - cx, b.y + 0.5 - cy) <= radius) {
+        candidates.push(b);
+      }
+    }
+    if (candidates.length === 0) return { intercepted: false };
+    candidates.sort((a, b) => ((b.level || 1) - (a.level || 1)) || (a.id - b.id));
+
+    for (let i = 0; i < candidates.length; i++) {
+      const station = candidates[i];
+      const lvl = station.level || 1;
+      const interceptThreshold = Math.min(82, 42 + (lvl - 1) * 14);
+      const hash = Math.abs((cx * 31 + cy * 17 + tick * 13 + station.id * 7) % 100);
+      if (hash < interceptThreshold) {
+        station.lastMissileInterceptTick = tick;
+        station.lastInterceptTick = tick;
+        station.radarIntercepts = (station.radarIntercepts || 0) + 1;
+
+        const targetTown = this.sim.settlementSystem?.settlements?.get(station.settlementId);
+        const attackerTown = attackerSettlementId != null ? this.sim.settlementSystem?.settlements?.get(attackerSettlementId) : null;
+        if (this.sim.warfareSystem?.combatEffects) {
+          this.sim.warfareSystem.combatEffects.push({
+            x: cx,
+            y: cy,
+            fromX: station.x + 0.5,
+            fromY: station.y + 0.5,
+            toX: cx,
+            toY: cy,
+            type: 'sam_intercept',
+            duration: 24,
+          });
+          this.sim.warfareSystem.combatEffects.push({
+            x: cx,
+            y: cy,
+            type: 'explosion',
+            label: '🛡️ WARHEAD INTERCEPTED',
+            duration: 26,
+          });
+        }
+
+        this.sim.diplomacySystem?.recordDiplomaticEvent?.({
+          tick,
+          type: 'defense',
+          outcome: 'intercepted',
+          title: `📡 SAM Radar Intercepted Warhead over ${targetTown?.name || 'Allied Airspace'}`,
+          what: `${targetTown?.name || 'Air Defense'}'s Lv${lvl} Radar Station destroyed an incoming ${attackerTown?.name || 'hostile'} warhead mid-flight.`,
+          why: `Active Radar Air Defense Umbrella`,
+          drivers: [`Station #${station.id} (${station.radarIntercepts} intercepts)`],
+          actors: [station.settlementId, attackerSettlementId].filter((id) => id != null),
+          actorNames: [targetTown?.name, attackerTown?.name].filter(Boolean),
+          x: cx,
+          y: cy,
+        });
+
+        this.sim.eventBus?.emit('RADAR_INTERCEPT', {
+          kind: 'warhead',
+          settlementId: station.settlementId,
+          settlementName: targetTown?.name || `Settlement #${station.settlementId}`,
+          attackerId: attackerSettlementId,
+          attackerName: attackerTown?.name || 'Hostile Power',
+          buildingId: station.id,
+          x: cx,
+          y: cy,
+          tick,
+        });
+
+        return { intercepted: true, station };
+      }
+    }
+    return { intercepted: false };
   }
 
   _repairWalls(tick) {

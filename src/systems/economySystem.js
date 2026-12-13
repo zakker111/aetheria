@@ -44,14 +44,14 @@ export class EconomySystem {
       lumberjack: {
         name: 'Lumberjack',
         description: 'Chops wood from forests',
-        requiredSkills: { gather: 1.5 },
+        requiredSkills: { gather: 1.0 },
         productivity: 1.3,
         wage: 2
       },
       trader: {
         name: 'Trader',
         description: 'Exchanges goods between settlements',
-        requiredSkills: { social: 2.0 },
+        requiredSkills: { gather: 1.2 },
         productivity: 1.0,
         wage: 4
       },
@@ -82,7 +82,7 @@ export class EconomySystem {
       scholar: {
         name: 'Scholar',
         description: 'Researches historical Knowledge Points inside libraries, academies, and labs',
-        requiredSkills: { social: 1.0 },
+        requiredSkills: { gather: 1.0 },
         productivity: 1.25,
         wage: 4
       }
@@ -170,7 +170,12 @@ export class EconomySystem {
         }
       }
     }
-    
+
+    if (bestJob === 'unemployed' && Array.isArray(availableJobs) && availableJobs.length > 0) {
+      const fallback = availableJobs.find(j => j !== 'soldier' && j !== 'unemployed' && this.jobDefinitions[j]);
+      if (fallback) bestJob = fallback;
+    }
+
     return bestJob;
   }
 

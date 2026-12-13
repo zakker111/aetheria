@@ -5,6 +5,7 @@ interface InspectorBuildingViewProps {
   entity: any;
   upgradeReq?: any;
   onSelectAgent?: (agentId: number) => void;
+  onSelectSettlement?: (settlementId: number) => void;
   onUpgradeBuilding?: (buildingId: number) => void;
 }
 
@@ -12,6 +13,7 @@ export const InspectorBuildingView: React.FC<InspectorBuildingViewProps> = ({
   entity: e,
   upgradeReq = null,
   onSelectAgent,
+  onSelectSettlement,
   onUpgradeBuilding,
 }) => {
   const bType = e.buildingType || e.type;
@@ -73,7 +75,22 @@ export const InspectorBuildingView: React.FC<InspectorBuildingViewProps> = ({
       <div className="mt-2 text-[11px] text-slate-300 leading-snug font-mono-tabular">
         <div>
           📍 Position: ({Math.floor(e.x)}, {Math.floor(e.y)})
-          {e.settlementName ? ` · ${e.settlementName}` : ''}
+          {e.settlementName && (
+            <>
+              {' · '}
+              {e.settlementId != null && onSelectSettlement ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectSettlement(e.settlementId)}
+                  className="bg-transparent border-0 p-0 text-sky-300 hover:text-sky-200 underline decoration-sky-400/40 underline-offset-2 cursor-pointer text-[11px] font-semibold"
+                >
+                  {e.settlementName}
+                </button>
+              ) : (
+                e.settlementName
+              )}
+            </>
+          )}
           {e.capacity > 0 ? ` · 📦 Storage ${e.capacity}` : ''}
         </div>
         {e.dedication && (
@@ -89,6 +106,12 @@ export const InspectorBuildingView: React.FC<InspectorBuildingViewProps> = ({
         {currentBonus && (
           <div className="text-emerald-300 mt-1 text-[10px]">
             ✦ Active Lv {lvl} Effect: {currentBonus}
+          </div>
+        )}
+        {bType === 'radar_station' && e.complete && !e.isRuined && (
+          <div className="mt-1.5 px-2 py-1 rounded bg-emerald-500/12 border border-emerald-400/25 text-[10px] text-emerald-200 flex justify-between items-center">
+            <span>📡 SAM &amp; Missile Air-Defense Shield (26t)</span>
+            <span className="font-bold">{e.radarIntercepts || 0} Intercepted</span>
           </div>
         )}
         {(e.builtByName ||

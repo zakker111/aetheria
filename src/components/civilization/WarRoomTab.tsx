@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 
 interface WarRoomTabProps {
   simulation: any;
@@ -6,6 +6,11 @@ interface WarRoomTabProps {
   wars: any[];
   warHistory: any[];
   activeCivilWars: any[];
+  focusWarPair?: [number, number] | null;
+  focusSettlementId?: number | null;
+  focusWarId?: string | number | null;
+  onSelectSettlement?: (settlementId: number) => void;
+  onSelectAgent?: (agentId: number) => void;
   onPanTo?: (x: number, y: number) => void;
   onClose: () => void;
   onRefresh: () => void;
@@ -17,6 +22,11 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
   wars: rawWars,
   warHistory: rawWarHistory,
   activeCivilWars: rawActiveCivilWars,
+  focusWarPair = null,
+  focusSettlementId = null,
+  focusWarId = null,
+  onSelectSettlement,
+  onSelectAgent,
   onPanTo,
   onClose,
   onRefresh,
@@ -25,6 +35,30 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
   const wars = Array.isArray(rawWars) ? rawWars : [];
   const warHistory = Array.isArray(rawWarHistory) ? rawWarHistory : [];
   const activeCivilWars = Array.isArray(rawActiveCivilWars) ? rawActiveCivilWars : [];
+  const focusedRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (focusedRef.current) {
+      focusedRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [focusWarPair, focusSettlementId, focusWarId]);
+
+  const isFocusedWar = (w: any) => {
+    if (focusWarId != null && String(w.id) === String(focusWarId)) return true;
+    if (focusWarPair) {
+      const [a, b] = focusWarPair;
+      if (
+        (w.attackerId === a && w.defenderId === b) ||
+        (w.attackerId === b && w.defenderId === a)
+      ) {
+        return true;
+      }
+    }
+    if (focusSettlementId != null && (w.attackerId === focusSettlementId || w.defenderId === focusSettlementId)) {
+      return true;
+    }
+    return false;
+  };
   const handleResolveCivilWar = (dyn: any, outcome: 'loyalist_victory' | 'usurpation') => {
     if (!simulation.dynastySystem?.resolveCivilWar) return;
     simulation.dynastySystem.resolveCivilWar(dyn, outcome);
@@ -52,14 +86,30 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
 
         {activeCivilWars.map((dyn) => {
           const sHome = settlements.find((s) => s.id === dyn.settlementId);
+          const cwFocused = focusSettlementId != null && dyn.settlementId === focusSettlementId;
           return (
             <div
               key={`cw_${dyn.id}`}
-              className="p-4 rounded-xl bg-red-950/35 border border-amber-500/45 flex flex-col gap-2.5"
+              ref={cwFocused ? focusedRef : undefined}
+              className={`p-4 rounded-xl bg-red-950/35 border flex flex-col gap-2.5 ${
+                cwFocused ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-amber-500/45'
+              }`}
             >
               <div className="flex flex-wrap justify-between items-center gap-2">
                 <div className="font-bold text-[15px] text-amber-100">
-                  Dynastic Civil War — {dyn.settlementName} ({dyn.name})
+                  Dynastic Civil War —{' '}
+                  {onSelectSettlement && dyn.settlementId != null ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSettlement(dyn.settlementId)}
+                      className="bg-transparent border-0 p-0 text-amber-200 font-bold hover:underline cursor-pointer"
+                    >
+                      {dyn.settlementName}
+                    </button>
+                  ) : (
+                    dyn.settlementName
+                  )}{' '}
+                  ({dyn.name})
                 </div>
                 {sHome && onPanTo && (
                   <button
@@ -67,14 +117,37 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
                       onPanTo(sHome.center.x, sHome.center.y);
                       onClose();
                     }}
-                    className="py-1 px-2.5 bg-amber-500/15 border border-amber-500/40 rounded-md text-amber-400 text-[11px] font-semibold cursor-pointer hover:bg-amber-500/25 whitespace-nowrap"
+                    className="py-1 px-2.5 bg-amber-500/15 border border-amber-500/40 rounded-md text-amber-400 text-[11px] font-semibold cursor-pointer hover:bg-amber-500/25 whitespace-nowrap shrink-0"
                   >
                     Pan to Capital
                   </button>
                 )}
               </div>
               <div className="text-xs text-slate-200 font-mono-tabular">
-                Crown: {dyn.civilWar.loyalistMonarchName} vs Claimant: {dyn.civilWar.claimantName}{' '}
+                Crown:{' '}
+                {onSelectAgent && dyn.monarchId != null ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectAgent(dyn.monarchId)}
+                    className="bg-transparent border-0 p-0 text-sky-300 font-semibold hover:underline cursor-pointer"
+                  >
+                    {dyn.civilWar.loyalistMonarchName}
+                  </button>
+                ) : (
+                  dyn.civilWar.loyalistMonarchName
+                )}{' '}
+                vs Claimant:{' '}
+                {onSelectAgent && dyn.civilWar.claimantId != null ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectAgent(dyn.civilWar.claimantId)}
+                    className="bg-transparent border-0 p-0 text-amber-300 font-semibold hover:underline cursor-pointer"
+                  >
+                    {dyn.civilWar.claimantName}
+                  </button>
+                ) : (
+                  dyn.civilWar.claimantName
+                )}{' '}
                 · Cause: {dyn.civilWar.reason}
               </div>
               <div className="text-xs text-slate-300 font-mono-tabular">
@@ -117,10 +190,15 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
                 )
               : [];
 
+            const focused = isFocusedWar(w);
+
             return (
               <div
                 key={w.id || idx}
-                className="p-4 rounded-xl bg-slate-800/70 border border-red-500/30 flex flex-col gap-3.5"
+                ref={focused ? focusedRef : undefined}
+                className={`p-4 rounded-xl bg-slate-800/70 border flex flex-col gap-3.5 ${
+                  focused ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-red-500/30'
+                }`}
               >
                 {/* Named War Header */}
                 <div className="flex flex-wrap justify-between items-center gap-2 border-b border-white/8 pb-2">
@@ -139,7 +217,17 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
                   <div className="flex items-center gap-2.5">
                     <span className="text-xl">{sAttacker?.bannerSymbol || '⚔️'}</span>
                     <div>
-                      <span className="font-bold text-[15px] text-slate-50">{w.attackerName}</span>
+                      {onSelectSettlement && w.attackerId != null ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSettlement(w.attackerId)}
+                          className="bg-transparent border-0 p-0 font-bold text-[15px] text-slate-50 hover:text-sky-300 hover:underline cursor-pointer"
+                        >
+                          {w.attackerName}
+                        </button>
+                      ) : (
+                        <span className="font-bold text-[15px] text-slate-50">{w.attackerName}</span>
+                      )}
                       <span className="text-xs text-slate-400 ml-1.5">(Aggressor)</span>
                     </div>
                   </div>
@@ -154,7 +242,17 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
 
                   <div className="flex items-center gap-2.5">
                     <div className="text-right">
-                      <span className="font-bold text-[15px] text-slate-50">{w.defenderName}</span>
+                      {onSelectSettlement && w.defenderId != null ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSettlement(w.defenderId)}
+                          className="bg-transparent border-0 p-0 font-bold text-[15px] text-slate-50 hover:text-sky-300 hover:underline cursor-pointer"
+                        >
+                          {w.defenderName}
+                        </button>
+                      ) : (
+                        <span className="font-bold text-[15px] text-slate-50">{w.defenderName}</span>
+                      )}
                       <span className="text-xs text-slate-400 ml-1.5">(Defender)</span>
                     </div>
                     <span className="text-xl">{sDefender?.bannerSymbol || '🛡️'}</span>
@@ -330,10 +428,14 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
               const endYr = h.endYear ?? Math.floor((h.endTick || h.startTick || 0) / 400) + 1;
               const dead = (h.casualties?.[h.attackerId] || 0) + (h.casualties?.[h.defenderId] || 0);
               const battlesCount = h.battlesSummary?.totalBattles ?? h.battles?.length ?? 0;
+              const histFocused = isFocusedWar(h);
               return (
                 <div
                   key={h.id || idx}
-                  className="p-3 rounded-lg bg-slate-800/60 border border-white/8"
+                  ref={histFocused ? focusedRef : undefined}
+                  className={`p-3 rounded-lg bg-slate-800/60 border ${
+                    histFocused ? 'border-amber-400 ring-1 ring-amber-400/40' : 'border-white/8'
+                  }`}
                 >
                   <div className="flex justify-between gap-2 text-[11px] text-slate-400 font-mono-tabular">
                     <span>{h.eraName || 'Historic Conflict'}</span>
@@ -343,11 +445,45 @@ export const WarRoomTab: React.FC<WarRoomTabProps> = ({
                     {h.title || `${h.attackerName}–${h.defenderName} War`}
                   </div>
                   <div className="text-[11px] text-slate-300 mt-0.5 font-mono-tabular">
-                    {h.attackerName} vs {h.defenderName} · {dead} Dead · {battlesCount} Battles
+                    {onSelectSettlement && h.attackerId != null ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSettlement(h.attackerId)}
+                        className="bg-transparent border-0 p-0 text-slate-200 font-semibold hover:text-sky-300 hover:underline cursor-pointer"
+                      >
+                        {h.attackerName}
+                      </button>
+                    ) : (
+                      h.attackerName
+                    )}{' '}
+                    vs{' '}
+                    {onSelectSettlement && h.defenderId != null ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSettlement(h.defenderId)}
+                        className="bg-transparent border-0 p-0 text-slate-200 font-semibold hover:text-sky-300 hover:underline cursor-pointer"
+                      >
+                        {h.defenderName}
+                      </button>
+                    ) : (
+                      h.defenderName
+                    )}{' '}
+                    · {dead} Dead · {battlesCount} Battles
                     {(h.nuclearStrikesCount || 0) > 0 ? ` · ☢️ ${h.nuclearStrikesCount}` : ''}
                   </div>
                   <div className="text-[11px] text-emerald-400 font-semibold mt-0.5">
-                    Victor: {victor ? victor.name : 'White Peace'}
+                    Victor:{' '}
+                    {victor && onSelectSettlement ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSettlement(victor.id)}
+                        className="bg-transparent border-0 p-0 text-emerald-300 font-semibold hover:underline cursor-pointer"
+                      >
+                        {victor.name}
+                      </button>
+                    ) : (
+                      victor ? victor.name : 'White Peace'
+                    )}
                   </div>
                   {h.terms && <div className="text-[11px] text-slate-300 mt-0.5">Terms: {h.terms}</div>}
                 </div>

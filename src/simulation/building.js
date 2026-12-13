@@ -12,6 +12,7 @@ export class Building {
     this.complete = false;
     this.isComplete = false;
     this.ownerId = null;
+    this.residentIds = [];
     this.storage = {};
     // Storage capacity: settlements are limited in how much food/wood/stone/
     // ore/water they can keep — warehouses & upgrades expand this (see STORAGE_CAPACITY).
@@ -176,12 +177,13 @@ export class Building {
       constructionProgress: this.constructionProgress,
       complete: this.complete,
       isComplete: this.isComplete ?? (this.complete || (this.constructionProgress >= 100)),
-      isRuined: Boolean(this.isRuined || (this.health !== undefined && this.health <= 0)),
+      isRuined: Boolean(this.isRuined),
       ruinedAtTick: this.ruinedAtTick,
       sabotagedAtTick: this.sabotagedAtTick ?? null,
       sabotagedBy: this.sabotagedBy ?? null,
       destroyedByCause: this.destroyedByCause ?? null,
       ownerId: this.ownerId,
+      residentIds: Array.isArray(this.residentIds) ? [...this.residentIds] : [],
       settlementId: this.settlementId,
       factionId: this.factionId,
       capacity: this.capacity,
@@ -206,6 +208,9 @@ export class Building {
       interredAgentIds: Array.isArray(this.interredAgentIds) ? [...this.interredAgentIds] : [],
       _orePaid: this._orePaid ?? 0,
       _gemPaid: this._gemPaid ?? 0,
+      radarIntercepts: this.radarIntercepts ?? 0,
+      lastInterceptTick: this.lastInterceptTick ?? null,
+      lastMissileInterceptTick: this.lastMissileInterceptTick ?? null,
       storage: { ...this.storage }
     };
   }
@@ -219,12 +224,19 @@ export class Building {
     building.constructionProgress = data.constructionProgress;
     building.complete = data.complete;
     building.isComplete = data.isComplete ?? (data.complete || (data.constructionProgress >= 100));
-    building.isRuined = Boolean(data.isRuined || (data.health !== undefined && data.health <= 0));
+    building.isRuined = data.isRuined !== undefined
+      ? Boolean(data.isRuined)
+      : Boolean(data.health !== undefined && data.health <= 0);
     building.ruinedAtTick = data.ruinedAtTick ?? null;
     building.sabotagedAtTick = data.sabotagedAtTick ?? null;
     building.sabotagedBy = data.sabotagedBy ?? null;
     building.destroyedByCause = data.destroyedByCause ?? null;
     building.ownerId = data.ownerId;
+    if (Array.isArray(data.residentIds)) {
+      building.residentIds = [...data.residentIds];
+    } else if (data.ownerId != null) {
+      building.residentIds = [data.ownerId];
+    }
     if (data.capacity != null) building.capacity = data.capacity;
     if (data.health != null) building.health = data.health;
     if (data.maxHealth != null) building.maxHealth = data.maxHealth;
@@ -247,6 +259,9 @@ export class Building {
     if (Array.isArray(data.interredAgentIds)) building.interredAgentIds = [...data.interredAgentIds];
     if (data._orePaid != null) building._orePaid = data._orePaid;
     if (data._gemPaid != null) building._gemPaid = data._gemPaid;
+    if (data.radarIntercepts != null) building.radarIntercepts = data.radarIntercepts;
+    if (data.lastInterceptTick != null) building.lastInterceptTick = data.lastInterceptTick;
+    if (data.lastMissileInterceptTick != null) building.lastMissileInterceptTick = data.lastMissileInterceptTick;
     building.storage = { ...data.storage };
     return building;
   }

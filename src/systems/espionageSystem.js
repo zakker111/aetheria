@@ -207,11 +207,16 @@ export class EspionageSystem {
     const ageSys = this.sim?.civilizationAgeSystem;
     const targetProg = ageSys?.getNuclearProgram?.(targetSettlement.id);
     const targetInfra = ageSys?.getNuclearInfrastructureStatus?.(targetSettlement.id);
-    if (targetProg && targetProg.unlocked && (targetProg.warheads > 0 || targetInfra?.hasMissileSilo || targetInfra?.hasNuclearPlant || targetProg.progress >= 35)) {
-      if ((targetInfra?.hasMissileSilo || targetInfra?.hasNuclearPlant) && (tick % 2 === 0)) {
+    const slot = (fromSettlement.id * 3 + targetSettlement.id * 5 + Math.floor(tick / 120)) % 6;
+    const alreadyDisrupted = (targetProg?.deterrenceDisruptedUntil || 0) > tick;
+    if (!alreadyDisrupted && targetProg && targetProg.unlocked &&
+        (targetProg.warheads > 0 || targetInfra?.hasMissileSilo || targetInfra?.hasNuclearPlant || targetProg.progress >= 35)) {
+      if (slot === 0 && (targetInfra?.hasMissileSilo || targetInfra?.hasNuclearPlant)) {
         return 'sabotage_silo';
       }
-      return 'sabotage_warhead';
+      if (slot === 3) {
+        return 'sabotage_warhead';
+      }
     }
     const targetWonder = ageSys?.getWonderState?.(targetSettlement.id);
     const hasGreatStructure = Boolean(
@@ -243,33 +248,57 @@ export class EspionageSystem {
 
     this._evaluateGuilds(tick);
 
-    // Autonomous covert ops cadence every 120 ticks for hostile/tense realms
+    // Autonomous covert ops cadence every 120 ticks with moderate per-realm cooldowns
     if (tick < 120 || (tick % 120) !== 0) return;
     const settlements = Array.from(this.sim.settlementSystem.settlements.values())
-      .filter(s => s && !s.ruined && (s.population || s.agentIds?.size || 0) >= 6)
+      .filter(s => s && !s.ruined && (s.population || s.agentIds?.size || 0) >= 5)
       .sort((a, b) => a.id - b.id);
     if (settlements.length < 2) return;
 
     const dip = this.sim.diplomacySystem;
     if (!dip) return;
 
-    for (let i = 0; i < settlements.length; i++) {
+    let opsLaunched = 0;
+    for (let i = 0; i < settlements.length && opsLaunched < 2; i++) {
       const sFrom = settlements[i];
       const gFrom = this.getSettlementGuilds(sFrom.id);
-      if (tick - gFrom.lastOpTick < 150) continue;
+      if (tick - gFrom.lastOpTick < 260) continue;
 
-      // Only act covertly on deterministic slot
+      // Deterministic activity slot
       if (((sFrom.id * 13 + Math.floor(tick / 120)) % 3) !== 0) continue;
 
-      // Find worst rival
+      // Periodic domestic counter-intel sweep when Shadows exist and perimeter expired
+      const recentlyTargeted = this.operationsLog.some(
+        o => o.targetId === sFrom.id && o.fromId !== sFrom.id && tick - o.tick <= 480
+      );
+      if (
+        (recentlyTargeted || gFrom.unlocked.shadows) &&
+        (gFrom.counterIntelUntil || 0) <= tick &&
+        ((sFrom.id + Math.floor(tick / 120)) % 4) === 0
+      ) {
+        this.launchOperation(sFrom.id, sFrom.id, 'counter_espionage', tick, {
+          reason: recentlyTargeted
+            ? `Defensive sweep in ${sFrom.name} after recent foreign covert activity`
+            : `Routine Shadow Syndicate counter-intelligence patrol in ${sFrom.name}`,
+        });
+        opsLaunched++;
+        continue;
+      }
+
+      // Find worst geopolitical rival
       let bestTarget = null;
       let worstScore = 999;
       for (const sOther of settlements) {
         if (sOther.id === sFrom.id) continue;
         const rel = dip.getRelation(sFrom.id, sOther.id);
         if (!rel) continue;
-        const isHostile = rel.status === 'war' || rel.status === 'tension' || rel.score <= 34 || (rel.sanctionedUntil || 0) > tick;
-        if (isHostile && rel.score < worstScore) {
+        const isRival =
+          rel.status === 'war' ||
+          rel.status === 'tension' ||
+          rel.score <= 42 ||
+          (rel.sanctionedUntil || 0) > tick ||
+          (gFrom.unlocked.shadows && rel.score <= 47);
+        if (isRival && rel.score < worstScore) {
           worstScore = rel.score;
           bestTarget = sOther;
         }
@@ -278,8 +307,9 @@ export class EspionageSystem {
       if (!bestTarget) continue;
       const opType = this._pickSabotageOp(sFrom, bestTarget, tick);
       this.launchOperation(sFrom.id, bestTarget.id, opType, tick, {
-        reason: `Shadow Syndicate covert mission against hostile rival ${bestTarget.name} (Standing ${Math.round(worstScore)})`,
+        reason: `Covert mission against rival ${bestTarget.name} (Standing ${Math.round(worstScore)})`,
       });
+      opsLaunched++;
     }
   }
 
@@ -507,10 +537,10 @@ export class EspionageSystem {
       if (dip) {
         const rel = dip.getRelation(fromId, targetId);
         if (rel) {
-          rel.score = Math.max(0, Math.round(rel.score - (success ? 16 : 10)));
-          if (rel.score < 30 && rel.status === 'peace') rel.status = 'tension';
+          rel.score = Math.max(0, Math.round(rel.score - (success ? 10 : 6)));
+          if (rel.score < 26 && rel.status === 'peace') rel.status = 'tension';
         }
-        dip.addGrievance(targetId, fromId, `Exposed Spy Ring (${opDef.label})`, success ? 14 : 9);
+        dip.addGrievance(targetId, fromId, `Exposed Spy Ring (${opDef.label})`, success ? 9 : 6);
       }
       drivers.push(`Cell Exposed! Diplomatic outrage against ${sFrom.name}`);
     }

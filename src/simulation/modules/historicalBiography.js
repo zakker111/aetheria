@@ -49,9 +49,12 @@ export function buildAgentBiography(sim, agentOrDossier, overrides = {}) {
   const deathCause = overrides.deathCause || agentOrDossier.deathCause || "natural causes";
   const deathDetail = overrides.deathDetail ?? agentOrDossier.deathDetail ?? null;
 
+  const polRole = agentOrDossier.politicalRole || null;
   let roleClause = `a ${job.toLowerCase()} of ${home}`;
   if (isMonarch) {
-    roleClause = `sovereign ruler of ${home}`;
+    roleClause = `${polRole || "sovereign ruler"} of ${home}`;
+  } else if (polRole) {
+    roleClause = `${polRole} of ${home}`;
   } else if (weapon || kills >= 3) {
     roleClause = `a decorated champion of ${home} (${kills} kills across ${battles} battles)`;
   } else if (built >= 2) {
@@ -69,6 +72,7 @@ export function buildAgentBiography(sim, agentOrDossier, overrides = {}) {
     : `${fullName}${houseClause} served as ${roleClause} before passing at age ${age} (${deathPhrase}).`;
 
   const details = [];
+  if (agentOrDossier.ambition?.label && alive) details.push(`pursues the ambition "${agentOrDossier.ambition.label}"`);
   if (weapon && !isMonarch && kills < 3) details.push(`wielded ${weapon}`);
   if (built === 1) details.push("raised 1 civic landmark");
   else if (built >= 2 && (isMonarch || weapon || kills >= 3)) details.push(`built ${built} landmarks`);
@@ -205,6 +209,21 @@ export function buildAgentDossier(sim, agent, overrides = {}) {
     isRebel: agent.isRebel === true,
     captive: agent.captive === true,
     combatRole: agent.combatRole || null,
+    politicalRole: sim.politicsSystem?.getAgentPoliticalInfo?.(agent.id)?.officeTitle ?? agent.politicalRole ?? null,
+    ambition: (() => {
+      const polInfo = sim.politicsSystem?.getAgentPoliticalInfo?.(agent.id);
+      if (polInfo) {
+        return {
+          id: polInfo.ambitionId,
+          label: polInfo.ambitionLabel,
+          icon: polInfo.ambitionIcon,
+          summary: polInfo.ambitionSummary,
+          progress: polInfo.progress,
+          loyalty: polInfo.loyalty,
+        };
+      }
+      return agent.ambition ? { ...agent.ambition } : null;
+    })(),
     faith: Math.round(agent.religion?.faith || 0),
     beliefId: agent.religion?.beliefId || null,
     reputation: Math.round(agent.reputation || 0),
@@ -280,6 +299,8 @@ export function getAgentDossier(sim, agentOrId) {
         isRebel: false,
         captive: false,
         combatRole: null,
+        politicalRole: hero.politicalRole || null,
+        ambition: hero.ambition ? { ...hero.ambition } : null,
         faith: 0,
         beliefId: null,
         reputation: 0,
@@ -312,6 +333,7 @@ export function getHistoricalPeopleRoster(sim) {
 
   const scoreLiving = (a) => (
     (a.isMonarch ? 100 : 0) +
+    (a.politicalRole ? 45 : 0) +
     (a.legendaryWeapon ? 45 : 0) +
     (a.heirloom ? 30 : 0) +
     ((a.kills || 0) * 14) +
@@ -329,6 +351,18 @@ export function getHistoricalPeopleRoster(sim) {
     .map((a) => {
       const sName = settlementNameOf(a.settlementId);
       const fullName = formatAgentFullName(a);
+      const polInfo = sim.politicsSystem?.getAgentPoliticalInfo?.(a.id) || null;
+      const politicalRole = polInfo?.officeTitle ?? a.politicalRole ?? null;
+      const ambition = polInfo
+        ? {
+            id: polInfo.ambitionId,
+            label: polInfo.ambitionLabel,
+            icon: polInfo.ambitionIcon,
+            summary: polInfo.ambitionSummary,
+            progress: polInfo.progress,
+            loyalty: polInfo.loyalty,
+          }
+        : (a.ambition ? { ...a.ambition } : null);
       return {
         id: a.id,
         name: a.name,
@@ -342,13 +376,15 @@ export function getHistoricalPeopleRoster(sim) {
         settlementName: sName,
         generation: a.generation ?? 1,
         isMonarch: !!a.isMonarch,
+        politicalRole,
+        ambition,
         kills: a.kills || 0,
         battlesFought: a.battlesFought || 0,
         buildingsBuilt: a.buildingsBuilt || 0,
         legendaryWeapon: a.legendaryWeapon || null,
         heirloom: a.heirloom ? { ...a.heirloom } : null,
         greatFigure: a.greatFigure ? { ...a.greatFigure } : null,
-        biography: buildAgentBiography(sim, a, { alive: true, settlementName: sName, fullName }),
+        biography: buildAgentBiography(sim, { ...a, politicalRole, ambition }, { alive: true, settlementName: sName, fullName }),
         x: a.x,
         y: a.y,
         lifeHistoryCount: Array.isArray(a.lifeHistory) ? a.lifeHistory.length : 0,
@@ -374,6 +410,8 @@ export function getHistoricalPeopleRoster(sim) {
         settlementName: d.settlementName || "Wilds",
         generation: d.generation ?? 1,
         isMonarch: !!d.isMonarch,
+        politicalRole: d.politicalRole || null,
+        ambition: d.ambition ? { ...d.ambition } : null,
         kills: d.kills || 0,
         battlesFought: d.battlesFought || 0,
         buildingsBuilt: d.buildingsBuilt || 0,
@@ -405,6 +443,8 @@ export function getHistoricalPeopleRoster(sim) {
         settlementName: h.settlementName || "Wilds",
         generation: h.generation ?? 1,
         isMonarch: !!h.isMonarch,
+        politicalRole: h.politicalRole || null,
+        ambition: h.ambition ? { ...h.ambition } : null,
         kills: h.kills || 0,
         battlesFought: h.battlesFought || 0,
         buildingsBuilt: h.buildingsBuilt || 0,
@@ -488,6 +528,7 @@ export function getHistoricalPeopleRoster(sim) {
       age: Math.floor(person.age || 0),
       generation: gen,
       isMonarch: !!person.isMonarch,
+      politicalRole: person.politicalRole || null,
       jobTitle: person.jobTitle || person.job || (alive ? "Citizen" : "Fallen"),
       settlementName: sName || "Wilds",
       epithet: person.epithet || null,

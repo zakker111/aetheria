@@ -156,8 +156,20 @@ export const EpochsAndKnowledgeTab: React.FC<EpochsAndKnowledgeTabProps> = ({
                   <div className="border-t border-white/8 pt-2.5 flex flex-col gap-1.5 text-xs font-mono-tabular">
                     <div className="flex justify-between text-slate-300">
                       <span>Next: {nextReq.nextAge?.icon} {nextReq.nextAge?.name}</span>
-                      <span className={nextReq.civicReady && nextReq.knowledgeReady ? 'text-emerald-400' : 'text-amber-400'}>
-                        {nextReq.civicReady ? 'Civic Ready' : 'Growing Civic Base'}
+                      <span
+                        className={
+                          nextReq.civicReady && nextReq.knowledgeReady
+                            ? (nextReq.dwellTicksRemaining || 0) > 0
+                              ? 'text-sky-300'
+                              : 'text-emerald-400'
+                            : 'text-amber-400'
+                        }
+                      >
+                        {nextReq.civicReady && nextReq.knowledgeReady && (nextReq.dwellTicksRemaining || 0) > 0
+                          ? `Consolidating (${nextReq.dwellTicksRemaining}t)`
+                          : nextReq.civicReady
+                            ? 'Civic Ready'
+                            : 'Growing Civic Base'}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-x-2 gap-y-1 text-[11px] text-slate-400">

@@ -4,11 +4,13 @@ import {
   CIVILIZATION_AGES,
   EPOCH_BOOKMARKS,
   EPOCH_LIST,
+  EPOCH_MIN_DWELL_TICKS,
   SIMULATION_SCHEMA_VERSION,
   migrateLegacyAgeId,
 } from '../src/systems/civilizationAgeSystem.js';
 import { GOVERNMENT_CATALOG, LAW_SLOTS } from '../src/systems/governanceSystem.js';
 import { CRISIS_CATALOG } from '../src/systems/crisisSystem.js';
+import { updateSettlements } from '../src/simulation/modules/settlementEconomy.js';
 
 function assertTrue(cond, msg) {
   if (!cond) {
@@ -349,6 +351,65 @@ console.log('--- Testing 10-Epoch Human History, Scholar Knowledge, Governments/
     'save/load round-trip preserves living city history timeline');
   assertTrue(Boolean(reloadedArchivedC2 && reloadedArchivedC2.history.length === archivedC2.history.length),
     'save/load round-trip preserves fallen/merged city history timeline in Imperial Chancellery');
+}
+
+// 8. Epoch Minimum Dwell Pacing & Epoch 7-10 Strategic Infrastructure Priority
+{
+  const sim = new Simulation(1012, 128, 128, { scenario: 'peaceful' });
+  const s = Array.from(sim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id)[0];
+  while (s.agentIds.size < 45 && sim.agents.length < sim.maxAgents) {
+    const a = sim.spawnAgent(s.center.x, s.center.y);
+    a.age = 24;
+    a.lifeStage = 'adult';
+    a.pioneer = false;
+    a.settlementId = s.id;
+    s.agentIds.add(a.id);
+    sim.settlementSystem.agentSettlementMap.set(a.id, s.id);
+  }
+  s.population = s.agentIds.size;
+  s.stockpile.food = 300;
+  s.stockpile.wood = 300;
+  s.stockpile.ore = 250;
+
+  // Give abundant knowledge at Epoch 2 and verify minimum dwell blocks single-tick cascade to Epoch 3+
+  sim.civilizationAgeSystem.setSettlementAge(s.id, 2, true);
+  const ageRec = sim.civilizationAgeSystem.getSettlementAge(s.id);
+  ageRec.advancedAtTick = 100;
+  ageRec.knowledgePoints = 5000;
+  for (let i = 0; i < 6; i++) {
+    const b = new Building(Math.floor(s.center.x) + (i % 3) - 1, Math.floor(s.center.y) + Math.floor(i / 3) + 1, i === 0 ? 'workshop' : 'house', sim.idGen, s.id);
+    b.complete = true;
+    b.isComplete = true;
+    sim.buildings.push(b);
+    s.buildings.push(b);
+  }
+
+  sim.civilizationAgeSystem.update(150);
+  const reqDuringDwell = sim.civilizationAgeSystem.getNextEpochRequirements(s.id);
+  assertTrue(
+    sim.civilizationAgeSystem.getSettlementAge(s.id).ageId === 2 &&
+      reqDuringDwell.civicReady &&
+      reqDuringDwell.knowledgeReady &&
+      reqDuringDwell.dwellTicksRemaining > 0 &&
+      !reqDuringDwell.dwellReady,
+    `Epoch dwell guard prevents cascading instant jump from Epoch 2 at +50t and exposes dwellTicksRemaining=${reqDuringDwell.dwellTicksRemaining}t (min dwell ${EPOCH_MIN_DWELL_TICKS[2]}t)`
+  );
+
+  sim.civilizationAgeSystem.update(100 + EPOCH_MIN_DWELL_TICKS[2] + 20);
+  assertTrue(sim.civilizationAgeSystem.getSettlementAge(s.id).ageId === 3,
+    'Settlement advances cleanly to Epoch 3 once minimum dwell ticks elapse');
+
+  // Verify Epoch 8 settlement schedules missing strategic buildings ahead of duplicate housing
+  sim.civilizationAgeSystem.setSettlementAge(s.id, 8, true);
+  for (let i = 0; i < 6; i++) {
+    sim.clock.tick = 500 + i * 20;
+    updateSettlements(sim);
+  }
+  const plannedStrategic = sim.buildings.filter(
+    (b) => b.settlementId === s.id && ['factory', 'research_lab', 'rail_depot', 'nuclear_plant', 'radar_station', 'missile_silo'].includes(b.buildingType)
+  );
+  assertTrue(plannedStrategic.length >= 3,
+    `Epoch 8 settlement schedules missing strategic infrastructure reliably (${plannedStrategic.map((b) => b.buildingType).join(', ')})`);
 }
 
 console.log('ALL 10-EPOCH HUMAN HISTORY TESTS PASSED!');

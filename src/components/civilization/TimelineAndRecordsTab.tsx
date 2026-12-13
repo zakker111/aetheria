@@ -5,7 +5,9 @@ interface TimelineAndRecordsTabProps {
   simulation: any;
   settlements: any[];
   onSelectAgent?: (id: number) => void;
+  onSelectSettlement?: (settlementId: number) => void;
   onSelectBuilding?: (buildingId: number) => void;
+  onOpenWar?: (opts: { settlementId?: number | null; warId?: string | number | null; warPair?: [number, number] | null }) => void;
   onPanTo?: (x: number, y: number) => void;
   onClose: () => void;
 }
@@ -16,6 +18,7 @@ const KIND_LABELS: Record<string, string> = {
   war: 'Warfare',
   peace: 'Diplomacy',
   dynasty: 'Dynasty',
+  politics: 'Politics & Regimes',
   figure: 'Great Figure',
   wonder: 'Wonder',
   plague: 'Crisis',
@@ -36,7 +39,9 @@ export const TimelineAndRecordsTab: React.FC<TimelineAndRecordsTabProps> = ({
   simulation,
   settlements,
   onSelectAgent,
+  onSelectSettlement,
   onSelectBuilding,
+  onOpenWar,
   onPanTo,
   onClose,
 }) => {
@@ -119,6 +124,7 @@ export const TimelineAndRecordsTab: React.FC<TimelineAndRecordsTabProps> = ({
             {(
               [
                 { id: 'all', label: 'All Chronicles' },
+                { id: 'politics', label: '🏛️ Politics & Regimes' },
                 { id: 'war', label: '⚔️ Wars & Treaties' },
                 { id: 'dynasty', label: '👑 Dynasties & Crowns' },
                 { id: 'culture', label: '🏛️ Wonders & Figures' },
@@ -192,7 +198,25 @@ export const TimelineAndRecordsTab: React.FC<TimelineAndRecordsTabProps> = ({
                       <span className="text-sky-300">{kindLabel}</span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      {ev.kind === 'war' && onOpenWar && ev.settlementId != null && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenWar({ settlementId: ev.settlementId })}
+                          className="bg-transparent border-0 text-rose-400 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:underline"
+                        >
+                          War Room
+                        </button>
+                      )}
+                      {ev.settlementId != null && onSelectSettlement && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSettlement(ev.settlementId)}
+                          className="bg-transparent border-0 text-emerald-300 text-[11px] font-semibold cursor-pointer whitespace-nowrap hover:underline"
+                        >
+                          Inspect Realm
+                        </button>
+                      )}
                       {ev.buildingId != null && onSelectBuilding && (
                         <button
                           type="button"
@@ -258,26 +282,37 @@ export const TimelineAndRecordsTab: React.FC<TimelineAndRecordsTabProps> = ({
 
           <div className="flex flex-col gap-2">
             {/* Deadliest War */}
-            <div className="p-3 rounded-lg bg-slate-800/65 border border-white/8">
-              <div className="text-[10px] uppercase tracking-wider text-rose-400 font-bold">
-                ⚔️ Deadliest War
+            <div className="p-3 rounded-lg bg-slate-800/65 border border-white/8 flex justify-between items-start gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-rose-400 font-bold">
+                  ⚔️ Deadliest War
+                </div>
+                {records.deadliestWar ? (
+                  <>
+                    <div className="text-[13px] font-bold text-slate-50 mt-0.5">
+                      {records.deadliestWar.title}
+                    </div>
+                    <div className="text-[11px] text-slate-300 font-mono-tabular mt-0.5">
+                      {records.deadliestWar.casualties} Fallen · Y{records.deadliestWar.startYear}–
+                      {records.deadliestWar.active ? 'Ongoing' : `Y${records.deadliestWar.endYear}`} ·{' '}
+                      {records.deadliestWar.eraName}
+                      {records.deadliestWar.nuclearStrikesCount > 0
+                        ? ` · ☢️ ${records.deadliestWar.nuclearStrikesCount} Strikes`
+                        : ''}
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-xs text-slate-500 mt-0.5">No wars waged yet.</div>
+                )}
               </div>
-              {records.deadliestWar ? (
-                <>
-                  <div className="text-[13px] font-bold text-slate-50 mt-0.5">
-                    {records.deadliestWar.title}
-                  </div>
-                  <div className="text-[11px] text-slate-300 font-mono-tabular mt-0.5">
-                    {records.deadliestWar.casualties} Fallen · Y{records.deadliestWar.startYear}–
-                    {records.deadliestWar.active ? 'Ongoing' : `Y${records.deadliestWar.endYear}`} ·{' '}
-                    {records.deadliestWar.eraName}
-                    {records.deadliestWar.nuclearStrikesCount > 0
-                      ? ` · ☢️ ${records.deadliestWar.nuclearStrikesCount} Strikes`
-                      : ''}
-                  </div>
-                </>
-              ) : (
-                <div className="text-xs text-slate-500 mt-0.5">No wars waged yet.</div>
+              {records.deadliestWar && onOpenWar && (
+                <button
+                  type="button"
+                  onClick={() => onOpenWar({ warId: records.deadliestWar.id })}
+                  className="py-1 px-2 bg-rose-500/15 border border-rose-500/35 rounded text-rose-300 text-[10px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  War Room
+                </button>
               )}
             </div>
 
@@ -386,8 +421,18 @@ export const TimelineAndRecordsTab: React.FC<TimelineAndRecordsTabProps> = ({
                   </div>
                   {records.largestMetropolis ? (
                     <div className="text-xs text-slate-100 mt-0.5 font-mono-tabular">
-                      <b>{records.largestMetropolis.name}</b> ({records.largestMetropolis.tier} ·{' '}
-                      {records.largestMetropolis.population} peak)
+                      {onSelectSettlement && records.largestMetropolis.id != null ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSettlement(records.largestMetropolis.id)}
+                          className="bg-transparent border-0 p-0 text-sky-300 font-bold hover:underline cursor-pointer"
+                        >
+                          {records.largestMetropolis.name}
+                        </button>
+                      ) : (
+                        <b>{records.largestMetropolis.name}</b>
+                      )}{' '}
+                      ({records.largestMetropolis.tier} · {records.largestMetropolis.population} peak)
                       {records.mostStoriedHouse
                         ? ` · ${records.mostStoriedHouse.sigil} ${records.mostStoriedHouse.name} (${records.mostStoriedHouse.membersCount} nobles)`
                         : ''}
@@ -455,7 +500,18 @@ export const TimelineAndRecordsTab: React.FC<TimelineAndRecordsTabProps> = ({
                     </div>
                     <div className="text-[11px] text-slate-300 truncate">{fig.greatWork}</div>
                     <div className="text-[10px] text-slate-400 font-mono-tabular mt-0.5">
-                      {fig.settlementName} · Y{fig.earnedYear} · {fig.alive ? 'Living' : 'Immortalized'}
+                      {onSelectSettlement && fig.settlementId != null ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSettlement(fig.settlementId)}
+                          className="bg-transparent border-0 p-0 text-slate-300 hover:text-sky-300 hover:underline cursor-pointer"
+                        >
+                          {fig.settlementName}
+                        </button>
+                      ) : (
+                        fig.settlementName
+                      )}{' '}
+                      · Y{fig.earnedYear} · {fig.alive ? 'Living' : 'Immortalized'}
                     </div>
                   </div>
                   <div className="flex gap-1 shrink-0">
@@ -503,17 +559,36 @@ export const TimelineAndRecordsTab: React.FC<TimelineAndRecordsTabProps> = ({
                 return (
                   <div
                     key={`nw_${w.id ?? idx}`}
-                    className="py-2 px-2.5 rounded-lg bg-slate-800/50 border border-white/6 text-xs"
+                    className="py-2 px-2.5 rounded-lg bg-slate-800/50 border border-white/6 text-xs flex justify-between items-center gap-2"
                   >
-                    <div className="font-semibold text-slate-100 truncate">
-                      {w.active ? '🔥 ' : '🕊️ '}
-                      {w.title || `${w.attackerName}–${w.defenderName} War`}
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-100 truncate">
+                        {w.active ? '🔥 ' : '🕊️ '}
+                        {w.title || `${w.attackerName}–${w.defenderName} War`}
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono-tabular">
+                        Y{w.startYear ?? Math.floor((w.startTick || 0) / 400) + 1}–
+                        {w.active ? 'Ongoing' : `Y${w.endYear ?? Math.floor((w.endTick || 0) / 400) + 1}`}{' '}
+                        · {dead} Dead · {w.terms || (w.active ? 'Active Conflict' : 'Peace Accord')}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 font-mono-tabular">
-                      Y{w.startYear ?? Math.floor((w.startTick || 0) / 400) + 1}–
-                      {w.active ? 'Ongoing' : `Y${w.endYear ?? Math.floor((w.endTick || 0) / 400) + 1}`}{' '}
-                      · {dead} Dead · {w.terms || (w.active ? 'Active Conflict' : 'Peace Accord')}
-                    </div>
+                    {onOpenWar && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenWar({
+                            warId: w.id,
+                            warPair:
+                              w.attackerId != null && w.defenderId != null
+                                ? [w.attackerId, w.defenderId]
+                                : null,
+                          })
+                        }
+                        className="py-1 px-2 bg-rose-500/12 border border-rose-500/30 rounded text-rose-300 text-[10px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        War Room
+                      </button>
+                    )}
                   </div>
                 );
               })}

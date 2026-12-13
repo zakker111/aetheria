@@ -140,7 +140,8 @@ export class CultureSystem {
       goldenAgeUntil: 0,
       goldenAgeCooldownUntil: 0,
       goldenAgeCount: 0,
-      lastFestivalYearSeason: null
+      lastFestivalYearSeason: null,
+      lastFestivalTick: -999
     };
 
     return settlement.culture;
@@ -153,6 +154,9 @@ export class CultureSystem {
       .filter((s) => s && !s.ruined)
       .sort((a, b) => a.id - b.id);
     for (const s of settlements) {
+      const lastTick = s.culture?.lastFestivalTick ?? -999;
+      if ((tick ?? 0) - lastTick < 340) continue;
+      if ((s.stockpile?.food ?? 0) < 22) continue;
       this.tryHostSeasonalFestival(s, season, year, tick);
     }
   }
@@ -194,6 +198,7 @@ export class CultureSystem {
     // Spend modest feast provisions & record cultural renown
     settlement.stockpile.food = Math.max(0, (settlement.stockpile.food || 0) - 3);
     culture.lastFestivalYearSeason = seasonKey;
+    culture.lastFestivalTick = tick ?? 0;
     culture.festivalsHeld = (culture.festivalsHeld || 0) + 1;
     const ritesBonus = Array.isArray(culture.traditions) && culture.traditions.includes("sacred_rites") ? 2 : 0;
     culture.culturalRenown = (culture.culturalRenown || 10) + 4 + ritesBonus;
@@ -269,17 +274,22 @@ export class CultureSystem {
     // Reciprocal Festival Trade Fair with nearby peaceful/allied towns
     this.simulation.tradeSystem?.onFestivalHosted?.(settlement, tick);
 
-    // Cultural Golden Age: high renown or sustained festival heritage inspires a 240-tick Golden Age
+    // Cultural Golden Age: rare milestone with 3.5-year cooldown and scaling repeat thresholds
     const nowTick = tick ?? 0;
-    const eligibleGoldenAge = (culture.culturalRenown || 0) >= 30 || (culture.festivalsHeld || 0) >= 3;
+    const priorGoldenAges = culture.goldenAgeCount || 0;
+    const eligibleGoldenAge =
+      priorGoldenAges === 0
+        ? (culture.culturalRenown || 0) >= 30 || (culture.festivalsHeld || 0) >= 3
+        : (culture.culturalRenown || 0) >= 35 + priorGoldenAges * 24 &&
+          (culture.festivalsHeld || 0) >= 3 + priorGoldenAges * 3;
     if (
       eligibleGoldenAge &&
       (culture.goldenAgeUntil || 0) <= nowTick &&
       (culture.goldenAgeCooldownUntil || 0) <= nowTick
     ) {
       culture.goldenAgeUntil = nowTick + 240;
-      culture.goldenAgeCooldownUntil = nowTick + 360;
-      culture.goldenAgeCount = (culture.goldenAgeCount || 0) + 1;
+      culture.goldenAgeCooldownUntil = nowTick + 1400;
+      culture.goldenAgeCount = priorGoldenAges + 1;
       for (const c of celebrants) {
         if (c.needs) {
           c.needs.morale = Math.min(100, (c.needs.morale ?? 70) + 10);
@@ -352,7 +362,12 @@ export class CultureSystem {
           this.emitCultureEvent(settlement, "Adopted Tradition: Militia Drills");
         }
 
-        if (midSeasonCheck && !settlement.ruined) {
+        if (
+          midSeasonCheck &&
+          !settlement.ruined &&
+          tick - (culture.lastFestivalTick ?? -999) >= 340 &&
+          (settlement.stockpile?.food ?? 0) >= 22
+        ) {
           this.tryHostSeasonalFestival(settlement, season, year, tick);
         }
 

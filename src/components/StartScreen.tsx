@@ -1,15 +1,16 @@
 import React, { useRef, useState } from 'react';
 import gameBanner from '../assets/images/aetheria_game_banner_1790511715234.jpg';
 import pantheonEmblem from '../assets/images/god_avatar_pantheon_1790511705368.jpg';
-import { WorldConfig } from '../types';
+import { ScenarioMode, ScenarioPresetId, WorldConfig } from '../types';
 import { EPOCH_BOOKMARKS } from '../systems/civilizationAgeSystem.js';
+import { CURATED_SCENARIOS } from '../simulation/modules/scenarios.js';
 
 export interface SavedWorldMeta {
   exists: boolean;
   days: number;
   settlementsCount: number;
   agentsCount: number;
-  scenario: 'warring' | 'modern_nuclear';
+  scenario: ScenarioMode;
   startingEpoch?: number;
 }
 
@@ -18,7 +19,7 @@ interface StartScreenProps {
   worldConfig: WorldConfig;
   onChangeWorldConfig: (next: WorldConfig) => void;
   savedMeta: SavedWorldMeta | null;
-  onPlayNewGame: (scenario: 'warring' | 'modern_nuclear', worldConfig: WorldConfig) => void;
+  onPlayNewGame: (scenario: ScenarioMode, worldConfig: WorldConfig) => void;
   onContinueSavedGame: () => void;
   onImportWorldFile: (file: File) => Promise<boolean> | void;
 }
@@ -87,8 +88,62 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </p>
             </div>
 
-            {/* 10-Epoch Bookmark Selector */}
+            {/* Curated Scenario Presets */}
             <div>
+              <div className="flex items-center justify-between mb-1.5 gap-2">
+                <span className="text-xs font-semibold text-slate-400">
+                  Curated Scenario
+                </span>
+              </div>
+              {(() => {
+                const activePresetId = (worldConfig.scenarioPreset || 'warring') as ScenarioPresetId;
+                const activePreset =
+                  CURATED_SCENARIOS.find((p: any) => p.id === activePresetId) || CURATED_SCENARIOS[0];
+                return (
+                  <div className="mb-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                      {CURATED_SCENARIOS.map((preset: any) => {
+                        const selected = preset.id === activePresetId;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              onChangeWorldConfig({
+                                ...worldConfig,
+                                scenarioPreset: preset.id as ScenarioPresetId,
+                                terrainProfile: preset.worldConfig.terrainProfile as WorldConfig['terrainProfile'],
+                                resourceRichness: preset.worldConfig.resourceRichness as WorldConfig['resourceRichness'],
+                                startingSettlements: preset.worldConfig.startingSettlements,
+                                startingEpoch: preset.worldConfig.startingEpoch,
+                                disastersEnabled: preset.worldConfig.disastersEnabled,
+                              })
+                            }
+                            title={`${preset.name} — ${preset.tagline}`}
+                            className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors flex items-center gap-1.5 whitespace-nowrap overflow-hidden ${
+                              selected
+                                ? 'border-sky-400 bg-sky-500/18 text-sky-200'
+                                : 'border-slate-400/15 bg-slate-800/50 text-slate-300 hover:border-slate-400/35'
+                            }`}
+                          >
+                            <span className="shrink-0">{preset.icon}</span>
+                            <span className="truncate">{preset.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {activePreset && (
+                      <div className="text-[11px] text-slate-400 mt-1 font-mono-tabular">
+                        <span className="text-sky-300 font-semibold">{activePreset.name}</span>
+                        {' · '}
+                        <span>{activePreset.tagline}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="flex items-center justify-between mb-2 gap-2">
                 <span className="text-xs font-semibold text-slate-400">
                   Starting Era Bookmark · 10-Epoch History
@@ -313,7 +368,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <div className="flex gap-3 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => onPlayNewGame('warring', worldConfig)}
+                  onClick={() => onPlayNewGame((worldConfig.scenarioPreset || 'warring') as ScenarioMode, worldConfig)}
                   className="flex-1 min-w-[200px] min-h-[44px] px-5 py-2.5 rounded-[10px] border border-rose-400/65 bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold cursor-pointer whitespace-nowrap shadow-[0_8px_20px_rgba(225,29,72,0.3)] transition-colors"
                 >
                   Play New Game

@@ -21,6 +21,7 @@ diag*.mjs
 coverage/
 playwright-report/
 test-results/
+.playwright-cli/
 
 # Environment files
 .env

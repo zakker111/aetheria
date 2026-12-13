@@ -1,8 +1,13 @@
 import React from 'react';
+import type { CivilizationFocusTarget } from '../../types';
 import { BUILDING_META_MAP, NeedBar } from './InspectorShared';
 
 interface InspectorSettlementViewProps {
   entity: any;
+  onSelectAgent?: (agentId: number) => void;
+  onSelectSettlement?: (settlementId: number) => void;
+  onOpenCivilizationFocus?: (focus: CivilizationFocusTarget) => void;
+  onPanTo?: (x: number, y: number) => void;
   onRallyWarband?: (settlementId: number) => void;
   onSpawnCitizens?: (settlementId: number, count: number) => void;
   onAdvanceWonder?: (settlementId: number) => void;
@@ -12,6 +17,9 @@ interface InspectorSettlementViewProps {
 
 export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = ({
   entity: e,
+  onSelectAgent,
+  onSelectSettlement,
+  onOpenCivilizationFocus,
   onRallyWarband,
   onSpawnCitizens,
   onAdvanceWonder,
@@ -47,21 +55,199 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
         >
           {e.culture?.symbol || '⭐'} {e.culture?.ethos || 'Emergent Clan'}
         </span>
-        <span className="text-amber-400 font-semibold text-[11px] truncate">
-          👑 {e.leadershipTitle || 'Leader'}: {e.leadership || 'Council'}
-        </span>
+        {e.monarchId != null && onSelectAgent ? (
+          <button
+            type="button"
+            onClick={() => onSelectAgent(e.monarchId)}
+            title="Inspect ruler"
+            className="bg-transparent border-0 p-0 text-amber-400 hover:text-amber-200 underline decoration-amber-400/35 underline-offset-2 font-semibold text-[11px] truncate cursor-pointer"
+          >
+            👑 {e.leadershipTitle || 'Leader'}: {e.monarchName || e.leadership || 'Council'}
+          </button>
+        ) : (
+          <span className="text-amber-400 font-semibold text-[11px] truncate">
+            👑 {e.leadershipTitle || 'Leader'}: {e.leadership || 'Council'}
+          </span>
+        )}
       </div>
 
+      {(e.dynastyName || e.heirName) && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2 text-[10px] text-slate-300 font-mono-tabular">
+          {e.dynastyName && onOpenCivilizationFocus ? (
+            <button
+              type="button"
+              onClick={() => onOpenCivilizationFocus({ tab: 'dynasties', dynastyId: e.dynastyId ?? null })}
+              className="bg-transparent border-0 p-0 text-amber-300 hover:text-amber-200 underline decoration-amber-400/30 underline-offset-2 cursor-pointer text-[10px]"
+            >
+              🏰 {e.dynastyName}
+            </button>
+          ) : (
+            <span>{e.dynastyName ? `🏰 ${e.dynastyName}` : ''}</span>
+          )}
+          {e.heirName && e.heirId != null && onSelectAgent && (
+            <button
+              type="button"
+              onClick={() => onSelectAgent(e.heirId)}
+              className="bg-transparent border-0 p-0 text-sky-300 hover:text-sky-200 underline decoration-sky-400/30 underline-offset-2 cursor-pointer text-[10px]"
+            >
+              Heir: {e.heirName}
+            </button>
+          )}
+        </div>
+      )}
+
+      {e.politics && !e.ruined && (
+        <div className="bg-white/3 border border-white/10 rounded-md p-2 mb-2.5 text-[10px]">
+          <div className="flex items-center justify-between gap-1.5 font-semibold text-slate-200">
+            <span>
+              🏛️ {e.politics.regimeLabel} · {e.politics.rulingParty}
+            </span>
+            {onOpenCivilizationFocus && (
+              <button
+                type="button"
+                onClick={() => onOpenCivilizationFocus({ tab: 'governance', settlementId: e.id })}
+                className="bg-transparent border-0 p-0 text-[10px] text-sky-300 hover:text-sky-200 underline cursor-pointer font-normal"
+              >
+                Regime →
+              </button>
+            )}
+          </div>
+
+          {e.politics.sovereignAmbition && (
+            <div className="text-amber-300 font-mono-tabular mt-1">
+              {e.politics.sovereignAmbition.icon} Ruler Ambition: {e.politics.sovereignAmbition.label} ({e.politics.sovereignAmbition.progress}%)
+            </div>
+          )}
+
+          {(e.politics.regimeKind === 'republic' || e.politics.regimeKind === 'democracy') && (
+            <div className="text-slate-300 font-mono-tabular mt-0.5">
+              🗳️ Term #{e.politics.termCount || 1} · Next ballot in {e.politics.ticksUntilElection}t
+              {e.politics.lastElection
+                ? ` · Last: ${e.politics.lastElection.winnerName} (${e.politics.lastElection.voteShare}%)`
+                : ''}
+            </div>
+          )}
+
+          {e.politics.regimeKind === 'dictatorship' && (
+            <div className="text-slate-300 font-mono-tabular mt-0.5">
+              🦅 Grip {e.politics.regimeGrip}% · Opposition {e.politics.undergroundOpposition}%
+            </div>
+          )}
+
+          {Array.isArray(e.politics.courtLords) && e.politics.courtLords.length > 0 && (
+            <div className="mt-1.5 pt-1.5 border-t border-white/8 flex flex-col gap-0.5">
+              <div className="text-slate-400 font-semibold">Court Lords</div>
+              {e.politics.courtLords.slice(0, 4).map((lord: any) => (
+                <div key={`insp_cl_${lord.agentId}`} className="flex items-center justify-between gap-1.5">
+                  <span className="text-slate-300 truncate">
+                    {lord.officeTitle}{' '}
+                    {onSelectAgent ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectAgent(lord.agentId)}
+                        className="bg-transparent border-0 p-0 text-sky-300 hover:underline cursor-pointer font-semibold text-[10px]"
+                      >
+                        {lord.agentName}
+                      </button>
+                    ) : (
+                      lord.agentName
+                    )}
+                    <span className="text-slate-400"> · {lord.ambitionIcon} {lord.ambitionLabel}</span>
+                  </span>
+                  <span className="font-mono-tabular text-slate-300 shrink-0">
+                    {lord.loyalty}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {e.politics.overlord && (
+            <div className="mt-1.5 pt-1.5 border-t border-white/8 text-amber-200 font-mono-tabular">
+              {e.politics.overlord.vassalTitle} under{' '}
+              {onSelectSettlement ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectSettlement(e.politics.overlord.overlordId)}
+                  className="bg-transparent border-0 p-0 text-amber-100 underline cursor-pointer font-semibold text-[10px]"
+                >
+                  {e.politics.overlord.overlordName}
+                </button>
+              ) : (
+                e.politics.overlord.overlordName
+              )}
+              {' · '}Fealty {e.politics.overlord.fealty}%
+            </div>
+          )}
+
+          {Array.isArray(e.politics.vassals) && e.politics.vassals.length > 0 && (
+            <div className="mt-1.5 pt-1.5 border-t border-white/8 flex flex-col gap-0.5">
+              <div className="text-slate-400 font-semibold">Sworn Vassal Towns ({e.politics.vassals.length})</div>
+              {e.politics.vassals.map((v: any) => (
+                <div key={`insp_vt_${v.settlementId}`} className="flex items-center justify-between gap-1.5 font-mono-tabular">
+                  <span className="truncate text-slate-200">
+                    {onSelectSettlement ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSettlement(v.settlementId)}
+                        className="bg-transparent border-0 p-0 text-amber-300 hover:underline cursor-pointer font-semibold text-[10px]"
+                      >
+                        {v.settlementName}
+                      </button>
+                    ) : (
+                      v.settlementName
+                    )}
+                    {v.vassalLordName ? ` · ${v.vassalTitle} ${v.vassalLordName}` : ''}
+                  </span>
+                  <span className={v.fealty < 35 ? 'text-rose-300 shrink-0' : 'text-emerald-300 shrink-0'}>
+                    {v.fealty}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="bg-white/3 border border-white/8 rounded-md p-2 mb-2.5">
-        <div className="text-[11px] font-semibold text-sky-400 mb-1">
-          COMMUNAL STOCKPILE &amp; GRANARY
+        <div className="flex items-center justify-between text-[11px] font-semibold text-sky-400 mb-1">
+          <span>COMMUNAL STOCKPILE &amp; FLOW</span>
+          {onOpenCivilizationFocus && (
+            <button
+              type="button"
+              onClick={() => onOpenCivilizationFocus({ tab: 'statistics', settlementId: e.id })}
+              className="bg-transparent border-0 p-0 text-[10px] text-violet-300 hover:text-violet-200 underline decoration-violet-400/30 cursor-pointer font-normal"
+            >
+              Charts →
+            </button>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-tabular">
           <div>
             🌾 Food: <b className="text-emerald-500">{e.stockpile?.food || 0}</b>
+            {e.economySummary && (
+              <span
+                className={`ml-1 text-[9.5px] ${
+                  e.economySummary.foodNetPerYear >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                ({e.economySummary.foodNetPerYear >= 0 ? '+' : ''}
+                {e.economySummary.foodNetPerYear}/y)
+              </span>
+            )}
           </div>
           <div>
             🌲 Wood: <b className="text-amber-500">{e.stockpile?.wood || 0}</b>
+            {e.economySummary && (
+              <span
+                className={`ml-1 text-[9.5px] ${
+                  e.economySummary.woodPerYear >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                ({e.economySummary.woodPerYear >= 0 ? '+' : ''}
+                {e.economySummary.woodPerYear}/y)
+              </span>
+            )}
           </div>
           <div>
             ⛏️ Ore: <b className="text-slate-400">{e.stockpile?.ore || 0}</b>
@@ -70,6 +256,16 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
             🪨 Stone: <b className="text-slate-300">{e.stockpile?.stone || 0}</b>
           </div>
         </div>
+        {e.economySummary && (
+          <div className="mt-1.5 pt-1 border-t border-white/6 flex flex-wrap justify-between gap-1 text-[9.5px] text-slate-400 font-mono-tabular">
+            <span>
+              ⚒️ {e.economySummary.activeWorkshops}/{e.economySummary.workshopsCount} workshops ({e.economySummary.craftedTotal} crafted)
+            </span>
+            <span>
+              ⚖️ +{e.economySummary.exports}E / {e.economySummary.imports}I
+            </span>
+          </div>
+        )}
       </div>
 
       {e.age && (
@@ -77,20 +273,40 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
           className="bg-white/3 border rounded-md p-2 mb-2.5"
           style={{ borderColor: `${e.age.color || '#eab308'}44` }}
         >
-          <div className="flex justify-between items-center mb-1">
+          <div className="flex justify-between items-center mb-1 gap-2">
             <span className="font-semibold text-[11px]" style={{ color: e.age.color || '#eab308' }}>
               {e.age.icon} {e.age.name}
             </span>
-            <span className="text-[10px] text-slate-400 font-mono-tabular">
-              Epoch {e.age.id}/10
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[10px] text-slate-400 font-mono-tabular">
+                Epoch {e.age.id}/10
+              </span>
+              {onOpenCivilizationFocus && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCivilizationFocus({ tab: 'epochs', settlementId: e.id })}
+                  className="bg-transparent border-0 p-0 text-[10px] text-amber-300 hover:text-amber-200 underline decoration-amber-400/35 cursor-pointer font-normal"
+                >
+                  Epochs →
+                </button>
+              )}
+            </div>
           </div>
           <div className="text-[10px] text-slate-300 mb-1.5">{e.age.description}</div>
           {e.age.nextRequirements && !e.age.nextRequirements.isMaxEpoch && (
-            <div className="text-[10px] text-sky-300 font-mono-tabular mb-1">
-              Knowledge: {e.age.knowledgePoints || 0} / {e.age.nextRequirements.knowledgeTarget || 0} (+
-              {e.age.knowledgePerDay || 0}/day · {e.age.scholarCount || 0} scholars)
-            </div>
+            <>
+              <div className="text-[10px] text-sky-300 font-mono-tabular mb-1">
+                Knowledge: {e.age.knowledgePoints || 0} / {e.age.nextRequirements.knowledgeTarget || 0} (+
+                {e.age.knowledgePerDay || 0}/day · {e.age.scholarCount || 0} scholars)
+              </div>
+              {e.age.nextRequirements.civicReady &&
+                e.age.nextRequirements.knowledgeReady &&
+                (e.age.nextRequirements.dwellTicksRemaining || 0) > 0 && (
+                  <div className="text-[10px] text-amber-300 font-mono-tabular mb-1">
+                    ⏳ Epoch consolidation: {e.age.nextRequirements.dwellTicksRemaining}t remaining
+                  </div>
+                )}
+            </>
           )}
           {e.governance && (
             <div className="text-[10px] text-amber-200 font-mono-tabular mb-1">
@@ -219,10 +435,85 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
         </div>
       )}
 
+      {e.status === 'annexed' && e.overlordId && (
+        <div className="bg-indigo-500/15 border border-indigo-400/35 rounded-md px-2 py-1.5 mb-2.5 text-[10px] text-indigo-100 font-semibold">
+          🏛️ Captured Territory · Ruled by{' '}
+          {onSelectSettlement ? (
+            <button
+              type="button"
+              onClick={() => onSelectSettlement(e.overlordId)}
+              className="bg-transparent border-0 p-0 text-indigo-100 underline decoration-indigo-300/60 cursor-pointer font-bold text-[10px]"
+            >
+              {e.overlordName || `Realm #${e.overlordId}`}
+            </button>
+          ) : (
+            e.overlordName || `Realm #${e.overlordId}`
+          )}
+          {e.governorName ? ` (Governor ${e.governorName})` : ''}
+        </div>
+      )}
+
       {e.tributeTo && (
         <div className="bg-amber-500/15 border border-amber-500/35 rounded-md px-2 py-1.5 mb-2.5 text-[10px] text-amber-200 font-semibold">
-          👑 Tributary Vassal · Remitting {Math.round((e.tributeRate || 0.15) * 100)}% seasonal tribute to Overlord #
-          {e.tributeTo}
+          👑 Tributary Vassal · Remitting {Math.round((e.tributeRate || 0.15) * 100)}% seasonal tribute to{' '}
+          {onSelectSettlement ? (
+            <button
+              type="button"
+              onClick={() => onSelectSettlement(e.tributeTo)}
+              className="bg-transparent border-0 p-0 text-amber-100 underline decoration-amber-300/60 cursor-pointer font-bold text-[10px]"
+            >
+              {e.overlordName || `Overlord #${e.tributeTo}`}
+            </button>
+          ) : (
+            e.overlordName || `Overlord #${e.tributeTo}`
+          )}
+        </div>
+      )}
+
+      {Array.isArray(e.activeWars) && e.activeWars.length > 0 && !e.ruined && (
+        <div className="bg-rose-500/10 border border-rose-500/35 rounded-md px-2 py-1.5 mb-2.5 text-[10px] text-rose-200 font-mono-tabular flex flex-col gap-1">
+          <div className="flex items-center justify-between font-bold text-rose-300">
+            <span>⚔️ Active Wars ({e.activeWars.length})</span>
+            {onOpenCivilizationFocus && (
+              <button
+                type="button"
+                onClick={() => onOpenCivilizationFocus({ tab: 'warroom', settlementId: e.id })}
+                className="bg-transparent border-0 p-0 text-[9.5px] text-rose-200 underline cursor-pointer font-normal"
+              >
+                War Room →
+              </button>
+            )}
+          </div>
+          {e.activeWars.map((w: any) => (
+            <div key={w.id} className="flex items-center justify-between gap-1.5">
+              <div className="truncate">
+                vs{' '}
+                {onSelectSettlement ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSettlement(w.enemyId)}
+                    className="bg-transparent border-0 p-0 text-rose-100 hover:text-white underline decoration-rose-300/50 cursor-pointer font-semibold text-[10px]"
+                  >
+                    {w.enemyName}
+                  </button>
+                ) : (
+                  w.enemyName
+                )}
+                <span className="text-slate-400"> · {w.role}</span>
+              </div>
+              {onOpenCivilizationFocus && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenCivilizationFocus({ tab: 'warroom', warPair: [w.attackerId, w.defenderId] })
+                  }
+                  className="bg-rose-500/20 border border-rose-400/40 rounded px-1.5 py-0.5 text-[9px] text-rose-100 hover:bg-rose-500/30 cursor-pointer shrink-0"
+                >
+                  Inspect War
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       )}
 
@@ -231,14 +522,91 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
           <div className="font-bold text-sky-300 mb-0.5">🛡️ Alliances &amp; Coalitions</div>
           {e.activeCoalitions.map((c: any) => (
             <div key={c.partnerId} className="truncate">
-              🤝 {c.partnerName}
+              🤝{' '}
+              {onSelectSettlement ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectSettlement(c.partnerId)}
+                  className="bg-transparent border-0 p-0 text-sky-200 hover:text-white underline decoration-sky-300/40 cursor-pointer font-semibold text-[10px]"
+                >
+                  {c.partnerName}
+                </button>
+              ) : (
+                c.partnerName
+              )}
               {c.commonEnemyName ? (
-                <span className="text-amber-300"> · vs {c.commonEnemyName}</span>
+                <span className="text-amber-300">
+                  {' '}· vs{' '}
+                  {c.commonEnemyId != null && onSelectSettlement ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSettlement(c.commonEnemyId)}
+                      className="bg-transparent border-0 p-0 text-amber-300 hover:text-amber-100 underline decoration-amber-300/40 cursor-pointer text-[10px]"
+                    >
+                      {c.commonEnemyName}
+                    </button>
+                  ) : (
+                    c.commonEnemyName
+                  )}
+                </span>
               ) : (
                 <span className="text-slate-400"> · {c.title || 'Defensive Pact'}</span>
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {Array.isArray(e.tradePartners) && e.tradePartners.length > 0 && !e.ruined && (
+        <div className="bg-emerald-500/8 border border-emerald-400/25 rounded-md px-2 py-1.5 mb-2.5 text-[10px] text-emerald-200 font-mono-tabular">
+          <div className="font-bold text-emerald-300 mb-0.5">
+            ⚖️ Trade Partners ({e.tradePartners.length})
+          </div>
+          {e.tradePartners.slice(0, 4).map((tp: any) => (
+            <div key={tp.routeId} className="flex items-center justify-between gap-1.5 truncate">
+              <span className="truncate">
+                {tp.transportMode === 'barge' ? '⛴️' : '🐪'}{' '}
+                {onSelectSettlement ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSettlement(tp.partnerId)}
+                    className="bg-transparent border-0 p-0 text-emerald-200 hover:text-white underline decoration-emerald-300/40 cursor-pointer font-semibold text-[10px]"
+                  >
+                    {tp.partnerName}
+                  </button>
+                ) : (
+                  tp.partnerName
+                )}
+              </span>
+              <span className="text-slate-400 shrink-0">
+                {tp.cargoMoved} moved · {tp.status}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {Array.isArray(e.notableAgents) && e.notableAgents.length > 0 && !e.ruined && (
+        <div className="bg-slate-800/55 border border-white/8 rounded-md px-2 py-1.5 mb-2.5 text-[10px] font-mono-tabular">
+          <div className="font-bold text-slate-200 mb-1">👑 Notable Figures</div>
+          <div className="flex flex-col gap-1">
+            {e.notableAgents.map((na: any) => (
+              <div key={na.id} className="flex items-center justify-between gap-1.5">
+                <span className="text-slate-300 truncate">
+                  {na.name} <span className="text-slate-500">· {na.role}</span>
+                </span>
+                {onSelectAgent && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectAgent(na.id)}
+                    className="bg-sky-400/15 border border-sky-400/35 hover:bg-sky-400/25 rounded text-sky-300 text-[9px] font-semibold px-1.5 py-0.5 cursor-pointer shrink-0"
+                  >
+                    Inspect
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -267,12 +635,36 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
                     : 'Unlocks in Epoch 8 (Modern & Atomic Age)'}
               </div>
               {infra && (
-                <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] mt-1.5 pt-1 border-t border-lime-500/20">
-                  {checkItem(infra.hasFactory, '🏭 Factory')}
-                  {checkItem(infra.hasNuclearPlant, '☢️ Nuclear Plant')}
-                  {checkItem(infra.hasResearchLab, '🔬 Research Lab')}
-                  {checkItem(infra.hasMissileSilo, '🚀 Missile Silo')}
-                </div>
+                <>
+                  <div className="text-[10px] mt-1 flex justify-between items-center border-t border-lime-500/15 pt-1">
+                    <span className="text-slate-400">MAD Deterrence:</span>
+                    <span
+                      className={`font-semibold ${
+                        infra.deterrenceDisrupted
+                          ? 'text-rose-300'
+                          : (e.nuclearProgram.warheads || 0) > 0 && infra.canLaunch
+                            ? 'text-emerald-300'
+                            : !infra.hasMissileSilo
+                              ? 'text-amber-300'
+                              : 'text-sky-300'
+                      }`}
+                    >
+                      {infra.deterrenceDisrupted
+                        ? 'Offline / Sabotaged'
+                        : (e.nuclearProgram.warheads || 0) > 0 && infra.canLaunch
+                          ? 'Armed (Retaliation Ready)'
+                          : !infra.hasMissileSilo
+                            ? 'Needs Missile Silo'
+                            : 'Standby (Needs Warhead)'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] mt-1 pt-1 border-t border-lime-500/20">
+                    {checkItem(infra.hasFactory, '🏭 Factory')}
+                    {checkItem(infra.hasNuclearPlant, '☢️ Nuclear Plant')}
+                    {checkItem(infra.hasResearchLab, '🔬 Research Lab')}
+                    {checkItem(infra.hasMissileSilo, '🚀 Missile Silo')}
+                  </div>
+                </>
               )}
             </div>
           );

@@ -43,7 +43,7 @@ export function extractSavedWorldMeta(parsed: any): SavedWorldMeta | null {
     days: Math.floor(tick / 24),
     settlementsCount,
     agentsCount,
-    scenario: parsed.scenario === 'modern_nuclear' ? 'modern_nuclear' : 'warring',
+    scenario: parsed.scenario || 'warring',
     startingEpoch: Math.max(1, Math.min(10, startingEpoch || 1)),
   };
 }
@@ -60,7 +60,7 @@ export function readLegacySavedWorldMetaSync(): SavedWorldMeta | null {
           days: Number(parsedMeta.days || 0),
           settlementsCount: Number(parsedMeta.settlementsCount || 0),
           agentsCount: Number(parsedMeta.agentsCount || 0),
-          scenario: parsedMeta.scenario === 'modern_nuclear' ? 'modern_nuclear' : 'warring',
+          scenario: parsedMeta.scenario || 'warring',
           startingEpoch: Number(parsedMeta.startingEpoch || 1),
         };
       }

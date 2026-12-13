@@ -1,4 +1,5 @@
 import React from 'react';
+import { ScenarioMode } from '../types';
 
 interface ControlsHeaderProps {
   is25D: boolean;
@@ -24,14 +25,18 @@ interface ControlsHeaderProps {
   diplomacyOpen: boolean;
   civilizationOpen?: boolean;
   onToggleCivilization?: () => void;
+  summaryOpen?: boolean;
+  onOpenSummary?: () => void;
   isMuted?: boolean;
   onToggleMute?: () => void;
+  ambientEnabled?: boolean;
+  onToggleAmbient?: () => void;
   shakeEnabled?: boolean;
   onToggleShake?: () => void;
   warsCount?: number;
   treatiesCount?: number;
-  scenario?: 'modern_nuclear' | 'warring';
-  onChangeScenario?: (next: 'modern_nuclear' | 'warring') => void;
+  scenario?: ScenarioMode;
+  onChangeScenario?: (next: ScenarioMode) => void;
   onReturnToMenu?: () => void;
 }
 
@@ -71,8 +76,12 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
   diplomacyOpen,
   civilizationOpen = false,
   onToggleCivilization,
+  summaryOpen = false,
+  onOpenSummary,
   isMuted = false,
   onToggleMute,
+  ambientEnabled = true,
+  onToggleAmbient,
   shakeEnabled = true,
   onToggleShake,
   warsCount = 0,
@@ -116,6 +125,7 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
               <button
                 key={opt.value}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onSetSpeed(opt.value)}
                 title={opt.title}
                 className={`px-1.5 py-0.5 rounded text-[11px] font-semibold font-mono-tabular cursor-pointer transition-colors whitespace-nowrap shrink-0 min-h-[24px] ${
@@ -206,6 +216,18 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
         </button>
       )}
 
+      {onOpenSummary && (
+        <button
+          className={`${baseBtn} text-sky-300 ${
+            summaryOpen ? 'bg-sky-500/25 border-sky-400' : 'border-sky-400/35'
+          }`}
+          onClick={onOpenSummary}
+          title="Open World Summary & Milestones"
+        >
+          🌌 Summary
+        </button>
+      )}
+
       <button className={baseBtn} onClick={onSave} title="Save world state to storage">
         💾 Save
       </button>
@@ -255,6 +277,22 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
         </button>
       )}
 
+      {onToggleAmbient && (
+        <button
+          type="button"
+          aria-pressed={ambientEnabled && !isMuted}
+          className={`${baseBtn} ${
+            ambientEnabled && !isMuted
+              ? 'text-emerald-300 border-emerald-400/40'
+              : 'text-slate-400 border-slate-700'
+          }`}
+          onClick={onToggleAmbient}
+          title={ambientEnabled ? 'Ambient World Soundscape On. Click to mute ambient' : 'Ambient World Soundscape Off'}
+        >
+          {ambientEnabled && !isMuted ? '🎧 Ambient' : '🔇 Ambient'}
+        </button>
+      )}
+
       {onToggleShake && (
         <button
           className={`${baseBtn} ${
@@ -270,19 +308,31 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
       {onChangeScenario && (
         <select
           value={scenario}
-          onChange={(e) => onChangeScenario(e.target.value as 'modern_nuclear' | 'warring')}
-          title="Start a fresh world in 10-Epoch History or Atomic Total War (Epoch 8)"
+          onChange={(e) => onChangeScenario(e.target.value as ScenarioMode)}
+          title="Start a fresh world in a Curated Scenario or Epoch 8 Atomic Total War"
           className={`${baseBtn} ${
-            scenario === 'modern_nuclear'
+            scenario === 'modern_nuclear' || scenario === 'atomic_cold_war'
               ? 'bg-lime-500/16 border-lime-500/50 text-lime-300'
               : 'bg-slate-800 border-slate-700 text-slate-200'
           }`}
         >
           <option value="warring" className="bg-slate-900 text-slate-50">
-            📜 10-Epoch History
+            ⚔️ Warring Kingdoms
+          </option>
+          <option value="island_armada" className="bg-slate-900 text-slate-50">
+            ⛵ Island Armada
+          </option>
+          <option value="atomic_cold_war" className="bg-slate-900 text-slate-50">
+            ☢️ Atomic Cold War
+          </option>
+          <option value="golden_builders" className="bg-slate-900 text-slate-50">
+            🏛️ Golden Renaissance
+          </option>
+          <option value="shattered_tribes" className="bg-slate-900 text-slate-50">
+            🔥 Shattered Tribes
           </option>
           <option value="modern_nuclear" className="bg-slate-900 text-slate-50">
-            ☢️ Atomic Total War
+            💥 Atomic Total War
           </option>
         </select>
       )}

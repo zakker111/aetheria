@@ -3,7 +3,10 @@ import React, { useMemo, useState } from 'react';
 interface CitiesHistoryTabProps {
   simulation: any;
   settlements: any[];
+  focusSettlementId?: number | null;
   onRenameSettlement?: (settlementId: number, newName: string) => void;
+  onSelectSettlement?: (settlementId: number) => void;
+  onSelectAgent?: (agentId: number) => void;
   onPanTo?: (x: number, y: number) => void;
   onClose: () => void;
 }
@@ -49,7 +52,10 @@ const CATEGORY_META: Record<string, { label: string; colorClass: string }> = {
 export const CitiesHistoryTab: React.FC<CitiesHistoryTabProps> = ({
   simulation,
   settlements: rawSettlements,
+  focusSettlementId = null,
   onRenameSettlement,
+  onSelectSettlement,
+  onSelectAgent,
   onPanTo,
   onClose,
 }) => {
@@ -57,9 +63,19 @@ export const CitiesHistoryTab: React.FC<CitiesHistoryTabProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'archived'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [oldestFirst, setOldestFirst] = useState(false);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    focusSettlementId != null ? `live_${focusSettlementId}` : null
+  );
+  const [lastFocusId, setLastFocusId] = useState<number | null>(focusSettlementId);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
+
+  if (lastFocusId !== focusSettlementId) {
+    setLastFocusId(focusSettlementId);
+    if (focusSettlementId != null) {
+      setSelectedKey(`live_${focusSettlementId}`);
+    }
+  }
 
   const sim = simulation;
   const currentTick = sim?.clock?.tick ?? 0;
@@ -167,6 +183,8 @@ export const CitiesHistoryTab: React.FC<CitiesHistoryTabProps> = ({
     selectedCity?.status === 'active' ? sim?.civilizationAgeSystem?.getSettlementAgeSummary?.(selectedCity.id) : null;
   const liveGov =
     selectedCity?.status === 'active' ? sim?.governanceSystem?.getSettlementGovernance?.(selectedCity.id) : null;
+  const livePolitics =
+    selectedCity?.status === 'active' ? sim?.politicsSystem?.getSettlementPolitics?.(selectedCity.id) : null;
   const liveNuclear = liveAgeSummary?.nuclearProgram || null;
   const heritage = liveAgeSummary?.heritageMonuments || [];
   const activeWonder = liveAgeSummary?.wonder || null;
@@ -351,19 +369,54 @@ export const CitiesHistoryTab: React.FC<CitiesHistoryTabProps> = ({
                       <span>
                         Founded Year {Math.floor((selectedCity.foundedAt || 0) / 400) + 1}
                       </span>
-                      {selectedCity.leadership && (
-                        <>
-                          <span>·</span>
-                          <span>
-                            👑 {selectedCity.leadershipTitle || 'Leader'}: {selectedCity.leadership}
-                          </span>
-                        </>
-                      )}
+                      {selectedCity.leadership && (() => {
+                        const monarchId =
+                          selectedCity.status === 'active'
+                            ? sim?.dynastySystem?.getDynastyForSettlement?.(selectedCity.id)?.monarchId ??
+                              livePolitics?.sovereignId ??
+                              null
+                            : null;
+                        return (
+                          <>
+                            <span>·</span>
+                            <span>
+                              {livePolitics?.regimeKind === 'democracy'
+                                ? '🗳️'
+                                : livePolitics?.regimeKind === 'republic'
+                                  ? '🏛️'
+                                  : livePolitics?.regimeKind === 'dictatorship'
+                                    ? '🦅'
+                                    : '👑'}{' '}
+                              {selectedCity.leadershipTitle || 'Leader'}:{' '}
+                              {monarchId != null && onSelectAgent ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectAgent(monarchId)}
+                                  className="bg-transparent border-0 p-0 text-amber-300 font-semibold hover:underline cursor-pointer"
+                                >
+                                  {selectedCity.leadership}
+                                </button>
+                              ) : (
+                                selectedCity.leadership
+                              )}
+                            </span>
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  {selectedCity.status === 'active' && onSelectSettlement && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSettlement(selectedCity.id)}
+                      className="py-1.5 px-3 rounded-lg bg-sky-400/15 border border-sky-400/35 text-sky-300 text-xs font-semibold cursor-pointer hover:bg-sky-400/25 whitespace-nowrap shrink-0"
+                    >
+                      Inspect Realm
+                    </button>
+                  )}
                   {onPanTo && (
                     <button
                       type="button"
@@ -371,7 +424,7 @@ export const CitiesHistoryTab: React.FC<CitiesHistoryTabProps> = ({
                         onPanTo(selectedCity.center.x, selectedCity.center.y);
                         onClose();
                       }}
-                      className="py-1.5 px-3 rounded-lg bg-amber-500/18 border border-amber-500/40 text-amber-300 text-xs font-semibold cursor-pointer hover:bg-amber-500/28"
+                      className="py-1.5 px-3 rounded-lg bg-amber-500/18 border border-amber-500/40 text-amber-300 text-xs font-semibold cursor-pointer hover:bg-amber-500/28 whitespace-nowrap shrink-0"
                     >
                       Locate ({selectedCity.center.x}, {selectedCity.center.y})
                     </button>
@@ -421,6 +474,7 @@ export const CitiesHistoryTab: React.FC<CitiesHistoryTabProps> = ({
                     {liveGov ? `${liveGov.governmentIcon} ${liveGov.governmentName}` : selectedCity.tier}
                   </div>
                   <div className="text-[10px] text-slate-300 mt-0.5">
+                    {livePolitics ? `${livePolitics.regimeLabel} · ` : ''}
                     ⚔️ {selectedCity.stats?.warsFought || 0} Wars ({selectedCity.stats?.battlesWon || 0} Won)
                     {liveGov ? ` · Unrest ${liveGov.unrest}%` : ''}
                   </div>
@@ -446,6 +500,122 @@ export const CitiesHistoryTab: React.FC<CitiesHistoryTabProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Political Court, Ambition & Vassalage Strip */}
+              {livePolitics && (
+                <div className="pt-2.5 border-t border-white/8 flex flex-col gap-1.5 text-[11px] font-mono-tabular">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-200">
+                    <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                      Polity
+                    </span>
+                    <span className="text-slate-100 font-semibold">{livePolitics.regimeLabel}</span>
+                    {livePolitics.rulingParty && (
+                      <>
+                        <span className="text-slate-600">·</span>
+                        <span className="text-sky-300">{livePolitics.rulingParty}</span>
+                      </>
+                    )}
+                    {livePolitics.sovereignAmbition && (
+                      <>
+                        <span className="text-slate-600">·</span>
+                        <span className="text-amber-300">
+                          {livePolitics.sovereignAmbition.icon} {livePolitics.sovereignAmbition.label} ({livePolitics.sovereignAmbition.progress}%)
+                        </span>
+                      </>
+                    )}
+                    {(livePolitics.regimeKind === 'republic' || livePolitics.regimeKind === 'democracy') && (
+                      <>
+                        <span className="text-slate-600">·</span>
+                        <span className="text-slate-300">
+                          Term #{livePolitics.termCount || 0} (Next Ballot {livePolitics.ticksUntilElection}t)
+                        </span>
+                      </>
+                    )}
+                    {livePolitics.regimeKind === 'dictatorship' && (
+                      <>
+                        <span className="text-slate-600">·</span>
+                        <span className="text-rose-300">
+                          Grip {livePolitics.regimeGrip}% · Opposition {livePolitics.undergroundOpposition}%
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {Array.isArray(livePolitics.courtLords) && livePolitics.courtLords.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-300">
+                      <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                        Court
+                      </span>
+                      {livePolitics.courtLords.map((lord: any, idx: number) => (
+                        <React.Fragment key={`cl_${lord.officeKey}_${lord.agentId}`}>
+                          {idx > 0 && <span className="text-slate-600">·</span>}
+                          <span>
+                            <span className="text-slate-400">{lord.officeTitle}:</span>{' '}
+                            {onSelectAgent ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectAgent(lord.agentId)}
+                                className="bg-transparent border-0 p-0 text-slate-100 font-semibold hover:text-sky-300 hover:underline cursor-pointer"
+                              >
+                                {lord.agentName}
+                              </button>
+                            ) : (
+                              <span className="text-slate-100 font-semibold">{lord.agentName}</span>
+                            )}{' '}
+                            <span className="text-slate-400">
+                              ({lord.ambitionIcon} {lord.ambitionLabel})
+                            </span>
+                          </span>
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+
+                  {(livePolitics.overlord || (livePolitics.vassals && livePolitics.vassals.length > 0)) && (
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-amber-200">
+                      <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                        Fealty
+                      </span>
+                      {livePolitics.overlord && (
+                        <span>
+                          Vassal of{' '}
+                          {onSelectSettlement ? (
+                            <button
+                              type="button"
+                              onClick={() => onSelectSettlement(livePolitics.overlord.overlordId)}
+                              className="bg-transparent border-0 p-0 text-amber-300 font-semibold hover:underline cursor-pointer"
+                            >
+                              {livePolitics.overlord.overlordName}
+                            </button>
+                          ) : (
+                            livePolitics.overlord.overlordName
+                          )}{' '}
+                          ({livePolitics.overlord.fealty}% fealty)
+                        </span>
+                      )}
+                      {livePolitics.vassals?.map((v: any, idx: number) => (
+                        <React.Fragment key={`vs_${v.settlementId}`}>
+                          {(idx > 0 || livePolitics.overlord) && <span className="text-slate-600">·</span>}
+                          <span>
+                            {onSelectSettlement ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectSettlement(v.settlementId)}
+                                className="bg-transparent border-0 p-0 text-amber-300 font-semibold hover:underline cursor-pointer"
+                              >
+                                {v.settlementName}
+                              </button>
+                            ) : (
+                              v.settlementName
+                            )}{' '}
+                            ({v.vassalTitle} {v.lordName} · {v.fealty}% fealty)
+                          </span>
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Monuments / Wonders Status Strip */}
               {(heritage.length > 0 || activeWonder) && (

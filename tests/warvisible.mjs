@@ -47,7 +47,7 @@ if (a.firstWarTick >= 0) {
   console.log(`INFO: first war declared at tick ${a.firstWarTick}`);
 }
 check('war has a justified casus belli (not generic fallback)',
-  a.signature === '' || /Resource Wars|Diplomatic Rift|Holy War|Militarist Aggression/.test(a.signature));
+  a.signature === '' || /Resource Wars|Diplomatic Rift|Holy War|Militarist Aggression|Defensive Pact|Vassal War of Independence/.test(a.signature));
 check('warfare system reacted (warband formed or battle recorded)',
   a.sim.warfareSystem.warbands.size > 0 ||
   a.sim.diplomacySystem.activeWars.some(w => w.battles.length > 0) ||

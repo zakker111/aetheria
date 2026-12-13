@@ -32,7 +32,9 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
     settlements.find((s) => s.id === selectedSettlementId) || settlements[0] || null;
   const govSys = simulation?.governanceSystem;
   const crisisSys = simulation?.crisisSystem;
+  const polSys = simulation?.politicsSystem;
   const govState = activeSettlement && govSys ? govSys.getSettlementGovernance(activeSettlement.id) : null;
+  const polState = activeSettlement && polSys ? polSys.getSettlementPolitics(activeSettlement.id) : null;
   const activeCrises: any[] = crisisSys ? crisisSys.getActiveCrises() : [];
   const crisisHistory: any[] = Array.isArray(crisisSys?.crisisHistory) ? crisisSys.crisisHistory : [];
   const tickNow = simulation?.clock?.tick ?? 0;
@@ -72,6 +74,51 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
       } else if (res?.ok) {
         setStatusMessage(`Mobilized ${res.payerName} to counter ${crisis.name}.`);
       }
+    }
+    onRefresh();
+  };
+
+  const handleHoldElection = () => {
+    if (!activeSettlement) return;
+    const res = simulation?.holdSettlementElection?.(activeSettlement.id);
+    if (res?.ok && res.summary) {
+      setStatusMessage(
+        `Ballot certified: ${res.summary.winnerName} (${res.summary.winnerParty}) won ${res.summary.voteShare}% of votes.`
+      );
+    } else if (res?.reason) {
+      setStatusMessage(res.reason);
+    }
+    onRefresh();
+  };
+
+  const handleSparkRevolution = (targetKind: 'democracy' | 'republic' | 'monarchy') => {
+    if (!activeSettlement) return;
+    const reasonMap: Record<string, string> = {
+      democracy: 'Civic Assembly Uprising',
+      republic: 'Senatorial Charter Movement',
+      monarchy: 'Monarchist Restoration Movement',
+    };
+    const res = simulation?.sparkSettlementRevolution?.(
+      activeSettlement.id,
+      targetKind,
+      null,
+      reasonMap[targetKind] || 'Civic Revolution'
+    );
+    if (res?.ok) {
+      setStatusMessage(`${activeSettlement.name} proclaimed a ${targetKind} transition.`);
+    } else if (res?.reason) {
+      setStatusMessage(res.reason);
+    }
+    onRefresh();
+  };
+
+  const handleStageCoup = () => {
+    if (!activeSettlement) return;
+    const res = simulation?.stageSettlementCoup?.(activeSettlement.id, null, 'Military Directorate Coup');
+    if (res?.ok) {
+      setStatusMessage(`${activeSettlement.name} placed under emergency dictatorial command.`);
+    } else if (res?.reason) {
+      setStatusMessage(res.reason);
     }
     onRefresh();
   };
@@ -157,6 +204,101 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
                   </div>
                 </div>
               </div>
+
+              {polState && (
+                <div className="pt-3 border-t border-white/8 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="text-slate-200 font-semibold">
+                      {polState.regimeLabel} · {polState.sovereignTitle} {polState.sovereignName}
+                      <span className="text-slate-400 font-normal"> · {polState.rulingParty}</span>
+                    </div>
+                    {polState.sovereignAmbition && (
+                      <div className="text-[11px] text-amber-300 font-mono-tabular">
+                        {polState.sovereignAmbition.icon} {polState.sovereignAmbition.label} ({polState.sovereignAmbition.progress}%)
+                      </div>
+                    )}
+                  </div>
+
+                  {(polState.regimeKind === 'republic' || polState.regimeKind === 'democracy') && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 font-mono-tabular">
+                      <div>
+                        Term #{polState.termCount || 1} · Next Election in{' '}
+                        <span className="text-sky-300 font-semibold">{polState.ticksUntilElection}t</span>
+                        {polState.lastElection
+                          ? ` · Last Vote: ${polState.lastElection.winnerName} (${polState.lastElection.voteShare}%)`
+                          : ''}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleHoldElection}
+                        className="min-h-[34px] px-3 py-1.5 rounded-md bg-sky-400/18 border border-sky-400/45 hover:bg-sky-400/28 text-sky-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                      >
+                        🗳️ Hold Snap Election
+                      </button>
+                    </div>
+                  )}
+
+                  {polState.regimeKind === 'dictatorship' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 font-mono-tabular">
+                      <div>
+                        Regime Grip <span className="text-amber-300 font-semibold">{polState.regimeGrip}%</span>
+                        {' · '}Underground Opposition{' '}
+                        <span className="text-rose-300 font-semibold">{polState.undergroundOpposition}%</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSparkRevolution('democracy')}
+                          className="min-h-[34px] px-3 py-1.5 rounded-md bg-emerald-500/18 border border-emerald-400/45 hover:bg-emerald-500/28 text-emerald-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          🔥 Spark Civic Revolution
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSparkRevolution('monarchy')}
+                          className="min-h-[34px] px-3 py-1.5 rounded-md bg-amber-500/18 border border-amber-400/45 hover:bg-amber-500/28 text-amber-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          👑 Restore Monarchy
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {polState.regimeKind !== 'dictatorship' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <span>
+                        Court Lords: <span className="text-slate-200 font-mono-tabular">{polState.courtLords?.length || 0}</span>
+                        {polState.vassals?.length ? (
+                          <span className="font-mono-tabular"> · Vassals: {polState.vassals.length}</span>
+                        ) : null}
+                        {polState.overlord ? (
+                          <span className="font-mono-tabular">
+                            {' '}· Vassal to {polState.overlord.overlordName} ({polState.overlord.fealty}% fealty)
+                          </span>
+                        ) : null}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {polState.regimeKind === 'monarchy' || polState.regimeKind === 'tribal' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSparkRevolution('democracy')}
+                            className="min-h-[32px] px-2.5 py-1 rounded-md bg-sky-400/15 border border-sky-400/40 hover:bg-sky-400/25 text-sky-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                          >
+                            🗳️ Civic Charter
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={handleStageCoup}
+                          className="min-h-[32px] px-2.5 py-1 rounded-md bg-rose-500/15 border border-rose-400/40 hover:bg-rose-500/25 text-rose-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          🦅 Stage Junta Coup
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Historical Government Charter Selector */}

@@ -9,6 +9,15 @@ class CraftingSystem {
         this.recipes = new Map();
         this.workshops = new Map(); // Map<id, Workshop>
         this._wantedInputTypes = new Set();
+        this.craftedStats = {
+            totalItemsCrafted: 0,
+            totalBatchesCompleted: 0,
+            byItem: {},
+            bySettlement: {}
+        };
+        this._lastReconTick = -99;
+        this._lastReconAgents = -1;
+        this._lastReconWorkshops = -1;
         this.initRecipes();
     }
 
@@ -436,29 +445,51 @@ class CraftingSystem {
     // Auto-discovery: when a settlement completes a workshop Building, the
     // CraftingSystem registers a matching workshop so craftsmen can be
     // assigned and supply chains can run. Deterministic (no RNG).
-    syncFromBuildings(sim) {
+    syncFromBuildings(sim, options = null) {
         if (!sim || !Array.isArray(sim.buildings)) return;
+        const prevWorkshopCount = this.workshops.size;
         const seen = new Set();
+        const wsCountBySid = new Map();
         for (const b of sim.buildings) {
             if (b.buildingType !== 'workshop' || !b.complete || b.isRuined) continue;
             const key = CraftingSystem.buildingKey(b);
             seen.add(key);
             const lvl = b.level || 1;
             const scaledMaxStorage = 50 + (lvl - 1) * 35;
+            const sid = b.settlementId ?? null;
+            const idx = sid != null ? (wsCountBySid.get(sid) || 0) : 0;
+            if (sid != null) wsCountBySid.set(sid, idx + 1);
+            const eraId = sid != null ? (sim.civilizationAgeSystem?.getSettlementAge?.(sid)?.ageId || 1) : 1;
+
+            // Diversify settlement workshops deterministically:
+            // 1st workshop starts general (upgrading to smithy once Era >= 2 or lvl >= 2),
+            // 2nd is always a smithy (has forge fire), 3rd is a bakery, etc.
+            let targetSubtype = 'general';
+            if (idx % 3 === 1 || (idx === 0 && (eraId >= 2 || lvl >= 2))) {
+                targetSubtype = 'smithy';
+            } else if (idx % 3 === 2) {
+                targetSubtype = 'bakery';
+            }
+
             if (this.workshops.has(key)) {
                 const existing = this.workshops.get(key);
                 existing.level = lvl;
-                existing.settlementId = b.settlementId ?? existing.settlementId ?? null;
+                existing.settlementId = sid ?? existing.settlementId ?? null;
                 existing.maxStorage = scaledMaxStorage;
+                if (existing.subtype === 'general' && targetSubtype !== 'general') {
+                    existing.subtype = targetSubtype;
+                    existing.name = `${targetSubtype === 'smithy' ? 'Smithy' : 'Bakery'} #${b.id}`;
+                }
                 continue;
             }
+            const label = targetSubtype === 'smithy' ? 'Smithy' : targetSubtype === 'bakery' ? 'Bakery' : 'Workshop';
             const ws = {
                 id: key,
                 type: 'workshop',
-                subtype: 'general',
-                name: `Workshop #${b.id}`,
+                subtype: targetSubtype,
+                name: `${label} #${b.id}`,
                 buildingId: b.id,
-                settlementId: b.settlementId ?? null,
+                settlementId: sid,
                 level: lvl,
                 x: b.x,
                 y: b.y,
@@ -470,7 +501,7 @@ class CraftingSystem {
                 assignedWorkers: []
             };
             this.workshops.set(key, ws);
-            sim.eventBus?.emit('WORKSHOP_OPENED', { id: key, x: b.x, y: b.y });
+            sim.eventBus?.emit('WORKSHOP_OPENED', { id: key, subtype: targetSubtype, x: b.x, y: b.y });
         }
         // Buildings burned/removed -> drop their orphaned workshops.
         for (const [id, ws] of this.workshops) {
@@ -479,19 +510,10 @@ class CraftingSystem {
                 this.workshops.delete(id);
             }
         }
-        // Phase 2 job unification: whenever the workshop roster changes,
-        // reconcile assignedWorkers against agents whose economy record says
-        // they are craftsmen. Previously nothing ever called assignWorker,
-        // so assignedWorkers stayed empty forever and workshop progress was
-        // permanently paused ("No workers, pause progress") — the whole
-        // crafting → distribution → trade pipeline silently never ran.
-        // Perf/behavior fix: only adopt craftsmen that the economy actually
-        // employs (agentJobs record or agent.job). A bare `agent.workplace`
-        // used to qualify, which let the stale workplace of an agent who had
-        // since been reassigned as a farmer linger in the roster forever —
-        // workshops accumulated hundreds of ghost "workers" (observed: 717
-        // on one bakery), starving the supply chain and ballooning ticks.
-        this.reconcileCraftsmen(sim);
+        const rosterChanged = this.workshops.size !== prevWorkshopCount;
+        if (!options?.skipReconcile || rosterChanged) {
+            this.reconcileCraftsmen(sim);
+        }
     }
 
     // Deterministic roster reconciliation: every living craftsman gets a
@@ -573,10 +595,12 @@ class CraftingSystem {
 
     // Workshop within `radius` tiles of (x,y), or null. Deterministic scan.
     findNearestWorkshop(x, y, radius = 24) {
-        let best = null, bestD = Infinity;
+        let best = null, bestD2 = radius * radius;
         for (const ws of this.workshops.values()) {
-            const d = Math.hypot(ws.x - x, ws.y - y);
-            if (d <= radius && d < bestD) { bestD = d; best = ws; }
+            const dx = ws.x - x;
+            const dy = ws.y - y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 <= bestD2) { bestD2 = d2; best = ws; }
         }
         return best;
     }
@@ -585,11 +609,13 @@ class CraftingSystem {
     // workshop storage already holds. Zero RNG draws. Returns true if queued.
     autoQueue(workshop) {
         if (workshop.queue.length > 0 || workshop.activeTask) return false;
-        // Planks first: raw logs are the most common haul and sawmilling is
-        // the backbone of the finished-goods trade loop. Jewels last: only a
-        // workshop holding rare gem_raw will ever queue them (miners must
-        // first prospect a crystal vein), keeping luxury output genuinely rare.
-        const order = ['log_to_plank', 'wheat_to_flour', 'flour_plus_water_to_bread', 'ore_to_ingot', 'gem_to_jewel'];
+        // Smithies smelt ore/steel/bronze first when ore is available; general &
+        // bakery workshops prioritize planks and bread while still smelting surplus ore.
+        const order = workshop.subtype === 'smithy'
+            ? ['ore_to_ingot', 'forge_steel', 'smelt_bronze', 'log_to_plank', 'wheat_to_flour', 'flour_plus_water_to_bread', 'gem_to_jewel']
+            : workshop.subtype === 'bakery'
+                ? ['wheat_to_flour', 'flour_plus_water_to_bread', 'log_to_plank', 'ore_to_ingot', 'gem_to_jewel']
+                : ['log_to_plank', 'wheat_to_flour', 'flour_plus_water_to_bread', 'ore_to_ingot', 'gem_to_jewel'];
         for (const rid of order) {
             const r = this.recipes.get(rid);
             if (r && this.canCraft(workshop, r)) {
@@ -629,10 +655,10 @@ class CraftingSystem {
      * Process crafting logic for all workshops
      */
     update() {
-        // Keep workshops in sync with completed workshop buildings.
-        this.syncFromBuildings(this.simulation);
-
         const tickNow = this.simulation?.clock?.tick ?? 0;
+        const needReconcile = (tickNow % 5) === 0;
+        this.syncFromBuildings(this.simulation, { skipReconcile: !needReconcile });
+
         const curSeason = this.simulation?.clock?.getSeason?.() || 'spring';
 
         this.workshops.forEach((workshop, id) => {
@@ -798,8 +824,8 @@ class CraftingSystem {
         
         // Check requirements (e.g., fire)
         if (recipe.requires === 'fire') {
-            // Simplified: assume workshop has fire if it's a smeltery/bakery
-            if (!['smeltery', 'bakery', 'forge'].includes(workshop.subtype)) {
+            // Smithies, smelteries, bakeries, forges, and upgraded workshops have hearths/furnaces
+            if (!['smeltery', 'smithy', 'bakery', 'forge'].includes(workshop.subtype) && (workshop.level || 1) < 2) {
                 return false;
             }
         }
@@ -846,9 +872,20 @@ class CraftingSystem {
         // Produce outputs
         const outputs = Array.isArray(recipe.output) ? recipe.output : [recipe.output];
         
+        if (!this.craftedStats) {
+            this.craftedStats = { totalItemsCrafted: 0, totalBatchesCompleted: 0, byItem: {}, bySettlement: {} };
+        }
+        this.craftedStats.totalBatchesCompleted = (this.craftedStats.totalBatchesCompleted || 0) + 1;
+
         outputs.forEach(output => {
             const current = workshop.storage.get(output.type) || 0;
             workshop.storage.set(output.type, current + output.amount);
+            this.craftedStats.totalItemsCrafted = (this.craftedStats.totalItemsCrafted || 0) + output.amount;
+            this.craftedStats.byItem[output.type] = (this.craftedStats.byItem[output.type] || 0) + output.amount;
+            if (workshop.settlementId != null) {
+                const sid = String(workshop.settlementId);
+                this.craftedStats.bySettlement[sid] = (this.craftedStats.bySettlement[sid] || 0) + output.amount;
+            }
         });
 
         // Reset task
@@ -863,6 +900,43 @@ class CraftingSystem {
                 outputs: outputs
             });
         }
+    }
+
+    getWorkshopSummary(settlementFilterId = null) {
+        const filterSid = settlementFilterId != null ? Number(settlementFilterId) : null;
+        let totalWorkshops = 0;
+        let activeWorkshops = 0;
+        let assignedWorkers = 0;
+        let queuedTasks = 0;
+        let storedItems = 0;
+        const bySubtype = {};
+        for (const w of this.workshops.values()) {
+            if (!w) continue;
+            if (filterSid != null && (w.settlementId ?? null) !== filterSid) continue;
+            totalWorkshops++;
+            if (w.activeTask) activeWorkshops++;
+            assignedWorkers += Array.isArray(w.assignedWorkers) ? w.assignedWorkers.length : 0;
+            queuedTasks += Array.isArray(w.queue) ? w.queue.length : 0;
+            const stKey = w.subtype || 'workshop';
+            bySubtype[stKey] = (bySubtype[stKey] || 0) + 1;
+            if (w.storage) {
+                for (const qty of w.storage.values()) storedItems += (qty || 0);
+            }
+        }
+        const totalCrafted = filterSid != null
+            ? (this.craftedStats?.bySettlement?.[String(filterSid)] || 0)
+            : (this.craftedStats?.totalItemsCrafted || 0);
+        return {
+            totalWorkshops,
+            activeWorkshops,
+            assignedWorkers,
+            queuedTasks,
+            storedItems: Math.round(storedItems),
+            totalCrafted: Math.round(totalCrafted),
+            totalBatchesCompleted: this.craftedStats?.totalBatchesCompleted || 0,
+            bySubtype,
+            byItem: { ...(this.craftedStats?.byItem || {}) }
+        };
     }
 
     /**
@@ -940,7 +1014,13 @@ class CraftingSystem {
         
         return {
             recipes: Array.from(this.recipes.entries()),
-            workshops: workshopsData
+            workshops: workshopsData,
+            craftedStats: {
+                totalItemsCrafted: this.craftedStats?.totalItemsCrafted || 0,
+                totalBatchesCompleted: this.craftedStats?.totalBatchesCompleted || 0,
+                byItem: { ...(this.craftedStats?.byItem || {}) },
+                bySettlement: { ...(this.craftedStats?.bySettlement || {}) }
+            }
         };
     }
     
@@ -949,6 +1029,14 @@ class CraftingSystem {
         craftingSystem.recipes = new Map(data.recipes);
         craftingSystem._rebuildRecipeCaches();
         craftingSystem.workshops = new Map();
+        if (data.craftedStats) {
+            craftingSystem.craftedStats = {
+                totalItemsCrafted: data.craftedStats.totalItemsCrafted || 0,
+                totalBatchesCompleted: data.craftedStats.totalBatchesCompleted || 0,
+                byItem: { ...(data.craftedStats.byItem || {}) },
+                bySettlement: { ...(data.craftedStats.bySettlement || {}) }
+            };
+        }
         
         data.workshops.forEach(workshopData => {
             const workshop = {

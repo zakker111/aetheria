@@ -23,6 +23,7 @@ import { EspionageSystem } from "../../systems/espionageSystem.js";
 import { FortificationSystem } from "../../systems/fortificationSystem.js";
 import { GovernanceSystem } from "../../systems/governanceSystem.js";
 import { CrisisSystem } from "../../systems/crisisSystem.js";
+import { PoliticsSystem } from "../../systems/politicsSystem.js";
 
 export function serializeSimulation(sim) {
   return {
@@ -77,6 +78,7 @@ export function serializeSimulation(sim) {
     fortifications: sim.fortificationSystem ? sim.fortificationSystem.serialize() : null,
     governance: sim.governanceSystem ? sim.governanceSystem.serialize() : null,
     crises: sim.crisisSystem ? sim.crisisSystem.serialize() : null,
+    politics: sim.politicsSystem ? sim.politicsSystem.serialize() : null,
     fallenHeroes: Array.isArray(sim.fallenHeroes) ? sim.fallenHeroes.map((h) => ({ ...h })) : [],
     fallenSettlements: Array.isArray(sim.fallenSettlements) ? sim.fallenSettlements.map((fs) => ({
       ...fs,
@@ -117,7 +119,8 @@ export function serializeSimulation(sim) {
     career: {
       jobChangeCount: Array.from(sim._jobChangeCount.entries())
     },
-    metricsHistory: Array.isArray(sim.metricsHistory) ? sim.metricsHistory.map((m) => ({ ...m })) : []
+    metricsHistory: Array.isArray(sim.metricsHistory) ? sim.metricsHistory.map((m) => ({ ...m })) : [],
+    metricsArchive: Array.isArray(sim.metricsArchive) ? sim.metricsArchive.map((m) => ({ ...m })) : []
   };
 }
 
@@ -337,6 +340,9 @@ export function deserializeSimulation(SimulationClass, data) {
   if (data.crises && sim.crisisSystem) {
     sim.crisisSystem = CrisisSystem.deserialize(data.crises, sim);
   }
+  if (data.politics && sim.politicsSystem) {
+    sim.politicsSystem = PoliticsSystem.deserialize(data.politics, sim);
+  }
   if (Array.isArray(data.fallenHeroes)) {
     sim.fallenHeroes = data.fallenHeroes.map((h) => ({ ...h }));
   }
@@ -374,6 +380,9 @@ export function deserializeSimulation(SimulationClass, data) {
 
   if (Array.isArray(data.metricsHistory)) {
     sim.metricsHistory = data.metricsHistory.map((m) => ({ ...m }));
+  }
+  if (Array.isArray(data.metricsArchive)) {
+    sim.metricsArchive = data.metricsArchive.map((m) => ({ ...m }));
   }
 
   return sim;

@@ -30,6 +30,9 @@ export type ToolType =
   | 'enforce_peace'
   | 'bless'
   | 'inspire_faith'
+  | 'inspire_wonder'
+  | 'raise_terrain'
+  | 'lower_terrain'
   | 'nuke'
   | 'smite'
   | 'remove';
@@ -70,6 +73,13 @@ export interface LensSummaryTelemetry {
   badgeCount: number;
 }
 
+export type ScenarioPresetId =
+  | 'warring'
+  | 'island_armada'
+  | 'atomic_cold_war'
+  | 'golden_builders'
+  | 'shattered_tribes';
+
 export interface WorldConfig {
   seedInput: string;
   width: number;
@@ -79,6 +89,7 @@ export interface WorldConfig {
   startingSettlements: number;
   startingEpoch?: number;
   disastersEnabled: boolean;
+  scenarioPreset?: ScenarioPresetId;
 }
 
 export interface SeasonSummary {
@@ -271,6 +282,7 @@ export interface SettlementSummary {
     };
   };
   governance?: GovernanceSummary;
+  politics?: PoliticsSummary | null;
   nuclearProgram?: NuclearProgramSummary;
   guilds?: GuildSummary;
   fortifications?: FortificationSummary;
@@ -294,11 +306,90 @@ export interface SettlementSummary {
   growthTrend?: string;
 }
 
+export interface AgentAmbitionSummary {
+  id: string;
+  label: string;
+  icon: string;
+  summary: string;
+  progress: number;
+  loyalty?: number;
+}
+
+export interface CourtLordSummary {
+  agentId: number;
+  agentName: string;
+  officeKey: string;
+  officeTitle: string;
+  ambitionId: string;
+  ambitionLabel: string;
+  ambitionIcon: string;
+  loyalty: number;
+  progress: number;
+}
+
+export interface VassalSummary {
+  settlementId: number;
+  settlementName: string;
+  vassalLordId?: number | null;
+  vassalLordName?: string | null;
+  vassalTitle?: string;
+  fealty: number;
+  ambitionLabel?: string | null;
+  ambitionIcon?: string | null;
+  rebellious: boolean;
+}
+
+export interface PoliticsSummary {
+  settlementId: number;
+  regimeKind: 'tribal' | 'monarchy' | 'republic' | 'democracy' | 'dictatorship' | string;
+  regimeLabel: string;
+  sovereignId: number | null;
+  sovereignName: string;
+  sovereignTitle: string;
+  sovereignAmbition?: AgentAmbitionSummary | null;
+  rulingParty: string;
+  termCount: number;
+  electionInterval: number;
+  nextElectionTick: number;
+  ticksUntilElection: number;
+  lastElection?: {
+    termNumber: number;
+    tick: number;
+    regimeKind: string;
+    winnerId: number;
+    winnerName: string;
+    winnerParty: string;
+    voteShare: number;
+    runnerUpId?: number | null;
+    runnerUpName?: string | null;
+    runnerUpShare?: number;
+    isUpset?: boolean;
+    reason?: string;
+  } | null;
+  regimeGrip: number;
+  undergroundOpposition: number;
+  courtLords: CourtLordSummary[];
+  overlord?: {
+    overlordId: number;
+    overlordName: string;
+    vassalTitle: string;
+    fealty: number;
+    vassalLordId?: number | null;
+    vassalLordName?: string | null;
+    vassalAmbition?: AgentAmbitionSummary | null;
+  } | null;
+  vassals: VassalSummary[];
+}
+
 export interface GovernanceSummary {
   governmentId: string;
   governmentName: string;
   governmentIcon: string;
   governmentDescription: string;
+  regimeKind?: string;
+  regimeLabel?: string;
+  regimeSinceTick?: number;
+  regimeChangeReason?: string | null;
   epochId: number;
   unrest: number;
   playerLocked: boolean;
@@ -314,7 +405,16 @@ export interface GovernanceSummary {
     squadBonus: number;
     airDefenseBonus: number;
   };
-  availableGovernments?: Array<{ id: string; name: string; icon: string; minEra: number; unlocked: boolean; description: string }>;
+  availableGovernments?: Array<{
+    id: string;
+    name: string;
+    icon: string;
+    minEra: number;
+    regimeKind?: string;
+    regimeLabel?: string;
+    unlocked: boolean;
+    description: string;
+  }>;
   availableLawSlots?: Array<{
     key: string;
     label: string;
@@ -342,7 +442,7 @@ export interface CrisisSummary {
   resolved: boolean;
 }
 
-export type ScenarioMode = 'modern_nuclear' | 'warring';
+export type ScenarioMode = 'modern_nuclear' | 'warring' | ScenarioPresetId;
 
 export interface WarSummary {
   attackerId: number;
@@ -485,6 +585,8 @@ export interface AgentDossier {
   isRebel: boolean;
   captive: boolean;
   combatRole?: string | null;
+  politicalRole?: string | null;
+  ambition?: AgentAmbitionSummary | null;
   faith: number;
   beliefId?: string | null;
   reputation: number;
@@ -510,6 +612,8 @@ export interface HistoricalPersonSummary {
   settlementName: string;
   generation: number;
   isMonarch: boolean;
+  politicalRole?: string | null;
+  ambition?: AgentAmbitionSummary | null;
   kills: number;
   battlesFought: number;
   buildingsBuilt: number;
@@ -566,8 +670,141 @@ export interface HistoricalPeopleRoster {
 }
 
 export interface InspectedEntityData {
-  kind: 'agent' | 'settlement' | 'building' | 'resource';
+  kind: 'agent' | 'settlement' | 'building' | 'resource' | 'vessel' | 'warband' | 'animal' | 'train';
   entity: any;
   dossier?: AgentDossier | null;
   upgradeReq?: any;
 }
+
+export interface HistoryKingdomPoint {
+  id: number;
+  name: string;
+  color: string;
+  pop: number;
+  wealth: number;
+  food: number;
+  tradeCount: number;
+  atWar: boolean;
+}
+
+export interface HistoryChartSample {
+  tick: number;
+  year: number;
+  seasonIndex?: number;
+  population: number;
+  births: number;
+  deaths: number;
+  combatDeaths?: number;
+  settlements: number;
+  food: number;
+  wood: number;
+  ore: number;
+  stone?: number;
+  craftedGoods?: number;
+  wealth?: number;
+  tradeVolume?: number;
+  tradeRoutes?: number;
+  buildings: number;
+  blueprints: number;
+  soldiers: number;
+  activeWars: number;
+  warbands: number;
+  avgFaith: number;
+  kingdoms?: HistoryKingdomPoint[];
+}
+
+export interface HistoryEventPin {
+  id: string | number;
+  tick: number;
+  year: number;
+  kind: string;
+  label: string;
+  settlementId?: number | null;
+  settlementName?: string | null;
+  warId?: string | number | null;
+  x?: number | null;
+  y?: number | null;
+}
+
+export interface TradeRouteTelemetry {
+  id: string;
+  fromId: number;
+  fromName: string;
+  fromColor: string;
+  toId: number;
+  toName: string;
+  toColor: string;
+  transportMode: 'land' | 'barge';
+  distance: number;
+  tripsCompleted: number;
+  cargoMoved: number;
+  lastResource: string | null;
+  status: 'Active' | 'Paused' | 'Disrupted' | 'Sanctioned';
+  sanctioned: boolean;
+  atWar: boolean;
+}
+
+export interface EconomicTelemetrySnapshot {
+  flows: {
+    foodProducedPerYear: number;
+    foodConsumedPerYear: number;
+    netFoodPerYear: number;
+    woodProducedPerYear: number;
+    woodConsumedPerYear: number;
+    netWoodPerYear: number;
+    oreProducedPerYear: number;
+    oreConsumedPerYear: number;
+    netOrePerYear: number;
+    craftedPerYear: number;
+  };
+  stockpileBreakdown: {
+    raw: { food: number; wood: number; ore: number; stone: number };
+    crafted: { bread: number; plank: number; ingots: number; gear: number; luxury: number; other: number };
+  };
+  workshops: {
+    totalWorkshops: number;
+    activeWorkshops: number;
+    assignedWorkers: number;
+    queuedTasks: number;
+    storedItems: number;
+    totalCrafted: number;
+    totalBatchesCompleted: number;
+    bySubtype: Record<string, number>;
+    byItem: Record<string, number>;
+  };
+  trade: {
+    totalRoutes: number;
+    landRoutes: number;
+    bargeRoutes: number;
+    activeCaravans: number;
+    activeBarges: number;
+    totalTrades: number;
+    totalCargoMoved: number;
+    fairExchanges: number;
+    fishCaught: number;
+    bargeDeliveries: number;
+    goodsTraded: Array<{ resource: string; amount: number }>;
+    routes: TradeRouteTelemetry[];
+  };
+}
+
+export type CivilizationModalTab =
+  | 'timeline'
+  | 'dynasties'
+  | 'cities'
+  | 'epochs'
+  | 'governance'
+  | 'diplomacy'
+  | 'warroom'
+  | 'wonders'
+  | 'heroes'
+  | 'statistics';
+
+export interface CivilizationFocusTarget {
+  tab: CivilizationModalTab;
+  warId?: string | number | null;
+  warPair?: [number, number] | null;
+  settlementId?: number | null;
+  dynastyId?: number | null;
+}
+

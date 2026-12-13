@@ -4,6 +4,8 @@ interface DiplomacyTabProps {
   simulation: any;
   settlements: any[];
   treaties: any[];
+  onSelectSettlement?: (settlementId: number) => void;
+  onOpenWar?: (warPair: [number, number]) => void;
   onImposeSanctions?: (fromId: number, targetId: number) => void;
   onIssueUltimatum?: (fromId: number, targetId: number, demand?: string) => void;
   onLaunchNuke?: (attackerId: number, targetId: number) => void;
@@ -16,6 +18,8 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
   simulation,
   settlements: rawSettlements,
   treaties: rawTreaties,
+  onSelectSettlement,
+  onOpenWar,
   onImposeSanctions,
   onIssueUltimatum,
   onLaunchNuke,
@@ -67,22 +71,27 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
                 const y2 = 220 + Math.sin(angle2) * 140;
 
                 const rel = simulation.diplomacySystem?.getRelation(s1.id, s2.id);
-                if (!rel) return null;
+                const isVassalPair =
+                  s1.overlordId === s2.id ||
+                  s1.tributeTo === s2.id ||
+                  s2.overlordId === s1.id ||
+                  s2.tributeTo === s1.id;
+                if (!rel && !isVassalPair) return null;
 
                 let stroke = '#334155';
                 let strokeWidth = '1.5';
                 let strokeDash = '4 4';
 
-                if (rel.status === 'war') {
+                if (rel?.status === 'war') {
                   stroke = '#ef4444';
                   strokeWidth = '3';
                   strokeDash = 'none';
-                } else if (rel.status === 'alliance') {
-                  stroke = '#38bdf8';
+                } else if (isVassalPair) {
+                  stroke = '#f59e0b';
                   strokeWidth = '2.5';
                   strokeDash = 'none';
-                } else if (s1.overlordId === s2.id || s2.overlordId === s1.id) {
-                  stroke = '#f59e0b';
+                } else if (rel?.status === 'alliance') {
+                  stroke = '#38bdf8';
                   strokeWidth = '2.5';
                   strokeDash = 'none';
                 }
@@ -107,6 +116,17 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
               const x = 340 + Math.cos(angle) * 160;
               const y = 220 + Math.sin(angle) * 140;
               const isSelected = selectedSettlementId === s.id;
+              const pol = simulation.politicsSystem?.getSettlementPolitics?.(s.id);
+              const regimeGlyph =
+                pol?.regimeKind === 'democracy'
+                  ? '🗳️'
+                  : pol?.regimeKind === 'republic'
+                    ? '🏛️'
+                    : pol?.regimeKind === 'dictatorship'
+                      ? '🦅'
+                      : pol?.regimeKind === 'monarchy'
+                        ? '👑'
+                        : '🛖';
 
               return (
                 <g
@@ -134,6 +154,17 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
                   >
                     {s.name}
                   </text>
+                  {pol && (
+                    <text
+                      textAnchor="middle"
+                      y="55"
+                      fill="#94a3b8"
+                      fontSize="10"
+                      fontWeight="600"
+                    >
+                      {regimeGlyph} {pol.regimeLabel}
+                    </text>
+                  )}
                 </g>
               );
             })}
@@ -167,12 +198,23 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
         })()}
         {activeSettlement && settlements.length > 1 && (
           <div className="p-3 rounded-lg bg-slate-800/70 border border-sky-400/25">
-            <div className="flex justify-between items-center mb-2">
-              <span className="text-xs font-bold text-sky-400">
-                Enact Policy as {activeSettlement.name}
-              </span>
+            <div className="flex justify-between items-center gap-2 mb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-bold text-sky-400 truncate">
+                  Enact Policy as {activeSettlement.name}
+                </span>
+                {onSelectSettlement && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSettlement(activeSettlement.id)}
+                    className="py-0.5 px-1.5 rounded bg-sky-400/12 border border-sky-400/30 text-sky-300 text-[10px] font-semibold cursor-pointer hover:bg-sky-400/22 whitespace-nowrap shrink-0"
+                  >
+                    Inspect Realm
+                  </button>
+                )}
+              </div>
               {activeNukes > 0 && (
-                <span className="text-[11px] text-lime-300 font-bold font-mono-tabular">
+                <span className="text-[11px] text-lime-300 font-bold font-mono-tabular shrink-0">
                   ☢️ {activeNukes} Warheads
                 </span>
               )}
@@ -182,23 +224,86 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
                 .filter((other) => other.id !== activeSettlement.id && !other.ruined)
                 .map((other) => {
                   const rel = simulation.diplomacySystem?.getRelation(activeSettlement.id, other.id);
+                  const otherPol = simulation.politicsSystem?.getSettlementPolitics?.(other.id);
+                  const isOurVassal =
+                    other.overlordId === activeSettlement.id ||
+                    other.tributeTo === activeSettlement.id;
+                  const isOurOverlord =
+                    activeSettlement.overlordId === other.id ||
+                    activeSettlement.tributeTo === other.id;
+                  const activePol = isOurOverlord
+                    ? simulation.politicsSystem?.getSettlementPolitics?.(activeSettlement.id)
+                    : null;
+                  const enemySettlement =
+                    rel?.commonEnemyId != null
+                      ? settlements.find((s) => s.id === rel.commonEnemyId)
+                      : null;
                   return (
                     <div
                       key={`pol_${other.id}`}
                       className="flex justify-between items-center gap-1.5 py-1.5 px-2 rounded-md bg-slate-900/55"
                     >
-                      <div className="text-[11px] text-slate-200 font-mono-tabular">
-                        <div>{other.name}</div>
+                      <div className="text-[11px] text-slate-200 font-mono-tabular min-w-0">
+                        <div>
+                          {onSelectSettlement ? (
+                            <button
+                              type="button"
+                              onClick={() => onSelectSettlement(other.id)}
+                              className="bg-transparent border-0 p-0 text-slate-100 font-semibold hover:text-sky-300 hover:underline cursor-pointer text-left"
+                            >
+                              {other.name}
+                            </button>
+                          ) : (
+                            other.name
+                          )}
+                          {otherPol && (
+                            <span className="text-[10px] text-slate-400 font-normal">
+                              {' · '}{otherPol.regimeLabel}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-slate-400">
-                          {rel?.status || 'peace'} · {Math.round(rel?.score ?? 50)}/100
+                          {rel?.status === 'war' && onOpenWar ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenWar([activeSettlement.id, other.id])}
+                              className="bg-transparent border-0 p-0 text-rose-400 font-semibold hover:underline cursor-pointer"
+                            >
+                              war (War Room →)
+                            </button>
+                          ) : (
+                            rel?.status || 'peace'
+                          )}{' '}
+                          · {Math.round(rel?.score ?? 50)}/100
+                          {isOurVassal && (
+                            <span className="text-amber-300">
+                              {' · '}👑 Vassal ({otherPol?.overlord?.fealty ?? 55}% fealty)
+                            </span>
+                          )}
+                          {isOurOverlord && (
+                            <span className="text-amber-300">
+                              {' · '}🛡️ Overlord ({activePol?.overlord?.fealty ?? 55}% fealty)
+                            </span>
+                          )}
                           {rel?.commonEnemyId != null && (
                             <span className="text-sky-300">
-                              {' · '}🛡️ Coalition vs {settlements.find((s) => s.id === rel.commonEnemyId)?.name || 'Rival'}
+                              {' · '}🛡️ Coalition vs{' '}
+                              {enemySettlement && onSelectSettlement ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectSettlement(enemySettlement.id)}
+                                  className="bg-transparent border-0 p-0 text-sky-300 hover:underline cursor-pointer"
+                                >
+                                  {enemySettlement.name}
+                                </button>
+                              ) : (
+                                enemySettlement?.name || 'Rival'
+                              )}
                             </span>
                           )}
                         </div>
                       </div>
-                      <div className="flex gap-1 flex-wrap justify-end">
+                      <div className="flex gap-1 flex-wrap justify-end shrink-0">
                         {onImposeSanctions && rel?.status !== 'war' && (
                           <button
                             onClick={() => {
@@ -316,7 +421,29 @@ export const DiplomacyTab: React.FC<DiplomacyTabProps> = ({
                     </span>
                   </div>
                   <div className="text-xs font-semibold text-slate-50 mt-1">
-                    {s1?.name || 'Realm'} &amp; {s2?.name || 'Realm'}
+                    {s1 && onSelectSettlement ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSettlement(s1.id)}
+                        className="bg-transparent border-0 p-0 text-slate-100 font-semibold hover:text-sky-300 hover:underline cursor-pointer"
+                      >
+                        {s1.name}
+                      </button>
+                    ) : (
+                      s1?.name || 'Realm'
+                    )}{' '}
+                    &amp;{' '}
+                    {s2 && onSelectSettlement ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSettlement(s2.id)}
+                        className="bg-transparent border-0 p-0 text-slate-100 font-semibold hover:text-sky-300 hover:underline cursor-pointer"
+                      >
+                        {s2.name}
+                      </button>
+                    ) : (
+                      s2?.name || 'Realm'
+                    )}
                   </div>
                   {t.coalitionReason && (
                     <div className="text-[10px] text-emerald-300/90 mt-1">

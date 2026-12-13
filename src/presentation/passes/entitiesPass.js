@@ -982,3 +982,132 @@ export function render25DAgent(r, agent, screen, elev) {
     ctx.restore();
   }
 }
+
+/**
+ * 2.5D Rail Freight Convoy: Steam Locomotive (Era 7-8) & Electric Maglev (Era 9-10).
+ */
+export function render25DTrain(r, c, screen, elev) {
+  if (!c) return;
+  const ctx = r.ctx;
+  const zoom = r.camera.zoom;
+  const now = r._frameNow;
+  const s = Math.max(4, zoom * 0.56);
+  const eraId = c.eraId || 7;
+  const isElectric = eraId >= 9;
+
+  const sdx = (c.vx || 0) - (c.vy || 0);
+  const facing = Math.abs(sdx) > 0.002 ? (sdx < 0 ? -1 : 1) : 1;
+  const chugBob = r._simSpeed > 0 ? Math.sin(now * 0.025 + (c.id || 0)) * 0.7 : 0;
+
+  if (zoom < 5.0) {
+    ctx.fillStyle = isElectric ? "#38bdf8" : "#f59e0b";
+    ctx.fillRect(screen.x - s * 0.9, screen.y - s * 0.5, s * 1.8, s * 0.9);
+    return;
+  }
+
+  // Subtle railway sleeper ties under the locomotive
+  ctx.strokeStyle = "rgba(30, 41, 59, 0.7)";
+  ctx.lineWidth = Math.max(1.5, s * 0.25);
+  ctx.beginPath();
+  ctx.moveTo(screen.x - s * 1.6, screen.y + 2);
+  ctx.lineTo(screen.x + s * 1.6, screen.y + 2);
+  ctx.stroke();
+
+  // Drop shadow
+  ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
+  ctx.beginPath();
+  ctx.ellipse(screen.x, screen.y + 1, s * 1.35, s * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (facing === -1) {
+    ctx.save();
+    ctx.translate(screen.x, screen.y);
+    ctx.scale(-1, 1);
+    ctx.translate(-screen.x, -screen.y);
+  }
+
+  // Trailing freight car behind locomotive
+  const carColor = c.cargoType === "ore" ? "#64748b" : c.cargoType === "food" ? "#ca8a04" : c.cargoType === "wood" ? "#92400e" : "#0284c7";
+  ctx.fillStyle = "#334155";
+  ctx.fillRect(screen.x - s * 1.55, screen.y - s * 0.65 + chugBob, s * 0.95, s * 0.5);
+  ctx.fillStyle = carColor;
+  ctx.fillRect(screen.x - s * 1.5, screen.y - s * 0.9 + chugBob, s * 0.85, s * 0.32);
+
+  // Coupling bar
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(screen.x - s * 0.62, screen.y - s * 0.35 + chugBob, s * 0.24, s * 0.14);
+
+  if (isElectric) {
+    // Sleek High-Speed Electric/Maglev Engine
+    ctx.fillStyle = "#e2e8f0";
+    ctx.beginPath();
+    ctx.moveTo(screen.x - s * 0.45, screen.y - s * 0.22 + chugBob);
+    ctx.lineTo(screen.x - s * 0.45, screen.y - s * 0.95 + chugBob);
+    ctx.lineTo(screen.x + s * 0.55, screen.y - s * 0.92 + chugBob);
+    ctx.lineTo(screen.x + s * 1.08, screen.y - s * 0.3 + chugBob);
+    ctx.lineTo(screen.x + s * 1.0, screen.y - s * 0.22 + chugBob);
+    ctx.closePath();
+    ctx.fill();
+
+    // Faction stripe & cockpit glass
+    ctx.fillStyle = c.factionColor || "#38bdf8";
+    ctx.fillRect(screen.x - s * 0.4, screen.y - s * 0.56 + chugBob, s * 1.32, s * 0.16);
+    ctx.fillStyle = "#0ea5e9";
+    ctx.beginPath();
+    ctx.moveTo(screen.x + s * 0.52, screen.y - s * 0.84 + chugBob);
+    ctx.lineTo(screen.x + s * 0.92, screen.y - s * 0.46 + chugBob);
+    ctx.lineTo(screen.x + s * 0.52, screen.y - s * 0.46 + chugBob);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Classic Iron Steam Locomotive
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(screen.x - s * 0.44, screen.y - s * 0.45 + chugBob, s * 1.35, s * 0.32);
+    // Boiler
+    ctx.fillStyle = "#334155";
+    ctx.beginPath();
+    ctx.roundRect(screen.x - s * 0.1, screen.y - s * 0.96 + chugBob, s * 0.98, s * 0.55, 3);
+    ctx.fill();
+    // Cab
+    ctx.fillStyle = c.factionColor || "#b45309";
+    ctx.fillRect(screen.x - s * 0.44, screen.y - s * 1.15 + chugBob, s * 0.42, s * 0.72);
+    ctx.fillStyle = "#fef08a";
+    ctx.fillRect(screen.x - s * 0.34, screen.y - s * 1.0 + chugBob, s * 0.22, s * 0.2);
+    // Smokestack & steam plume
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(screen.x + s * 0.58, screen.y - s * 1.24 + chugBob, s * 0.18, s * 0.34);
+    const puff = ((now * 0.004 + (c.id || 0) * 0.7) % 1);
+    ctx.fillStyle = `rgba(226, 232, 240, ${(0.55 * (1 - puff)).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(screen.x + s * 0.65 - puff * s * 0.85, screen.y - s * 1.32 - puff * s * 0.7, s * (0.16 + puff * 0.26), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Wheels
+  ctx.fillStyle = "#111827";
+  for (let w = -2; w <= 2; w++) {
+    ctx.beginPath();
+    ctx.arc(screen.x + w * s * 0.38 - s * 0.28, screen.y - s * 0.14 + chugBob, s * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Front headlamp
+  ctx.fillStyle = isElectric ? "#67e8f9" : "#fef08a";
+  ctx.beginPath();
+  ctx.arc(screen.x + s * 0.95, screen.y - s * 0.5 + chugBob, s * 0.13, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (facing === -1) {
+    ctx.restore();
+  }
+
+  // Health bar when damaged
+  if (c.hp < c.maxHp) {
+    const barW = Math.max(16, s * 1.8);
+    const hpRatio = Math.max(0, Math.min(1, c.hp / Math.max(1, c.maxHp)));
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.fillRect(screen.x - barW / 2 - 1, screen.y - s * 1.5 - 1, barW + 2, 4);
+    ctx.fillStyle = hpRatio > 0.5 ? "#f59e0b" : "#ef4444";
+    ctx.fillRect(screen.x - barW / 2, screen.y - s * 1.5, barW * hpRatio, 2.2);
+  }
+}

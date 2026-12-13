@@ -23,6 +23,7 @@ import {
   render25DAnimal,
   render25DVessel,
   render25DAgent,
+  render25DTrain,
   drawThoughtIcon
 } from "./passes/entitiesPass.js";
 import {
@@ -74,6 +75,8 @@ export class CanvasRenderer {
 
     this.selectedEntity = null;
     this.followAgentId = null;
+    this.followTarget = null;
+    this._pressedKeys = new Set();
     this.hudTopOffset = 12;
     this._battleCycleIdx = 0;
     this.mapOverlayMode = "standard";
@@ -267,6 +270,23 @@ export class CanvasRenderer {
     return this.camera.is25D;
   }
 
+  zoomBy(factor = 1.15) {
+    if (!Number.isFinite(factor) || factor <= 0) return this.camera.targetZoom;
+    const baseZoom = this.camera.targetZoom ?? this.camera.zoom ?? 12;
+    this.camera.targetZoom = Math.max(3.5, Math.min(36, baseZoom * factor));
+    return this.camera.targetZoom;
+  }
+
+  setFollowTarget(target) {
+    if (!target || target.id == null) {
+      this.followTarget = null;
+      this.followAgentId = null;
+      return;
+    }
+    this.followTarget = { kind: target.kind, id: target.id };
+    this.followAgentId = target.kind === "agent" ? target.id : null;
+  }
+
   cycleHeightScale() {
     const scales = [0.22, 0.38, 0.58, 0.08];
     const currIdx = scales.indexOf(this.camera.heightScale);
@@ -321,6 +341,7 @@ export class CanvasRenderer {
         this.camera.targetX = this.camera.x;
         this.camera.targetY = this.camera.y;
         this.followAgentId = null;
+        this.followTarget = null;
         lastX = e.clientX;
         lastY = e.clientY;
         emitHoverPreview(null);
@@ -423,6 +444,7 @@ export class CanvasRenderer {
         this.camera.targetX = this.camera.x;
         this.camera.targetY = this.camera.y;
         this.followAgentId = null;
+        this.followTarget = null;
         lastX = cx;
         lastY = cy;
       }
@@ -440,6 +462,20 @@ export class CanvasRenderer {
       }
     };
 
+    this._onKeyDown = (e) => {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Shift") {
+        this._pressedKeys.add(e.key);
+      }
+    };
+
+    this._onKeyUp = (e) => {
+      this._pressedKeys.delete(e.key);
+    };
+
+    this._onWindowBlur = () => {
+      this._pressedKeys.clear();
+    };
+
     this.canvas.addEventListener("mousedown", this._onMouseDown);
     this.canvas.addEventListener("mousemove", this._onMouseMove);
     this.canvas.addEventListener("mouseup", this._onMouseUp);
@@ -449,6 +485,11 @@ export class CanvasRenderer {
     this.canvas.addEventListener("touchstart", this._onTouchStart, { passive: true });
     this.canvas.addEventListener("touchmove", this._onTouchMove, { passive: true });
     this.canvas.addEventListener("touchend", this._onTouchEnd, { passive: true });
+    if (typeof window !== "undefined") {
+      window.addEventListener("keydown", this._onKeyDown);
+      window.addEventListener("keyup", this._onKeyUp);
+      window.addEventListener("blur", this._onWindowBlur);
+    }
   }
 
   setWorldAndSimulation(world, simulation) {
@@ -456,6 +497,8 @@ export class CanvasRenderer {
     this.simulation = simulation;
     this.selectedEntity = null;
     this.followAgentId = null;
+    this.followTarget = null;
+    this._pressedKeys.clear();
     this.visualEffects = [];
     if (this._terrainChunks) {
       this._terrainChunks.clear();
@@ -464,8 +507,38 @@ export class CanvasRenderer {
       this._terrainChunksLatest.clear();
     }
     this._terrainCacheBytes = 0;
+    this._topDownTerrainCanvas = null;
     emitHoverPreview(null);
     this.initClouds();
+  }
+
+  /**
+   * Targeted offscreen terrain chunk cache invalidation after divine terraforming.
+   */
+  invalidateTerrainAt(x, y, radius = 3) {
+    const pad = Math.max(2, Math.ceil(radius) + 2);
+    const minCX = Math.max(0, Math.floor(x - pad) >> 4);
+    const maxCX = Math.max(minCX, Math.floor(x + pad) >> 4);
+    const minCY = Math.max(0, Math.floor(y - pad) >> 4);
+    const maxCY = Math.max(minCY, Math.floor(y + pad) >> 4);
+
+    if (this._terrainChunksLatest) {
+      for (let cy = minCY; cy <= maxCY; cy++) {
+        for (let cx = minCX; cx <= maxCX; cx++) {
+          this._terrainChunksLatest.delete(cy * 1024 + cx);
+        }
+      }
+    }
+    if (this._terrainChunks) {
+      for (const [exactKey, entry] of this._terrainChunks.entries()) {
+        if (entry && entry.cx >= minCX && entry.cx <= maxCX && entry.cy >= minCY && entry.cy <= maxCY) {
+          this._terrainCacheBytes = Math.max(0, (this._terrainCacheBytes || 0) - (entry.bytes || 0));
+          this._terrainChunks.delete(exactKey);
+        }
+      }
+    }
+    this._topDownTerrainCanvas = null;
+    this._terrainSculptEpoch = (this._terrainSculptEpoch || 0) + 1;
   }
 
   _updateHoverPreview(e) {
@@ -531,21 +604,58 @@ export class CanvasRenderer {
 
     if (bestAgent) {
       const st = bestAgent.settlementId ? sim.settlementSystem?.settlements?.get(bestAgent.settlementId) : null;
-      const job = bestAgent.jobTitle || bestAgent.job || "Citizen";
+      const wType = bestAgent.combat?.weaponType;
+      const isFlying = bestAgent.combatRole === "plane" || bestAgent.combat?.isFlying || wType === "plane" || wType === "drone" || wType === "orbital_striker";
+      const unitIcon = wType === "orbital_striker" ? "🛰️ " : wType === "drone" ? "🛸 " : isFlying ? "✈️ " : (bestAgent.isMonarch ? "👑 " : "");
+      const job = wType === "orbital_striker"
+        ? "Orbital Gunship"
+        : wType === "drone"
+          ? "Stealth Drone"
+          : isFlying
+            ? "Strike Fighter"
+            : (bestAgent.jobTitle || bestAgent.job || "Citizen");
       const age = Math.floor(bestAgent.age || 0);
-      const hp = Math.round(bestAgent.hp ?? 100);
-      const maxHp = Math.round(bestAgent.maxHp ?? 100);
-      const figureLabel = bestAgent.greatFigure?.title ? ` · ⭐ ${bestAgent.greatFigure.title}` : "";
+      const hp = Math.round(bestAgent.combat?.health ?? bestAgent.health ?? bestAgent.hp ?? 100);
+      const maxHp = Math.round(bestAgent.combat?.maxHealth ?? bestAgent.maxHealth ?? bestAgent.maxHp ?? 100);
+      const figureLabel = bestAgent.greatFigure?.title ? ` · ⭐ ${bestAgent.greatFigure.title}` : (isFlying && (bestAgent.kills || 0) > 0 ? ` · ${bestAgent.kills} kills` : "");
       emitHoverPreview({
         kind: "agent",
-        title: `${bestAgent.isMonarch ? "👑 " : ""}${bestAgent.fullName || bestAgent.name || `Citizen #${bestAgent.id}`}`,
+        title: `${unitIcon}${bestAgent.fullName || bestAgent.name || `Citizen #${bestAgent.id}`}`,
         subtitle: `${job} · Age ${age}${st ? ` · ${st.name}` : ""}`,
         meta: `HP ${hp}/${maxHp}${figureLabel}`,
-        badgeColor: st?.color || "#38bdf8",
+        badgeColor: isFlying ? "#38bdf8" : (st?.color || "#38bdf8"),
         screenX: e.clientX,
         screenY: e.clientY,
       });
       return;
+    }
+
+    if (sim.infrastructureSystem?.railConvoys?.length > 0) {
+      let bestTrain = null;
+      let bestTDist = 1.9;
+      const convoys = sim.infrastructureSystem.railConvoys;
+      for (let i = 0; i < convoys.length; i++) {
+        const c = convoys[i];
+        if (!c || c.state === "wrecked") continue;
+        const d = Math.hypot((c.x ?? 0) - wx, (c.y ?? 0) - wy);
+        if (d < bestTDist) {
+          bestTDist = d;
+          bestTrain = c;
+        }
+      }
+      if (bestTrain) {
+        const isElec = (bestTrain.eraId || 7) >= 9;
+        emitHoverPreview({
+          kind: "train",
+          title: `🚂 ${bestTrain.name || "Freight Train"}`,
+          subtitle: `${isElec ? "Electric Maglev" : "Steam Freight"} · ${bestTrain.originName} → ${bestTrain.targetName}`,
+          meta: `Cargo: ${bestTrain.cargoAmount} ${bestTrain.cargoType} · HP ${Math.round(bestTrain.hp)}/${Math.round(bestTrain.maxHp)}`,
+          badgeColor: bestTrain.factionColor || "#f59e0b",
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        return;
+      }
     }
 
     if (sim.warfareSystem?.warbands) {
@@ -607,6 +717,42 @@ export class CanvasRenderer {
           subtitle: `${kindLabel}${st ? ` · ${st.name}` : ""}`,
           meta: cargoMeta,
           badgeColor: bestVessel.bannerColor || "#38bdf8",
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        return;
+      }
+    }
+
+    if (sim.animalSystem?.animals?.length > 0) {
+      let bestAnimal = null;
+      let bestADist = 1.65;
+      const animals = sim.animalSystem.animals;
+      for (let i = 0; i < animals.length; i++) {
+        const a = animals[i];
+        if (!a || a.alive === false) continue;
+        const d = Math.hypot((a.x ?? 0) - wx, (a.y ?? 0) - wy);
+        if (d < bestADist) {
+          bestADist = d;
+          bestAnimal = a;
+        }
+      }
+      if (bestAnimal) {
+        const spLabels = { deer: "Forest Deer", boar: "Wild Boar", wolf: "Timber Wolf" };
+        const stateTxt =
+          (bestAnimal.fleeingTicks || 0) > 0
+            ? "Fleeing"
+            : (bestAnimal.migrateTicks || 0) > 0
+              ? "Migrating"
+              : bestAnimal.species === "wolf"
+                ? "Hunting"
+                : "Foraging";
+        emitHoverPreview({
+          kind: "animal",
+          title: `${bestAnimal.species === "wolf" ? "🐺" : bestAnimal.species === "boar" ? "🐗" : "🦌"} ${spLabels[bestAnimal.species] || "Wildlife"}`,
+          subtitle: `${bestAnimal.species === "wolf" ? "Apex Predator" : "Wild Herd"} · ${stateTxt}`,
+          meta: `HP ${Math.round(bestAnimal.health ?? 40)} · Age ${Math.floor(bestAnimal.age || 0)}`,
+          badgeColor: bestAnimal.species === "wolf" ? "#f97316" : "#34d399",
           screenX: e.clientX,
           screenY: e.clientY,
         });
@@ -721,6 +867,12 @@ export class CanvasRenderer {
       if (this._onTouchMove) this.canvas.removeEventListener("touchmove", this._onTouchMove);
       if (this._onTouchEnd) this.canvas.removeEventListener("touchend", this._onTouchEnd);
     }
+    if (typeof window !== "undefined") {
+      if (this._onKeyDown) window.removeEventListener("keydown", this._onKeyDown);
+      if (this._onKeyUp) window.removeEventListener("keyup", this._onKeyUp);
+      if (this._onWindowBlur) window.removeEventListener("blur", this._onWindowBlur);
+    }
+    this._pressedKeys.clear();
   }
 
   getTileElevation(x, y) {
@@ -861,7 +1013,50 @@ export class CanvasRenderer {
     if (this.camera.targetY === undefined) this.camera.targetY = this.camera.y;
     if (this.camera.targetZoom === undefined) this.camera.targetZoom = this.camera.zoom;
 
-    const dtFactor = Math.min(3, (this._frameDtSec || 0.01667) * 60);
+    const activeTag = typeof document !== "undefined" ? (document.activeElement?.tagName || "") : "";
+    const canKeyPan =
+      typeof document === "undefined" ||
+      ((document.body?.dataset?.screen || "playing") === "playing" &&
+        document.body?.dataset?.modalOpen !== "true" &&
+        !/^(INPUT|TEXTAREA|SELECT)$/.test(activeTag));
+
+    if (canKeyPan && this._pressedKeys && this._pressedKeys.size > 0) {
+      let sx = 0;
+      let sy = 0;
+      if (this._pressedKeys.has("ArrowLeft")) sx -= 1;
+      if (this._pressedKeys.has("ArrowRight")) sx += 1;
+      if (this._pressedKeys.has("ArrowUp")) sy -= 1;
+      if (this._pressedKeys.has("ArrowDown")) sy += 1;
+      if (sx !== 0 || sy !== 0) {
+        const len = Math.hypot(sx, sy);
+        const speedMult = this._pressedKeys.has("Shift") ? 2.0 : 1.0;
+        const dtSec = Math.min(0.08, this._frameDtSec > 0 ? this._frameDtSec : 0.01667);
+        const pxMove = (440 * speedMult * dtSec) / len;
+        const dx = sx * pxMove;
+        const dy = sy * pxMove;
+        let worldDx = 0;
+        let worldDy = 0;
+        if (this.camera.is25D) {
+          const tileW = this.camera.zoom * 2.8;
+          const tileH = tileW * this.camera.tilt;
+          const du = dx / (tileW * 0.5);
+          const dv = dy / (tileH * 0.5);
+          worldDx = (du + dv) * 0.5;
+          worldDy = (dv - du) * 0.5;
+        } else {
+          worldDx = dx / this.camera.zoom;
+          worldDy = dy / this.camera.zoom;
+        }
+        const maxW = (this.world?.width ?? 160) + 5;
+        const maxH = (this.world?.height ?? 160) + 5;
+        this.camera.targetX = Math.max(-5, Math.min(maxW, this.camera.targetX + worldDx));
+        this.camera.targetY = Math.max(-5, Math.min(maxH, this.camera.targetY + worldDy));
+        this.followAgentId = null;
+        this.followTarget = null;
+      }
+    }
+
+    const dtFactor = Math.min(3, (this._frameDtSec > 0 ? this._frameDtSec : 0.01667) * 60);
     const camEase = 1 - Math.pow(0.84, dtFactor);
     const zoomEase = 1 - Math.pow(0.82, dtFactor);
 
@@ -952,16 +1147,70 @@ export class CanvasRenderer {
     this._currentSimTick = this.simulation?.clock?.tick ?? 0;
     this._frameAgeCache.clear();
 
-    if (this.followAgentId != null && this.simulation) {
-      const ag = this.simulation._agentById
-        ? this.simulation._agentById(this.followAgentId)
-        : this.simulation.agents?.find(a => a.id === this.followAgentId);
-      if (ag && ag.alive) {
-        const coords = this.getEntityRenderCoords(ag);
-        this.camera.targetX = coords.x;
-        this.camera.targetY = coords.y;
-      } else {
+    const activeFollow = this.followTarget || (this.followAgentId != null ? { kind: "agent", id: this.followAgentId } : null);
+    if (activeFollow && this.simulation) {
+      let tracked = false;
+      if (activeFollow.kind === "agent") {
+        const ag = this.simulation._agentById
+          ? this.simulation._agentById(activeFollow.id)
+          : this.simulation.agents?.find(a => a.id === activeFollow.id);
+        if (ag && ag.alive) {
+          const coords = this.getEntityRenderCoords(ag);
+          this.camera.targetX = coords.x;
+          this.camera.targetY = coords.y;
+          tracked = true;
+        }
+      } else if (activeFollow.kind === "vessel") {
+        const v = (this.simulation.navalSystem?.vessels || []).find(item => item && item.id === activeFollow.id && !item._sunk);
+        if (v) {
+          const coords = this.getEntityRenderCoords(v);
+          this.camera.targetX = coords.x;
+          this.camera.targetY = coords.y;
+          tracked = true;
+        }
+      } else if (activeFollow.kind === "warband") {
+        const wb = this.simulation.warfareSystem?.warbands?.get?.(activeFollow.id);
+        if (wb && wb.active && wb.state !== "destroyed") {
+          let sx = 0, sy = 0, cnt = 0;
+          if (Array.isArray(wb.soldiers)) {
+            for (let i = 0; i < wb.soldiers.length; i++) {
+              const sid = wb.soldiers[i];
+              const ag = this.simulation._agentById?.(sid) || this.simulation.agents?.find(a => a && a.id === sid);
+              if (ag && ag.alive) {
+                sx += ag.x;
+                sy += ag.y;
+                cnt++;
+              }
+            }
+          }
+          const cx = cnt > 0 ? sx / cnt : (wb.centroidX ?? wb.x);
+          const cy = cnt > 0 ? sy / cnt : (wb.centroidY ?? wb.y);
+          if (Number.isFinite(cx) && Number.isFinite(cy)) {
+            this.camera.targetX = cx;
+            this.camera.targetY = cy;
+            tracked = true;
+          }
+        }
+      } else if (activeFollow.kind === "animal") {
+        const an = (this.simulation.animalSystem?.animals || []).find(item => item && item.id === activeFollow.id && item.alive !== false);
+        if (an) {
+          const coords = this.getEntityRenderCoords(an);
+          this.camera.targetX = coords.x;
+          this.camera.targetY = coords.y;
+          tracked = true;
+        }
+      } else if (activeFollow.kind === "train") {
+        const tr = (this.simulation.infrastructureSystem?.railConvoys || []).find(item => item && item.id === activeFollow.id && item.state !== "wrecked");
+        if (tr) {
+          const coords = this.getEntityRenderCoords(tr);
+          this.camera.targetX = coords.x;
+          this.camera.targetY = coords.y;
+          tracked = true;
+        }
+      }
+      if (!tracked) {
         this.followAgentId = null;
+        this.followTarget = null;
       }
     }
     this.updateCameraSmoothly();
@@ -1182,6 +1431,26 @@ export class CanvasRenderer {
       }
     }
 
+    const trains = this.simulation.infrastructureSystem?.railConvoys;
+    if (trains && trains.length > 0) {
+      for (let i = 0; i < trains.length; i++) {
+        const tr = trains[i];
+        if (!tr || tr.state === "wrecked") continue;
+        if (tr.x < minX - 3 || tr.x > maxX + 3 || tr.y < minY - 3 || tr.y > maxY + 3) {
+          if (tr._rx !== undefined) {
+            tr._rx = tr.x; tr._ry = tr.y;
+            tr._fromX = tr.x; tr._fromY = tr.y;
+            tr._animTick = this._currentSimTick;
+          }
+          continue;
+        }
+        const coords = this.getEntityRenderCoords(tr);
+        if (coords.x >= minX - 1 && coords.x <= maxX + 1 && coords.y >= minY - 1 && coords.y <= maxY + 1) {
+          list.push(this.getRenderItem("train", tr, coords.x, coords.y, coords.x + coords.y + 0.28));
+        }
+      }
+    }
+
     list.sort((a, b) => a.depth - b.depth);
 
     const len = list.length;
@@ -1220,6 +1489,9 @@ export class CanvasRenderer {
           break;
         case "vessel":
           render25DVessel(this, item.entity, screen, elev);
+          break;
+        case "train":
+          render25DTrain(this, item.entity, screen, elev);
           break;
         case "agent":
           render25DAgent(this, item.entity, screen, elev);
@@ -1290,7 +1562,10 @@ export class CanvasRenderer {
    */
   centerOn(x, y, zoom = null, immediate = false, keepFollow = false) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    if (!keepFollow) this.followAgentId = null;
+    if (!keepFollow) {
+      this.followAgentId = null;
+      this.followTarget = null;
+    }
     const targetX = Math.max(-5, Math.min(this.world.width + 5, x));
     const targetY = Math.max(-5, Math.min(this.world.height + 5, y));
     this.camera.targetX = targetX;
@@ -1318,6 +1593,7 @@ export class CanvasRenderer {
   render25DSettlementCenter(s, screen, elev) { render25DSettlementCenter(this, s, screen, elev); }
   render25DAnimal(a, screen, elev) { render25DAnimal(this, a, screen, elev); }
   render25DVessel(v, screen, elev) { render25DVessel(this, v, screen, elev); }
+  render25DTrain(c, screen, elev) { render25DTrain(this, c, screen, elev); }
   render25DAgent(agent, screen, elev) { render25DAgent(this, agent, screen, elev); }
   drawThoughtIcon(x, y, icon, facing = 1) { drawThoughtIcon(this, x, y, icon, facing); }
   getBiomeColor(biome, elevation, sunFactor) { return getBiomeColor(this, biome, elevation, sunFactor); }

@@ -1030,6 +1030,7 @@ export class WarfareSystem {
       isHolyWar: bandHolyWar,
       morale: (bandHolyWar ? 120 : 100) + wonderMorale,
       initialSize: recruited.length,
+      startedAtTick: this.sim.clock?.tick ?? 0,
       active: true,
       plunderCargo: { food: 0, wood: 0, ore: 0 }
     };
@@ -1521,7 +1522,7 @@ export class WarfareSystem {
   // Periodic map-edge external raids targeting established settlements
   evaluateExternalRaids(tick) {
     if (!this.sim.world || !this.sim.settlementSystem?.settlements) return;
-    if (tick < 280 || (tick - (this.lastExternalRaidTick || 0)) < 280) return;
+    if (tick < 500 || (tick - (this.lastExternalRaidTick || 0)) < 520) return;
 
     const cap = this.sim.maxAgents ?? 420;
     if ((this.sim.agents?.length || 0) >= cap - 8) return;
@@ -1533,11 +1534,17 @@ export class WarfareSystem {
     if (activeRaids >= 2) return;
 
     const eligible = Array.from(this.sim.settlementSystem.settlements.values())
-      .filter(s => s && !s.ruined && s.center && (s.population || s.agentIds?.size || 0) >= 6)
+      .filter(s =>
+        s &&
+        !s.ruined &&
+        s.center &&
+        (s.population || s.agentIds?.size || 0) >= 12 &&
+        (tick - (s.foundedAt || 0)) >= 480
+      )
       .sort((a, b) => a.id - b.id);
     if (eligible.length === 0) return;
 
-    const target = eligible[Math.floor(tick / 280) % eligible.length];
+    const target = eligible[Math.floor(tick / 520) % eligible.length];
     this.spawnExternalRaid(target.id, tick);
   }
 
@@ -1944,10 +1951,15 @@ export class WarfareSystem {
       }
     }
 
-    // External raiders automatically retreat if stalled past 420 ticks on campaign
+    // External raiders and stalled assault expeditions automatically retreat if stalled on campaign
     if (warband.isExternalRaid && warband.state !== "retreating" &&
         ((this.sim.clock?.tick ?? 0) - (warband.startedAtTick || 0)) > 420) {
       warband.state = "retreating";
+    } else if (!warband.isRebellion && !warband.isCivilWar && warband.role === "assault" &&
+        warband.state === "marching" && warband.startedAtTick != null &&
+        ((this.sim.clock?.tick ?? 0) - warband.startedAtTick) > 480) {
+      warband.state = "retreating";
+      warband.retreatStartedAtTick = this.sim.clock?.tick ?? 0;
     }
 
     // Phase 3b Step 3: wounded soldiers recover at home. Once the band is
@@ -2330,7 +2342,7 @@ export class WarfareSystem {
               }
             }
           }
-          if (!underSiegeAtHome) {
+          if (!underSiegeAtHome && (s?.population || s?.agentIds?.size || 0) >= 8) {
             const viability = this.evaluateWarViability(sid, enemyId, { minAssaultSize: 4, minRatio: 0.62 });
             if (viability.viable) {
               this.mobilizeWarband(sid, enemyId, "assault", { requireFormidable: true, minSize: 4 });
@@ -2495,10 +2507,10 @@ export class WarfareSystem {
       }
     }
 
-    // Critical strike & execute bonus vs weakened enemies (< 45 HP)
-    const isCrit = this.sim.world.rng.next() < 0.22;
-    const executeBonus = (defender.health ?? 100) < 45 ? 8 : 0;
-    const critMul = isCrit ? 1.45 : 1.0;
+    // Critical strike & execute bonus vs weakened enemies (< 40 HP)
+    const isCrit = this.sim.world.rng.next() < 0.15;
+    const executeBonus = (defender.health ?? 100) < 40 ? 4 : 0;
+    const critMul = isCrit ? 1.30 : 1.0;
 
     // Damage formula + tactical weapon matchup multipliers
     const wType = attacker.combat.weaponType || "unarmed";
@@ -2523,7 +2535,7 @@ export class WarfareSystem {
     }
 
     const variance = this.sim.world.rng.next() * 4 - 2;
-    const rawDmg = (attacker.combat.damage * veteranBonus * rallyBonus * matchupMul + executeBonus + variance) * critMul;
+    const rawDmg = (attacker.combat.damage * 0.85 * veteranBonus * rallyBonus * matchupMul + executeBonus + variance) * critMul;
     const def = defender.combat.defense || 0;
     let finalDmg = Math.max(4, Math.round(rawDmg * (1 - def)));
 
@@ -2560,7 +2572,8 @@ export class WarfareSystem {
     if (wType === "catapult" || wType === "trebuchet") fxType = "catapult_boulder";
     else if (wType === "cannon" || wType === "artillery") fxType = "artillery_shell";
     else if (wType === "tank") fxType = "tank_shell";
-    else if (wType === "plane" || wType === "drone" || wType === "orbital_striker") fxType = "air_strafing";
+    else if (wType === "orbital_striker") fxType = "orbital_beam";
+    else if (wType === "plane" || wType === "drone") fxType = "air_strafing";
     else if (wType === "rifle" || wType === "exo_trooper") fxType = "tracer_fire";
     else if (wType === "musket") fxType = "musket_shot";
     else if (wType === "bow" || wType === "crossbow" || wType === "sling") fxType = "arrow";
@@ -2574,7 +2587,7 @@ export class WarfareSystem {
         toX: defender.x,
         toY: defender.y,
         type: fxType,
-        duration: (wType === "catapult" || wType === "trebuchet") ? 20 : wType === "plane" ? 16 : 15
+        duration: (wType === "catapult" || wType === "trebuchet") ? 20 : (wType === "plane" || wType === "orbital_striker") ? 18 : 15
       });
     }
 
@@ -2635,7 +2648,7 @@ export class WarfareSystem {
       }
     }
 
-    const woundLimit = defender.combat?.isArmored ? 28 : 35;
+    const woundLimit = defender.combat?.isArmored ? 32 : 40;
     if (defender.needs.health <= 0) {
       this._recordCombatKill(attacker, defender, warband);
     } else if (defender.alive && defender.militaryDuty && defender.health < woundLimit) {
@@ -2952,26 +2965,59 @@ export class WarfareSystem {
       warband.siegeStage = "assault";
     }
 
-    // Storming/bombardment inflicts garrison & defender fatalities during breach/assault
+    const victorSettlement = this.sim.settlementSystem?.settlements?.get(warband.settlementId);
+    const victorBell = victorSettlement?.culture?.values?.belligerence ?? 0.4;
+    const war = activeWarForSiege;
+    const isHolyWar = Boolean(war?.isHolyWar || warband.isHolyWar);
+    const isConquest = Boolean(war?.goal === "conquest" || war?.isConquest || warband.isConquest);
+    const warKey = Math.abs(
+      ((war?.id ?? 0) * 17) +
+      ((warband.id ?? 0) * 13) +
+      ((warband.settlementId ?? 0) * 7) +
+      ((enemySettlement.id ?? 0) * 11)
+    );
+    const shouldCapture = !isHolyWar && (
+      isConquest ||
+      !war ||
+      victorBell >= 0.35 ||
+      (warKey % 4 !== 0)
+    );
+    const shouldPillage = Boolean(
+      warband.forcePillage ||
+      war?.goal === "pillage" ||
+      (!shouldCapture && victorBell >= 0.72) ||
+      (victorBell >= 0.85 && (warKey % 4 === 0)) ||
+      (isDevastatingSiege && victorBell >= 0.78 && (warKey % 5 === 0))
+    );
+
+    // Storming/bombardment inflicts garrison & defender fatalities during breach/assault,
+    // sparing remaining civilians when capturing rather than wiping out the town
     if (warband.siegeTicks >= 4 && enemySettlement.agentIds && enemySettlement.agentIds.size > 0) {
+      let aliveDefenders = 0;
+      for (const did of enemySettlement.agentIds) {
+        const v = this.sim._agentById(did);
+        if (v && v.alive) aliveDefenders++;
+      }
+      const minSurvivors = shouldPillage ? 0 : 2;
       let stormKills = 0;
       const maxStormKills = isDevastatingSiege ? (hasHeavySupport ? 4 : 3) : (hasArtillery ? 2 : 1);
       for (const did of enemySettlement.agentIds) {
-        if (stormKills >= maxStormKills) break;
+        if (stormKills >= maxStormKills || aliveDefenders <= minSurvivors) break;
         const victim = this.sim._agentById(did);
         if (victim && victim.alive && (victim.age ?? 20) >= 16) {
           this._recordCombatKill(commander, victim, warband);
           stormKills++;
+          aliveDefenders--;
         }
       }
     }
 
-    // Plunder the enemy stockpile!
+    // Requisition war supplies (light levy on clean capture, heavy sack when pillaging)
     if (enemySettlement.stockpile) {
-      const plunderShare = isDevastatingSiege ? 0.55 : 0.4;
-      const stolenFood = Math.min(isDevastatingSiege ? 24 : 15, Math.floor((enemySettlement.stockpile.food || 0) * plunderShare));
-      const stolenWood = Math.min(isDevastatingSiege ? 20 : 12, Math.floor((enemySettlement.stockpile.wood || 0) * plunderShare));
-      const stolenOre = Math.min(isDevastatingSiege ? 16 : 10, Math.floor((enemySettlement.stockpile.ore || 0) * plunderShare));
+      const plunderShare = shouldPillage ? (isDevastatingSiege ? 0.55 : 0.4) : 0.15;
+      const stolenFood = Math.min(shouldPillage ? (isDevastatingSiege ? 24 : 15) : 8, Math.floor((enemySettlement.stockpile.food || 0) * plunderShare));
+      const stolenWood = Math.min(shouldPillage ? (isDevastatingSiege ? 20 : 12) : 6, Math.floor((enemySettlement.stockpile.wood || 0) * plunderShare));
+      const stolenOre = Math.min(shouldPillage ? (isDevastatingSiege ? 16 : 10) : 5, Math.floor((enemySettlement.stockpile.ore || 0) * plunderShare));
 
       enemySettlement.stockpile.food = Math.max(0, (enemySettlement.stockpile.food || 0) - stolenFood);
       enemySettlement.stockpile.wood = Math.max(0, (enemySettlement.stockpile.wood || 0) - stolenWood);
@@ -2998,30 +3044,36 @@ export class WarfareSystem {
           x: enemySettlement.center.x,
           y: enemySettlement.center.y,
           type: "loot",
-          label: `+${totalStolen} Plunder`,
+          label: shouldPillage ? `+${totalStolen} Plunder` : `🏛️ Captured`,
           duration: 28
         });
       }
 
-      // Retaliatory casus belli / resource grievance: plundered town remembers the sack
+      // Retaliatory casus belli / resource grievance
       if (this.sim.diplomacySystem) {
-        this.sim.diplomacySystem.addGrievance(enemySettlement.id, warband.settlementId, "Stockpile Sacked & Plundered", 18);
+        this.sim.diplomacySystem.addGrievance(
+          enemySettlement.id,
+          warband.settlementId,
+          shouldPillage ? "Stockpile Sacked & Plundered" : "City Captured & Requisitioned",
+          shouldPillage ? 18 : 12
+        );
       }
 
       if (this.sim.eventBus) {
         this.sim.eventBus.emit("SETTLEMENT_PLUNDERED", {
           attackerName: warband.settlementName,
+          defenderId: enemySettlement.id,
           defenderName: enemySettlement.name,
           food: stolenFood,
           wood: stolenWood,
-          ore: stolenOre
+          ore: stolenOre,
+          mode: shouldPillage ? "pillage" : "capture"
         });
       }
 
-      // Pillaging: raiders torch the settlement — set buildings ablaze, scorch earth, and
-      // reduce damaged buildings to ruins. Fires spread/decay via world.updateFires().
+      // Pillaging (burning buildings & scorching earth) only happens on brutal sacks/raids, not normal captures
       const world = this.sim.world;
-      if (world.startFire) {
+      if (shouldPillage && world.startFire) {
         let burned = 0;
         const maxBurn = isDevastatingSiege ? 8 : 5;
         const burnRadius = isDevastatingSiege ? 16 : 14;
@@ -3062,12 +3114,13 @@ export class WarfareSystem {
           world.scorchTile(ccx + 1, ccy, 200);
           world.scorchTile(ccx, ccy + 1, 200);
         }
-      }
-      if (this.sim.eventBus) {
-        this.sim.eventBus.emit("SETTLEMENT_BURNED", {
-          attackerName: warband.settlementName,
-          defenderName: enemySettlement.name
-        });
+        if (this.sim.eventBus) {
+          this.sim.eventBus.emit("SETTLEMENT_BURNED", {
+            attackerName: warband.settlementName,
+            defenderId: enemySettlement.id,
+            defenderName: enemySettlement.name
+          });
+        }
       }
 
       // Phase 3b Step 6 & 7: weariness from sacking + Holy War temple desecration
@@ -3075,9 +3128,8 @@ export class WarfareSystem {
 
       if (war) {
         war.weariness = war.weariness || {};
-        war.weariness[enemySettlement.id] = (war.weariness[enemySettlement.id] || 0) + (isDevastatingSiege ? 22 : 18);
+        war.weariness[enemySettlement.id] = (war.weariness[enemySettlement.id] || 0) + (shouldPillage ? 22 : 18);
       }
-      const isConquest = Boolean(war?.goal === "conquest" || war?.isConquest || warband.isConquest);
 
       // Holy War temple desecration
       if (warband.isHolyWar) {
@@ -3086,6 +3138,10 @@ export class WarfareSystem {
             const d = Math.hypot(b.x - enemySettlement.center.x, b.y - enemySettlement.center.y);
             if (d < 15) {
               b.health = 0;
+              b.isRuined = true;
+              b.ruinedAtTick = this.sim.clock.tick;
+              b.destroyedByCause = "holy_war";
+              this.sim._invalidateBuildingCache?.();
               world.startFire(Math.floor(b.x), Math.floor(b.y), 45);
               if (this.sim.eventBus) {
                 this.sim.eventBus.emit("TEMPLE_DESECRATED", {
@@ -3131,8 +3187,8 @@ export class WarfareSystem {
         });
       }
 
-      if (defenderPop === 0) {
-        // Total War: entire village or city wiped out into desolate ruins!
+      if (defenderPop === 0 && (shouldPillage || isDevastatingSiege)) {
+        // Total War pillage/annihilation: empty city wiped out into ruins
         enemySettlement.ruined = true;
         enemySettlement.tier = "Ruins";
         enemySettlement.tierIcon = "🏚️";
@@ -3201,7 +3257,7 @@ export class WarfareSystem {
         if (this.sim.diplomacySystem) {
           this.sim.diplomacySystem.signPeace(warband.settlementId, enemySettlement.id, warband.settlementId, this.sim.clock.tick, "Total Annihilation & City Razed", `City of ${enemySettlement.name} razed to ashes by ${warband.settlementName}`);
         }
-      } else if (isConquest) {
+      } else if (shouldCapture) {
         this.annexSettlement(warband.settlementId, enemySettlement.id);
         if (this.sim.diplomacySystem) {
           this.sim.diplomacySystem.signPeace(warband.settlementId, enemySettlement.id, warband.settlementId, this.sim.clock.tick, "Conquest & Annexation");
@@ -3293,6 +3349,22 @@ export class WarfareSystem {
       return;
     }
 
+    if (warband.retreatStartedAtTick == null) {
+      warband.retreatStartedAtTick = this.sim.clock?.tick ?? 0;
+    } else if (((this.sim.clock?.tick ?? 0) - warband.retreatStartedAtTick) > 320 && !warband.embarked) {
+      // Stranded across impassable terrain/water for too long: stand down cleanly instead of starving on the shore
+      this.demobilizeSettlement(warband.settlementId);
+      return;
+    }
+
+    if (warband.retreatStartedAtTick == null) {
+      warband.retreatStartedAtTick = this.sim.clock?.tick ?? 0;
+    } else if (((this.sim.clock?.tick ?? 0) - warband.retreatStartedAtTick) > 320 && !warband.embarked) {
+      // Stranded across impassable terrain/water for too long: stand down cleanly instead of starving on the shore
+      this.demobilizeSettlement(warband.settlementId);
+      return;
+    }
+
     commander.moveToward(home.center, this.sim.world);
     this.keepSquadInFormation(warband, commander);
   }
@@ -3301,6 +3373,12 @@ export class WarfareSystem {
     const victor = this.sim.settlementSystem?.settlements.get(victorId);
     const defeated = this.sim.settlementSystem?.settlements.get(defeatedId);
     if (!victor || !defeated) return;
+
+    if (victor.tributeTo === defeatedId || victor.overlordId === defeatedId) {
+      victor.tributeTo = null;
+      victor.overlordId = null;
+      victor.tributeUntil = 0;
+    }
 
     defeated.overlordId = victorId;
     defeated.vassalOf = victorId;
@@ -3328,8 +3406,32 @@ export class WarfareSystem {
     if (this.sim.chronicleSystem?.addEntry) {
       this.sim.chronicleSystem.addEntry(
         "CONQUEST",
-        `🏛️ ${defeated.name} has been annexed into the sovereign realm of ${victor.name}! Governor ${defeated.governorName || 'appointed magistrate'} has taken administration.`
+        `🏛️ ${defeated.name} has been captured and annexed into the sovereign realm of ${victor.name}! Governor ${defeated.governorName || 'appointed magistrate'} has taken administration.`
       );
+    }
+
+    this.sim.settlementSystem?.recordSettlementHistory?.(defeated.id, {
+      category: 'war',
+      icon: '🏛️',
+      title: `Captured by ${victor.name}`,
+      detail: `${defeated.name} came under the rule of ${victor.name} (Governor ${defeated.governorName || 'appointed magistrate'}).`,
+      tick: this.sim.clock?.tick ?? 0,
+      x: defeated.center?.x,
+      y: defeated.center?.y,
+    });
+    this.sim.settlementSystem?.recordSettlementHistory?.(victor.id, {
+      category: 'war',
+      icon: '🏛️',
+      title: `Captured ${defeated.name}`,
+      detail: `${victor.name} annexed ${defeated.name} and installed Governor ${defeated.governorName || 'magistrate'}.`,
+      tick: this.sim.clock?.tick ?? 0,
+      x: defeated.center?.x,
+      y: defeated.center?.y,
+    });
+
+    if (this.sim.politicsSystem?.syncSettlement) {
+      this.sim.politicsSystem.syncSettlement(defeated.id);
+      this.sim.politicsSystem.syncSettlement(victor.id);
     }
 
     if (this.sim.eventBus) {
@@ -3348,8 +3450,20 @@ export class WarfareSystem {
     const defeated = this.sim.settlementSystem?.settlements.get(defeatedId);
     if (!victor || !defeated) return;
 
+    if (victor.tributeTo === defeatedId || victor.overlordId === defeatedId) {
+      victor.tributeTo = null;
+      victor.overlordId = null;
+      victor.tributeUntil = 0;
+    }
+
     defeated.tributeTo = victorId;
+    defeated.overlordId = victorId;
     defeated.tributeRate = 0.15;
+
+    if (this.sim.politicsSystem?.syncSettlement) {
+      this.sim.politicsSystem.syncSettlement(defeated.id);
+      this.sim.politicsSystem.syncSettlement(victor.id);
+    }
 
     if (this.sim.chronicleSystem?.addEntry) {
       this.sim.chronicleSystem.addEntry(
@@ -3376,6 +3490,9 @@ export class WarfareSystem {
       const s = this.sim._agentById(sId);
       const soldier = (s && s.alive && !s.embarked) ? s : null;
       if (!soldier) continue;
+      if (warband.state !== "engaging" && soldier.needs && (soldier.needs.water < 22 || soldier.needs.food < 22)) {
+        continue;
+      }
 
       const offset = soldier.formationOffset || [0, 1];
       const targetPos = {

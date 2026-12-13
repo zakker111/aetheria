@@ -50,7 +50,7 @@ export const CIVILIZATION_AGES = {
     description: 'Alloy metallurgy, river trade barges, bronze phalanxes, and monumental shrines.',
     monumentType: 'monument_pyramid',
     monumentName: 'Great Pyramidal Shrine',
-    requirements: { pop: 9, food: 36, wood: 34, ore: 14, buildings: 3, knowledge: 160 },
+    requirements: { pop: 9, food: 36, wood: 32, ore: 14, buildings: 3, knowledge: 150 },
   },
   CLASSICAL: {
     id: 4,
@@ -64,7 +64,7 @@ export const CIVILIZATION_AGES = {
     description: 'Philosopher academies, paved roads, torsion siege craft, and written law codes.',
     monumentType: 'monument_colosseum',
     monumentName: 'Colosseum of Champions',
-    requirements: { pop: 13, food: 55, wood: 52, ore: 24, buildings: 4, knowledge: 320 },
+    requirements: { pop: 13, food: 55, wood: 48, ore: 22, buildings: 4, knowledge: 280 },
   },
   MEDIEVAL: {
     id: 5,
@@ -78,7 +78,7 @@ export const CIVILIZATION_AGES = {
     description: 'Stone keeps, heavy knighthood, trebuchets, craft guilds, and feudal charters.',
     monumentType: 'monument_citadel',
     monumentName: 'Grand Gothic Citadel',
-    requirements: { pop: 17, food: 75, wood: 72, ore: 38, buildings: 5, knowledge: 540 },
+    requirements: { pop: 17, food: 72, wood: 62, ore: 32, buildings: 5, knowledge: 450 },
   },
   RENAISSANCE: {
     id: 6,
@@ -92,7 +92,7 @@ export const CIVILIZATION_AGES = {
     description: 'Printing presses, oceanic exploration, pike-and-shot tactics, and black powder.',
     monumentType: 'monument_observatory',
     monumentName: 'Grand Observatory & Arsenal',
-    requirements: { pop: 21, food: 95, wood: 90, ore: 52, buildings: 6, knowledge: 820 },
+    requirements: { pop: 21, food: 90, wood: 74, ore: 44, buildings: 6, knowledge: 680 },
   },
   INDUSTRIAL: {
     id: 7,
@@ -106,7 +106,7 @@ export const CIVILIZATION_AGES = {
     description: 'Coal-fired steel, steam rail logistics, riflemen, and heavy rifled artillery.',
     monumentType: 'monument_foundry',
     monumentName: 'Grand Iron Foundry Bastion',
-    requirements: { pop: 26, food: 115, wood: 105, ore: 70, buildings: 7, knowledge: 1200 },
+    requirements: { pop: 25, food: 110, wood: 86, ore: 58, buildings: 7, knowledge: 980 },
   },
   MODERN: {
     id: 8,
@@ -120,7 +120,7 @@ export const CIVILIZATION_AGES = {
     description: 'Armored tanks, supersonic aircraft, power grids, and strategic atomic deterrence.',
     monumentType: 'monument_atomic_dome',
     monumentName: 'Atomic Reactor & Deterrence Dome',
-    requirements: { pop: 32, food: 135, wood: 115, ore: 85, buildings: 8, knowledge: 1750 },
+    requirements: { pop: 30, food: 128, wood: 96, ore: 72, buildings: 8, knowledge: 1380 },
   },
   INFORMATION: {
     id: 9,
@@ -134,7 +134,7 @@ export const CIVILIZATION_AGES = {
     description: 'Silicon microchips, clean solar grids, autonomous drone swarms, and cyber networks.',
     monumentType: 'monument_quantum_nexus',
     monumentName: 'Global Quantum Nexus',
-    requirements: { pop: 38, food: 155, wood: 125, ore: 100, buildings: 9, knowledge: 2450 },
+    requirements: { pop: 36, food: 148, wood: 108, ore: 86, buildings: 9, knowledge: 1860 },
   },
   SPACE: {
     id: 10,
@@ -148,11 +148,23 @@ export const CIVILIZATION_AGES = {
     description: 'Fusion power, geodesic habitats, orbital launchports, and planetary defense arrays.',
     monumentType: 'monument_orbital_ring',
     monumentName: 'Orbital Ring & Starport',
-    requirements: { pop: 45, food: 175, wood: 140, ore: 120, buildings: 10, knowledge: 3400 },
+    requirements: { pop: 42, food: 165, wood: 118, ore: 98, buildings: 10, knowledge: 2420 },
   },
 };
 
 export const EPOCH_LIST = Object.values(CIVILIZATION_AGES).sort((a, b) => a.id - b.id);
+
+export const EPOCH_MIN_DWELL_TICKS = {
+  1: 60,
+  2: 180,
+  3: 220,
+  4: 240,
+  5: 260,
+  6: 270,
+  7: 280,
+  8: 300,
+  9: 300,
+};
 
 const EPOCH_SHORT_LABELS = {
   1: 'Stone',
@@ -1140,6 +1152,11 @@ export class CivilizationAgeSystem {
 
     const knowledgeCurrent = Math.round(data.knowledgePoints || 0);
     const knowledgeReady = knowledgeCurrent >= reqKnowledge;
+    const minDwell = EPOCH_MIN_DWELL_TICKS[data.ageId] || 0;
+    const tickNow = this.sim?.clock?.tick ?? 0;
+    const elapsedInEpoch = Math.max(0, tickNow - (data.advancedAtTick || 0));
+    const dwellTicksRemaining = Math.max(0, minDwell - elapsedInEpoch);
+    const dwellReady = dwellTicksRemaining === 0;
 
     return {
       nextAge: { id: nextAge.id, name: nextAge.name, icon: nextAge.icon, color: nextAge.color },
@@ -1161,6 +1178,8 @@ export class CivilizationAgeSystem {
       knowledgePerDay: data.knowledgePerDay || 0,
       civicReady,
       knowledgeReady,
+      dwellTicksRemaining,
+      dwellReady,
     };
   }
 
@@ -1271,7 +1290,7 @@ export class CivilizationAgeSystem {
     return value;
   }
 
-  _computeScholarStep(settlementId, settlement, current) {
+  _computeScholarStep(settlementId, settlement, current, dominantAgeId = 1) {
     const pop = settlement.population || settlement.agentIds?.size || 0;
     let scholarCount = 0;
     if (settlement.agentIds && typeof this.sim._agentById === 'function') {
@@ -1297,16 +1316,18 @@ export class CivilizationAgeSystem {
     const buildingStep =
       shrineBonus.power * 0.5 +
       (templeBonus.power + churchBonus.power) * 0.9 +
-      libBonus.power * 3.8 +
-      academyBonus.power * 5.6 +
-      labBonus.power * 7.8 +
-      dataBonus.power * 11.5 +
-      fusionBonus.power * 16.0;
+      libBonus.power * 4.5 +
+      academyBonus.power * 6.8 +
+      labBonus.power * 10.0 +
+      dataBonus.power * 14.0 +
+      fusionBonus.power * 19.0;
 
     const wonderMult = this.getWonderBuffs(settlementId).knowledgeMultiplier || 1.0;
     const govMult = this.sim?.governanceSystem?.getSettlementModifiers?.(settlementId)?.knowledgeMult || 1.0;
     const focusMult = current.scholarFocus ? 1.35 : 1.0;
-    const totalMult = wonderMult * govMult * focusMult;
+    const eraGap = Math.max(0, (dominantAgeId || 1) - (current.ageId || 1));
+    const diffusionMult = eraGap > 0 ? (1 + Math.min(0.85, eraGap * 0.22)) : 1.0;
+    const totalMult = wonderMult * govMult * focusMult * diffusionMult;
 
     const total20 = (baseStep + scholarStep + buildingStep) * totalMult;
     const perDay = Number(((total20 / 20) * 24).toFixed(1));
@@ -1319,6 +1340,7 @@ export class CivilizationAgeSystem {
       scholars: Number((scholarStep * totalMult).toFixed(1)),
       buildings: Number((buildingStep * totalMult).toFixed(1)),
       multiplier: Number(totalMult.toFixed(2)),
+      diffusion: Number(diffusionMult.toFixed(2)),
     };
 
     return { libBonus, labBonus };
@@ -1334,6 +1356,15 @@ export class CivilizationAgeSystem {
     const settlements = this.sim.settlementSystem.settlements;
     if (!settlements) return;
 
+    let dominantAgeId = 1;
+    for (const [sId, settlement] of settlements) {
+      if (!settlement || settlement.ruined) continue;
+      const ageInfo = this.getSettlementAge(sId);
+      if ((ageInfo?.ageId || 1) > dominantAgeId) {
+        dominantAgeId = ageInfo.ageId;
+      }
+    }
+
     for (const [sId, settlement] of settlements) {
       if (!settlement || settlement.ruined) continue;
       const current = this.getSettlementAge(sId);
@@ -1345,13 +1376,13 @@ export class CivilizationAgeSystem {
       const buildingsCount = settlement.buildings ? settlement.buildings.filter((b) => b.complete && !b.isRuined).length : 0;
       const workshopCount = settlement.buildings ? settlement.buildings.filter((b) => b.complete && !b.isRuined && b.buildingType === 'workshop').length : 0;
 
-      const { libBonus, labBonus } = this._computeScholarStep(sId, settlement, current);
+      const { libBonus, labBonus } = this._computeScholarStep(sId, settlement, current, dominantAgeId);
       const plantBonus = this.sim.getSettlementBuildingBonus?.(sId, 'nuclear_plant') || { count: 0, maxLevel: 0, power: 0 };
       const siloBonus = this.sim.getSettlementBuildingBonus?.(sId, 'missile_silo') || { count: 0, maxLevel: 0, power: 0 };
       const researchCostMult = Math.max(0.7, 1 - Math.min(0.2, libBonus.power * 0.08) - Math.min(0.1, labBonus.power * 0.05));
       const effectiveBuildingsCount = buildingsCount + (libBonus.maxLevel >= 2 ? 1 : 0);
 
-      // Check progression to next epoch (Civic Growth + Scholar Knowledge Points)
+      // Check progression to next epoch (Civic Growth + Scholar Knowledge Points + Era Consolidation Gate)
       let nextAge = null;
       if (current.ageId < 10) {
         const candidate = getAgeConfigById(current.ageId + 1);
@@ -1367,8 +1398,10 @@ export class CivilizationAgeSystem {
           effectiveBuildingsCount >= (req.buildings || 0) &&
           workshopCount >= (req.workshops || 0);
         const knowledgeOk = (current.knowledgePoints || 0) >= (req.knowledge || 0);
+        const minDwell = EPOCH_MIN_DWELL_TICKS[current.ageId] ?? 240;
+        const dwellOk = (tick - (current.advancedAtTick || 0)) >= minDwell;
 
-        if (civicOk && knowledgeOk) {
+        if (civicOk && knowledgeOk && dwellOk) {
           nextAge = candidate;
         } else if (candidate.id === 8) {
           // Atomic breakthrough shortcut when Reactor Wonder or 2 warheads exist alongside civic readiness
@@ -1386,6 +1419,15 @@ export class CivilizationAgeSystem {
         current.icon = nextAge.icon;
         current.color = nextAge.color;
         current.advancedAtTick = tick;
+
+        // Cap banked knowledge overflow so delayed civic materials never trigger multi-era cascades
+        const nextReqK = nextAge.requirements?.knowledge || 0;
+        const followingAge = nextAge.id < 10 ? getAgeConfigById(nextAge.id + 1) : null;
+        const followingReqK = followingAge?.requirements?.knowledge || (nextReqK + 1000);
+        const maxCarryover = nextReqK + Math.round((followingReqK - nextReqK) * 0.35);
+        if ((current.knowledgePoints || 0) > maxCarryover) {
+          current.knowledgePoints = maxCarryover;
+        }
 
         this.sim?.governanceSystem?.onSettlementEpochChanged?.(sId, nextAge.id, { autoAdopt: true, grantReform: true });
 
@@ -1415,8 +1457,9 @@ export class CivilizationAgeSystem {
         }
 
         this.placeMonumentBlueprint(settlement, nextAge);
+        const existingWonder = this.wonders.get(sId);
         const eraWonder = WONDER_BY_ERA[nextAge.id];
-        if (eraWonder) {
+        if (eraWonder && (!existingWonder || existingWonder.complete || existingWonder.stage < 2)) {
           this.commissionWonder(sId, eraWonder.key, tick);
         }
       }
@@ -1462,8 +1505,8 @@ export class CivilizationAgeSystem {
       // Advance active Cultural Wonder construction deterministically
       const activeWonder = this.wonders.get(sId);
       if (activeWonder && !activeWonder.complete && pop >= 4) {
-        const academicBonus = Math.min(6, libBonus.maxLevel * 2) + Math.min(5, labBonus.maxLevel * 2);
-        const laborStep = Math.min(26, 4 + Math.floor(pop * 0.4) + (workshopCount * 3) + (totalWood >= 15 ? 2 : 0) + academicBonus);
+        const academicBonus = Math.min(4, libBonus.maxLevel) + Math.min(4, labBonus.maxLevel);
+        const laborStep = Math.min(16, 3 + Math.floor(pop * 0.25) + (workshopCount * 2) + (totalWood >= 15 ? 1 : 0) + academicBonus);
         this.advanceWonderProgress(sId, laborStep, tick);
       } else if (!activeWonder && pop >= 5) {
         const eraWonder = WONDER_BY_ERA[current.ageId] || WONDER_CATALOG.great_lighthouse;

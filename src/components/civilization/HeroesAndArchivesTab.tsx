@@ -82,7 +82,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
   const matchesRole = (p: any) => {
     if (peopleFilter === 'great_figures') return Boolean(p.greatFigure);
     if (peopleFilter === 'legends')
-      return Boolean(p.isMonarch || (p.kills || 0) >= 1 || p.legendaryWeapon || p.epithet || p.greatFigure);
+      return Boolean(p.isMonarch || p.politicalRole || (p.kills || 0) >= 1 || p.legendaryWeapon || p.epithet || p.greatFigure);
     if (peopleFilter === 'builders')
       return Boolean((p.buildingsBuilt || 0) >= 1 || p.job === 'builder' || /builder/i.test(p.jobTitle || '') || p.greatFigure?.discipline === 'Architect');
     if (peopleFilter === 'heirlooms') return Boolean(p.heirloom || p.legendaryWeapon);
@@ -90,7 +90,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
   };
   const matchesQuery = (p: any) => {
     if (!q) return true;
-    const hay = `${p.fullName || p.name || ''} ${p.surname || ''} ${p.settlementName || ''} ${p.jobTitle || ''} ${p.heirloom?.name || ''} ${p.legendaryWeapon || ''} ${p.biography || ''}`.toLowerCase();
+    const hay = `${p.fullName || p.name || ''} ${p.surname || ''} ${p.settlementName || ''} ${p.jobTitle || ''} ${p.politicalRole || ''} ${p.ambition?.label || ''} ${p.heirloom?.name || ''} ${p.legendaryWeapon || ''} ${p.biography || ''}`.toLowerCase();
     return hay.includes(q);
   };
 
@@ -220,7 +220,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
               [
                 { id: 'all', label: 'All People' },
                 { id: 'great_figures', label: '⭐ Great Figures' },
-                { id: 'legends', label: '👑 Monarchs & Heroes' },
+                { id: 'legends', label: '👑 Rulers & Heroes' },
                 { id: 'builders', label: '🔨 Master Builders' },
                 { id: 'heirlooms', label: '💍 Heirloom Bearers' },
               ] as const
@@ -412,7 +412,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
                           </div>
                         )}
                         <div className="text-[11px] text-slate-400 font-mono-tabular mt-0.5">
-                          {homeName} · {h.jobTitle || 'Citizen'} · Age {Math.floor(h.age || 0)} · Gen{' '}
+                          {homeName} · {h.politicalRole || h.jobTitle || 'Citizen'} · Age {Math.floor(h.age || 0)} · Gen{' '}
                           {h.generation ?? 1}
                         </div>
                       </div>
@@ -448,6 +448,12 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
                       ⚔️ {h.kills || 0} Kills · 🔨 {h.buildingsBuilt || 0} Built
                       {h.lifeHistoryCount ? ` · 📜 ${h.lifeHistoryCount} Milestones` : ''}
                     </div>
+                    {h.ambition && (
+                      <div className="text-[11px] text-sky-300 font-semibold font-mono-tabular">
+                        {h.ambition.icon || '⚖️'} Ambition: {h.ambition.label}
+                        {typeof h.ambition.progress === 'number' ? ` · ${Math.round(h.ambition.progress)}%` : ''}
+                      </div>
+                    )}
                     {h.greatFigure && (
                       <div className="text-[11px] text-amber-300 font-semibold">
                         ⭐ Great {h.greatFigure.discipline}: {h.greatFigure.greatWork} (Y{h.greatFigure.earnedYear})
@@ -556,7 +562,7 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
                           {m.fullName}
                         </div>
                         <div className="text-[10px] text-slate-400 font-mono-tabular">
-                          Gen {m.generation} · {m.jobTitle} · {m.settlementName || 'Wilds'} ·{' '}
+                          Gen {m.generation} · {m.politicalRole || m.jobTitle} · {m.settlementName || 'Wilds'} ·{' '}
                           {m.kills}K / {m.buildingsBuilt}B
                         </div>
                       </div>
@@ -705,9 +711,15 @@ export const HeroesAndArchivesTab: React.FC<HeroesAndArchivesTabProps> = ({
                       </div>
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono-tabular">
-                      {h.settlementName} · {h.kills || 0} Kills · {h.buildingsBuilt || 0} Built ·
-                      Died Age {h.age} ({String(h.deathCause || h.cause || 'natural').replace(/_/g, ' ')}{h.deathDetail ? ` — ${h.deathDetail}` : ''})
+                      {h.settlementName}
+                      {h.politicalRole ? ` · ${h.politicalRole}` : ''}
+                      {` · ${h.kills || 0} Kills · ${h.buildingsBuilt || 0} Built · Died Age ${h.age} (${String(h.deathCause || h.cause || 'natural').replace(/_/g, ' ')}${h.deathDetail ? ` — ${h.deathDetail}` : ''})`}
                     </div>
+                    {h.ambition && (
+                      <div className="text-[11px] text-slate-300 font-mono-tabular">
+                        {h.ambition.icon || '⚖️'} Pursued: {h.ambition.label}
+                      </div>
+                    )}
                     {h.greatFigure && (
                       <div className="text-[11px] text-amber-300 font-semibold">
                         ⭐ Great {h.greatFigure.discipline}: {h.greatFigure.greatWork} (Y{h.greatFigure.earnedYear})

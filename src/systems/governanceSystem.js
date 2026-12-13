@@ -7,6 +7,8 @@ export const GOVERNMENT_CATALOG = {
     name: "Tribal Council",
     icon: "🔥",
     minEra: 1,
+    regimeKind: "tribal",
+    regimeLabel: "Tribal Council",
     description: "Elders and hearth-keepers coordinate foraging bands and shared shelter.",
     modifiers: {
       knowledgeMult: 1.0,
@@ -20,11 +22,33 @@ export const GOVERNMENT_CATALOG = {
       airDefenseBonus: 0,
     },
   },
+  autocratic_dictatorship: {
+    id: "autocratic_dictatorship",
+    name: "Autocratic Dictatorship",
+    icon: "🦅",
+    minEra: 1,
+    regimeKind: "dictatorship",
+    regimeLabel: "Dictatorship",
+    description: "A strongman supreme commander rules by emergency decree, martial discipline, and state purges.",
+    modifiers: {
+      knowledgeMult: 0.92,
+      foodMult: 1.04,
+      craftMult: 1.16,
+      tradeMult: 0.95,
+      combatDamageMult: 1.24,
+      wonderMult: 1.1,
+      unrestDelta: 2,
+      squadBonus: 2,
+      airDefenseBonus: 0.04,
+    },
+  },
   sacred_chiefdom: {
     id: "sacred_chiefdom",
     name: "Sacred Chiefdom",
     icon: "🗿",
     minEra: 2,
+    regimeKind: "monarchy",
+    regimeLabel: "Monarchy",
     description: "Hereditary chieftains bind river villages around seasonal monolith rites.",
     modifiers: {
       knowledgeMult: 1.08,
@@ -38,11 +62,33 @@ export const GOVERNMENT_CATALOG = {
       airDefenseBonus: 0,
     },
   },
+  citizen_democracy: {
+    id: "citizen_democracy",
+    name: "Citizen Democracy",
+    icon: "🗳️",
+    minEra: 2,
+    regimeKind: "democracy",
+    regimeLabel: "Democracy",
+    description: "Free citizen assemblies elect term-limited leaders by majority ballot and civic charter.",
+    modifiers: {
+      knowledgeMult: 1.2,
+      foodMult: 1.12,
+      craftMult: 1.12,
+      tradeMult: 1.18,
+      combatDamageMult: 1.08,
+      wonderMult: 1.14,
+      unrestDelta: -3,
+      squadBonus: 1,
+      airDefenseBonus: 0,
+    },
+  },
   priest_kingship: {
     id: "priest_kingship",
     name: "Priest-Kingship",
     icon: "🔺",
     minEra: 3,
+    regimeKind: "monarchy",
+    regimeLabel: "Monarchy",
     description: "Temple-palace scribes oversee bronze granaries, corvee labor, and monumental tombs.",
     modifiers: {
       knowledgeMult: 1.12,
@@ -61,7 +107,9 @@ export const GOVERNMENT_CATALOG = {
     name: "Civic Republic",
     icon: "🏛️",
     minEra: 4,
-    description: "Elected magistrates, citizen assemblies, and codified civic courts balance ambition.",
+    regimeKind: "republic",
+    regimeLabel: "Republic",
+    description: "Elected magistrates, noble senators, and codified civic courts balance ambition.",
     modifiers: {
       knowledgeMult: 1.18,
       foodMult: 1.08,
@@ -79,6 +127,8 @@ export const GOVERNMENT_CATALOG = {
     name: "Feudal Monarchy",
     icon: "🏰",
     minEra: 5,
+    regimeKind: "monarchy",
+    regimeLabel: "Monarchy",
     description: "Sworn vassals muster armored knights and fortify stone keeps along marches.",
     modifiers: {
       knowledgeMult: 1.1,
@@ -97,6 +147,8 @@ export const GOVERNMENT_CATALOG = {
     name: "Merchant Commonwealth",
     icon: "⛵",
     minEra: 6,
+    regimeKind: "republic",
+    regimeLabel: "Republic",
     description: "Chartered guilds, academies, and maritime banks finance oceanic enterprise.",
     modifiers: {
       knowledgeMult: 1.22,
@@ -115,6 +167,8 @@ export const GOVERNMENT_CATALOG = {
     name: "Parliamentary State",
     icon: "⚙️",
     minEra: 7,
+    regimeKind: "democracy",
+    regimeLabel: "Democracy",
     description: "Industrial ministries, rail charters, and elected parliaments scale factory output.",
     modifiers: {
       knowledgeMult: 1.24,
@@ -133,6 +187,8 @@ export const GOVERNMENT_CATALOG = {
     name: "Constitutional Federation",
     icon: "☢️",
     minEra: 8,
+    regimeKind: "democracy",
+    regimeLabel: "Democracy",
     description: "National laboratories, civil defense bureaus, and motorized doctrines guard the homeland.",
     modifiers: {
       knowledgeMult: 1.3,
@@ -151,6 +207,8 @@ export const GOVERNMENT_CATALOG = {
     name: "Digital Federation",
     icon: "🛰️",
     minEra: 9,
+    regimeKind: "democracy",
+    regimeLabel: "Democracy",
     description: "Automated logistics networks and distributed compute accelerate every civic pillar.",
     modifiers: {
       knowledgeMult: 1.4,
@@ -169,6 +227,8 @@ export const GOVERNMENT_CATALOG = {
     name: "Planetary Commonwealth",
     icon: "🪐",
     minEra: 10,
+    regimeKind: "democracy",
+    regimeLabel: "Democracy",
     description: "Orbital habitats, fusion grids, and planetary charters unify civilization beyond Earth.",
     modifiers: {
       knowledgeMult: 1.5,
@@ -183,6 +243,10 @@ export const GOVERNMENT_CATALOG = {
     },
   },
 };
+
+export function getRegimeKindForGovernment(governmentId) {
+  return GOVERNMENT_CATALOG[governmentId]?.regimeKind || "tribal";
+}
 
 export const GOVERNMENT_LIST = Object.values(GOVERNMENT_CATALOG).sort((a, b) => a.minEra - b.minEra);
 
@@ -373,6 +437,9 @@ export class GovernanceSystem {
         laws: getDefaultLawsForEpoch(epochId),
         adoptedAtTick: 0,
         playerLocked: false,
+        organicRegime: false,
+        regimeLockedUntil: 0,
+        regimeChangeReason: null,
         reformCooldownUntil: 0,
         unrest: 0,
       });
@@ -468,6 +535,10 @@ export class GovernanceSystem {
       governmentName: gov.name,
       governmentIcon: gov.icon,
       governmentDescription: gov.description,
+      regimeKind: gov.regimeKind || "republic",
+      regimeLabel: gov.regimeLabel || "Republic",
+      regimeSinceTick: policy.adoptedAtTick || 0,
+      regimeChangeReason: policy.regimeChangeReason || null,
       epochId,
       unrest: Math.max(0, Math.min(100, Math.round(policy.unrest || 0))),
       playerLocked: Boolean(policy.playerLocked),
@@ -478,6 +549,8 @@ export class GovernanceSystem {
         name: g.name,
         icon: g.icon,
         minEra: g.minEra,
+        regimeKind: g.regimeKind || "republic",
+        regimeLabel: g.regimeLabel || "Republic",
         unlocked: g.minEra <= epochId,
         description: g.description,
       })),
@@ -497,22 +570,29 @@ export class GovernanceSystem {
     };
   }
 
-  setSettlementGovernment(settlementId, governmentId, { byPlayer = false, tick = null } = {}) {
+  setSettlementGovernment(settlementId, governmentId, { byPlayer = false, organicRegime = false, reason = null, lockTicks = 0, tick = null } = {}) {
     const s = this.sim?.settlementSystem?.settlements?.get(settlementId);
     const gov = GOVERNMENT_CATALOG[governmentId];
     if (!s || s.ruined || !gov) return { ok: false, reason: "Unknown settlement or government" };
     const epochId = this.sim?.civilizationAgeSystem?.getSettlementAge?.(settlementId)?.ageId || 1;
-    if (gov.minEra > epochId) {
+    if (!organicRegime && gov.minEra > epochId) {
       return { ok: false, reason: `${gov.name} requires Epoch ${gov.minEra}` };
     }
     const now = tick ?? (this.sim?.clock?.tick ?? 0);
     const policy = this._ensurePolicy(settlementId);
     const prevId = policy.governmentId;
+    const prevGov = GOVERNMENT_CATALOG[prevId] || GOVERNMENT_CATALOG.tribal_council;
     policy.governmentId = gov.id;
     policy.adoptedAtTick = now;
+    if (reason) policy.regimeChangeReason = reason;
+    if (organicRegime) {
+      policy.organicRegime = true;
+      policy.regimeLockedUntil = Math.max(policy.regimeLockedUntil || 0, now + (lockTicks || 600));
+    }
     this._policyDirtySeq = (this._policyDirtySeq + 1) | 0;
     if (byPlayer) {
       policy.playerLocked = true;
+      policy.organicRegime = true;
       policy.reformCooldownUntil = now + 200;
     }
 
@@ -522,8 +602,14 @@ export class GovernanceSystem {
         settlementName: s.name,
         governmentId: gov.id,
         governmentName: gov.name,
+        prevGovernmentId: prevId,
+        regimeKind: gov.regimeKind || "republic",
+        prevRegimeKind: prevGov.regimeKind || "republic",
+        regimeLabel: gov.regimeLabel || "Republic",
+        reason: reason || null,
         icon: gov.icon,
         byPlayer,
+        organicRegime,
         tick: now,
       });
       if (byPlayer && this.sim?.diplomacySystem?.recordDiplomaticEvent) {
@@ -541,8 +627,9 @@ export class GovernanceSystem {
           y: s.center?.y ?? null,
         });
       }
+      this.sim?.politicsSystem?.onGovernmentChanged?.(settlementId, gov.id, now, { byPlayer, organicRegime, reason });
     }
-    return { ok: true, governmentId: gov.id, governmentName: gov.name };
+    return { ok: true, governmentId: gov.id, governmentName: gov.name, regimeKind: gov.regimeKind || "republic" };
   }
 
   setSettlementLaw(settlementId, slotKey, lawId, { byPlayer = false, tick = null } = {}) {
@@ -586,6 +673,9 @@ export class GovernanceSystem {
     policy.laws = getDefaultLawsForEpoch(era);
     policy.adoptedAtTick = tick;
     policy.playerLocked = false;
+    policy.organicRegime = false;
+    policy.regimeLockedUntil = 0;
+    policy.regimeChangeReason = null;
     this._policyDirtySeq = (this._policyDirtySeq + 1) | 0;
     return policy;
   }
@@ -593,7 +683,8 @@ export class GovernanceSystem {
   onSettlementEpochChanged(settlementId, newEpochId, { autoAdopt = true, grantReform = true } = {}) {
     const policy = this._ensurePolicy(settlementId);
     const now = this.sim?.clock?.tick ?? 0;
-    if (autoAdopt && !policy.playerLocked) {
+    const preserveOrganic = Boolean(policy.organicRegime && (policy.regimeLockedUntil || 0) > now);
+    if (autoAdopt && !policy.playerLocked && !preserveOrganic) {
       const targetGov = EPOCH_DEFAULT_GOVERNMENT[newEpochId];
       if (targetGov && GOVERNMENT_CATALOG[targetGov]) {
         this.setSettlementGovernment(settlementId, targetGov, { byPlayer: false, tick: now });
@@ -630,7 +721,9 @@ export class GovernanceSystem {
       policy.unrest = Math.max(0, Math.min(100, (policy.unrest || 0) + delta));
 
       // AI settlements naturally modernize their government if significantly behind their epoch
-      if (!policy.playerLocked && (policy.reformCooldownUntil || 0) <= tick) {
+      // unless player-locked or shaped by a recent organic coup / revolution / restoration
+      const preserveOrganic = Boolean(policy.organicRegime && (policy.regimeLockedUntil || 0) > tick);
+      if (!policy.playerLocked && !preserveOrganic && (policy.reformCooldownUntil || 0) <= tick) {
         const currentGov = GOVERNMENT_CATALOG[policy.governmentId] || GOVERNMENT_CATALOG.tribal_council;
         if (currentGov.minEra < epochId) {
           const targetGovId = EPOCH_DEFAULT_GOVERNMENT[epochId];
@@ -676,6 +769,9 @@ export class GovernanceSystem {
             laws: { ...(p?.laws || getDefaultLawsForEpoch(1)) },
             adoptedAtTick: p?.adoptedAtTick || 0,
             playerLocked: Boolean(p?.playerLocked),
+            organicRegime: Boolean(p?.organicRegime),
+            regimeLockedUntil: p?.regimeLockedUntil || 0,
+            regimeChangeReason: p?.regimeChangeReason || null,
             reformCooldownUntil: p?.reformCooldownUntil || 0,
             unrest: p?.unrest || 0,
           },

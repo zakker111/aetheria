@@ -204,6 +204,7 @@ console.log('--- Testing Cultural Wonders, Espionage/Guilds & Era Archive ---');
     reason: 'First strike test after deterrence sabotage',
     isGodPower: false,
     isRetaliation: false,
+    bypassRadar: true,
   });
   const s1StrikesAfter = sim.chronicleSystem.entries.filter((e) => e.kind === 'ruin' && e.text.includes('NUCLEAR STRIKE')).length;
   assertTrue(s1StrikesAfter === s1StrikesBefore + 1 && progAfter.warheads === 1,

@@ -1,7 +1,7 @@
 // 2D Top-Down Fallback Rendering Pass.
 import { getBiomeColor } from "./terrainPass.js";
 import { render25DResource, render25DBuilding, render25DGroundItem } from "./structuresPass.js";
-import { render25DAnimal, render25DVessel, render25DAgent } from "./entitiesPass.js";
+import { render25DAnimal, render25DVessel, render25DAgent, render25DTrain } from "./entitiesPass.js";
 import { renderSkullMonuments, renderWarbandMarkers, renderCombatEffects, renderSettlementTerritories, renderDiplomacyLines, renderMapLensOverlay, renderKingdomActionBadges, renderSpectralSpirits } from "./overlaysPass.js";
 
 const HAZARD_STEPS = 16;
@@ -333,6 +333,17 @@ export function render2DScene(r) {
       const coords = r.getEntityRenderCoords(v);
       r.worldToScreenFast(coords.x, coords.y, 20, screenBuf);
       render25DVessel(r, v, screenBuf, 20);
+    }
+  }
+  if (r.simulation.infrastructureSystem?.railConvoys) {
+    const tList = r.simulation.infrastructureSystem.railConvoys;
+    for (let i = 0; i < tList.length; i++) {
+      const c = tList[i];
+      if (!c || c.state === "wrecked") continue;
+      if (c.x < startX - 2 || c.x > endX + 2 || c.y < startY - 2 || c.y > endY + 2) continue;
+      const coords = r.getEntityRenderCoords(c);
+      r.worldToScreenFast(coords.x, coords.y, 20, screenBuf);
+      render25DTrain(r, c, screenBuf, 20);
     }
   }
   if (r.simulation.agents) {

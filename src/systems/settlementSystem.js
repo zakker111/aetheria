@@ -191,16 +191,31 @@ export class SettlementSystem {
     return record;
   }
   
+  _isSettleableAgent(agent) {
+    return Boolean(
+      agent &&
+      agent.alive &&
+      !agent.isExternalRaider &&
+      !agent.militaryDuty &&
+      agent.warbandId == null &&
+      agent.role !== 'merchant' &&
+      agent.targetRoute == null &&
+      !agent.captive &&
+      !agent.isRebel &&
+      !agent.embarked
+    );
+  }
+
   // Check if unassigned agents form new clusters (optimized with spatial lookup)
   detectSettlements(agents, world) {
     const visited = new Set();
     const clusters = [];
     
-    // Only unassigned wandering agents need to be checked for founding new clusters.
-    // Settled agents already belong to their established communities.
+    // Only unassigned wandering civilian settlers need to be checked for founding new clusters.
+    // Settled agents, external raiders, merchants, and soldiers on duty never spawn settlements.
     for (let i = 0; i < agents.length; i++) {
       const agent = agents[i];
-      if (!agent.alive || visited.has(agent.id)) continue;
+      if (!this._isSettleableAgent(agent) || visited.has(agent.id)) continue;
       if (agent.settlementId != null && this.settlements.has(agent.settlementId)) continue;
       
       const cluster = [agent];
@@ -214,7 +229,7 @@ export class SettlementSystem {
       if (nearby) {
         for (let j = 0; j < nearby.length; j++) {
           const other = nearby[j];
-          if (!other.alive || visited.has(other.id)) continue;
+          if (!this._isSettleableAgent(other) || visited.has(other.id)) continue;
           if (other.settlementId != null && this.settlements.has(other.settlementId)) continue;
           const dx = other.x - agent.x;
           const dy = other.y - agent.y;
@@ -227,7 +242,7 @@ export class SettlementSystem {
         // Fallback linear scan for headless runs without spatial grid
         for (let j = i + 1; j < agents.length; j++) {
           const other = agents[j];
-          if (!other.alive || visited.has(other.id)) continue;
+          if (!this._isSettleableAgent(other) || visited.has(other.id)) continue;
           if (other.settlementId != null && this.settlements.has(other.settlementId)) continue;
           const dx = other.x - agent.x;
           const dy = other.y - agent.y;
@@ -313,7 +328,7 @@ export class SettlementSystem {
       const a = agents[i];
       if (a.alive) {
         aliveAgentsMap.set(a.id, a);
-        if (!this.agentSettlementMap.has(a.id)) {
+        if (!this.agentSettlementMap.has(a.id) && this._isSettleableAgent(a)) {
           unassignedAgents.push(a);
         }
       }
@@ -331,7 +346,7 @@ export class SettlementSystem {
         }
       }
 
-      // Also adopt any unassigned agents walking inside this settlement's territory
+      // Also adopt any unassigned agents walking inside or near this settlement's territory
       const scx = settlement.center.x;
       const scy = settlement.center.y;
       for (let i = 0; i < unassignedAgents.length; i++) {
@@ -339,7 +354,7 @@ export class SettlementSystem {
         if (!this.agentSettlementMap.has(a.id)) {
           const dx = a.x - scx;
           const dy = a.y - scy;
-          if (dx * dx + dy * dy <= 256) {
+          if (dx * dx + dy * dy <= 676) {
             this.agentSettlementMap.set(a.id, id);
             a.settlementId = id;
             a.pioneer = false;
@@ -464,6 +479,9 @@ export class SettlementSystem {
         if (settlement.ruined) {
           settlement.ruined = false;
           settlement.ruinsTicks = 0;
+          if (typeof settlement.name === 'string') {
+            settlement.name = settlement.name.replace(/^Ruins of\s+/i, '');
+          }
           this.sim?.eventBus?.emit('SETTLEMENT_REFUNDED', { id, name: settlement.name });
         }
       } else {
@@ -472,7 +490,7 @@ export class SettlementSystem {
           this.sim?.diplomacySystem?.endWarsForAbandonedSettlement?.(id, 'Settlement abandoned', this.sim?.clock?.tick ?? 0);
         }
         // Gradual decay once no citizens remain.
-        if (!settlement.ruined && settlement.abandonedTicks > 60) {
+        if (!settlement.ruined && settlement.abandonedTicks > 80) {
           settlement.ruined = true;
           settlement.ruinsTicks = 0;
           settlement.tier = 'Ruins';
@@ -1015,39 +1033,139 @@ export class SettlementSystem {
     return taken;
   }
   
+  getHouseCapacity(building) {
+    return 2 + Math.max(1, building?.level || 1);
+  }
+
   // Agent claims/builds a home
   claimHome(agentId, x, y, settlementId) {
-    this.homes.set(agentId, {
-      x,
-      y,
-      settledAt: this.sim?.clock?.tick ?? Date.now(),
-      level: 1,
-      storage: {
-        food: 0,
-        wood: 0,
-        ore: 0
-      }
-    });
-    
-    // Link to an existing settlement house if nearby rather than injecting malformed stubs
+    let realHouse = null;
+
+    // Link to an existing completed settlement house with open capacity
     if (settlementId && this.settlements.has(settlementId)) {
       const settlement = this.settlements.get(settlementId);
-      if (Array.isArray(settlement.buildings)) {
-        const realHouse = settlement.buildings.find(
-          (b) => b && !b.isRuined && (b.buildingType === 'house' || b.type === 'house') && b.ownerId == null
-        );
-        if (realHouse) {
-          realHouse.ownerId = agentId;
-          const homeRec = this.homes.get(agentId);
-          if (homeRec) {
-            homeRec.x = realHouse.x;
-            homeRec.y = realHouse.y;
-            homeRec.buildingId = realHouse.id ?? homeRec.buildingId;
-          }
+      const candidates = Array.isArray(settlement.buildings) && settlement.buildings.length > 0
+        ? settlement.buildings
+        : (this.sim?.buildings || []).filter(b => b && b.settlementId === settlementId);
+      realHouse = candidates.find((b) => {
+        if (!b || b.isRuined) return false;
+        if (b.buildingType !== 'house' && b.type !== 'house') return false;
+        if (!(b.complete || b.isComplete || (b.constructionProgress || 0) >= 100)) return false;
+        const cap = this.getHouseCapacity(b);
+        const residents = Array.isArray(b.residentIds)
+          ? b.residentIds
+          : (b.ownerId != null ? [b.ownerId] : []);
+        return residents.includes(agentId) || residents.length < cap;
+      }) || null;
+
+      if (realHouse) {
+        if (!Array.isArray(realHouse.residentIds)) {
+          realHouse.residentIds = realHouse.ownerId != null ? [realHouse.ownerId] : [];
+        }
+        if (!realHouse.residentIds.includes(agentId)) {
+          realHouse.residentIds.push(agentId);
+        }
+        if (realHouse.ownerId == null) {
+          realHouse.ownerId = realHouse.residentIds[0] ?? agentId;
         }
       }
       // Claim surrounding tiles as territory
       this.claimTerritory(settlementId, x, y, 6);
+    }
+
+    const existingHome = this.homes.get(agentId);
+    const nextHome = {
+      x: realHouse ? realHouse.x : x,
+      y: realHouse ? realHouse.y : y,
+      settledAt: existingHome?.settledAt ?? (this.sim?.clock?.tick ?? Date.now()),
+      level: realHouse?.level ?? existingHome?.level ?? 1,
+      storage: existingHome?.storage || { food: 0, wood: 0, ore: 0 },
+      ...(realHouse ? { buildingId: realHouse.id, isCommunal: false } : {})
+    };
+    this.homes.set(agentId, nextHome);
+
+    const agent = this.sim?._agentById?.(agentId);
+    if (agent) {
+      agent.homeId = realHouse ? realHouse.id : (agent.homeId ?? null);
+    }
+    return Boolean(realHouse);
+  }
+
+  // Reconcile house residentIds, ownerId, and agent.homeId across all settlements
+  syncHousing(agents = []) {
+    const aliveById = new Map();
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (a && a.alive) aliveById.set(a.id, a);
+    }
+
+    for (const [sid, settlement] of this.settlements) {
+      if (!settlement || settlement.ruined) continue;
+      const houses = [];
+      const validHouseById = new Map();
+      const sourceBuildings = Array.isArray(settlement.buildings) && settlement.buildings.length > 0
+        ? settlement.buildings
+        : (this.sim?.buildings || []).filter(b => b && b.settlementId === sid);
+
+      for (let i = 0; i < sourceBuildings.length; i++) {
+        const b = sourceBuildings[i];
+        if (!b || b.isRuined) continue;
+        if (b.buildingType !== 'house' && b.type !== 'house') continue;
+        if (!(b.complete || b.isComplete || (b.constructionProgress || 0) >= 100)) continue;
+
+        let res = Array.isArray(b.residentIds) ? b.residentIds : (b.ownerId != null ? [b.ownerId] : []);
+        const cap = this.getHouseCapacity(b);
+        const cleaned = [];
+        const seen = new Set();
+        for (let r = 0; r < res.length; r++) {
+          const rid = res[r];
+          if (seen.has(rid)) continue;
+          const resident = aliveById.get(rid);
+          if (resident && (resident.settlementId === sid || settlement.agentIds?.has(rid))) {
+            seen.add(rid);
+            cleaned.push(rid);
+            if (cleaned.length >= cap) break;
+          }
+        }
+        b.residentIds = cleaned;
+        b.ownerId = cleaned[0] ?? null;
+        houses.push(b);
+        validHouseById.set(b.id, b);
+
+        for (let r = 0; r < cleaned.length; r++) {
+          const rid = cleaned[r];
+          const resident = aliveById.get(rid);
+          if (resident) resident.homeId = b.id;
+          const prev = this.homes.get(rid);
+          this.homes.set(rid, {
+            x: b.x,
+            y: b.y,
+            settledAt: prev?.settledAt ?? (this.sim?.clock?.tick ?? 0),
+            level: b.level || 1,
+            storage: prev?.storage || { food: 0, wood: 0, ore: 0 },
+            buildingId: b.id,
+            isCommunal: false,
+          });
+        }
+      }
+
+      if (!settlement.agentIds) continue;
+      for (const agentId of settlement.agentIds) {
+        const agent = aliveById.get(agentId);
+        if (!agent) continue;
+        const currentValid = agent.homeId != null && validHouseById.has(agent.homeId)
+          && Array.isArray(validHouseById.get(agent.homeId).residentIds)
+          && validHouseById.get(agent.homeId).residentIds.includes(agentId);
+        if (currentValid) continue;
+
+        if (agent.homeId != null && !validHouseById.has(agent.homeId)) {
+          agent.homeId = null;
+        }
+        const openHouse = houses.find(h => (h.residentIds?.length || 0) < this.getHouseCapacity(h));
+        if (openHouse) {
+          this.claimHome(agentId, agent.x, agent.y, sid);
+        }
+      }
     }
   }
   
@@ -1119,32 +1237,29 @@ export class SettlementSystem {
   // Get home for an agent (with fallback to town house or communal hearth)
   getAgentHome(agentId) {
     const existing = this.homes.get(agentId);
-    if (existing) return existing;
+    if (existing && !existing.isCommunal) return existing;
 
     const sid = this.agentSettlementMap.get(agentId);
-    if (!sid) return null;
+    if (!sid) return existing || null;
     const settlement = this.settlements.get(sid);
-    if (!settlement) return null;
+    if (!settlement) return existing || null;
 
-    // Check if there is an existing house in the settlement
-    if (this.sim && this.sim.buildings) {
-      for (const b of this.sim.buildings) {
-        if (b.settlementId === sid && (b.buildingType === 'house' || b.type === 'house') && (b.complete || b.constructionProgress >= 100)) {
-          const h = { x: b.x, y: b.y, buildingId: b.id, storage: { food: 0, wood: 0, ore: 0 } };
-          this.homes.set(agentId, h);
-          return h;
+    // Check if there is an existing completed house with capacity in the settlement
+    const candidates = Array.isArray(settlement.buildings) && settlement.buildings.length > 0
+      ? settlement.buildings
+      : (this.sim?.buildings || []).filter(b => b && b.settlementId === sid);
+    for (const b of candidates) {
+      if (b && !b.isRuined && (b.buildingType === 'house' || b.type === 'house') && (b.complete || b.isComplete || b.constructionProgress >= 100)) {
+        const cap = this.getHouseCapacity(b);
+        const residents = Array.isArray(b.residentIds) ? b.residentIds : (b.ownerId != null ? [b.ownerId] : []);
+        if (residents.includes(agentId) || residents.length < cap) {
+          this.claimHome(agentId, b.x, b.y, sid);
+          return this.homes.get(agentId);
         }
       }
     }
-    if (settlement.buildings && settlement.buildings.length > 0) {
-      for (const b of settlement.buildings) {
-        if (b.type === 'house' || b.buildingType === 'house') {
-          const h = { x: b.x, y: b.y, storage: { food: 0, wood: 0, ore: 0 } };
-          this.homes.set(agentId, h);
-          return h;
-        }
-      }
-    }
+
+    if (existing) return existing;
 
     // Default to the town center / communal hearth
     if (settlement.center) {

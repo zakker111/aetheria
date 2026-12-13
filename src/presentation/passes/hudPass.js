@@ -129,24 +129,93 @@ export function renderHUD(r) {
 
 export function renderSelectionReticle(r) {
   if (!r.selectedEntity) return;
-  const e = r.selectedEntity.entity || r.selectedEntity;
-  if (r.selectedEntity.kind === "agent" && e?.alive === false) return;
-  if (e && (e.x !== undefined || e.centroidX !== undefined)) {
-    const coords = r.getEntityRenderCoords(e);
+  const kind = r.selectedEntity.kind;
+  let e = r.selectedEntity.entity || r.selectedEntity;
+  const sim = r.simulation;
+
+  let liveCoords = null;
+  if (kind === "agent" && sim && e?.id != null) {
+    const liveAg = sim._agentById?.(e.id) || sim.agents?.find((a) => a && a.id === e.id);
+    if (liveAg) e = liveAg;
+    if (e?.alive === false) return;
+  } else if (kind === "vessel") {
+    if (sim && e?.id != null) {
+      const liveV = (sim.navalSystem?.vessels || []).find((v) => v && v.id === e.id);
+      if (liveV) e = liveV;
+    }
+    if (!e || e._sunk) return;
+  } else if (kind === "warband") {
+    if (sim && e?.id != null) {
+      const liveWb = sim.warfareSystem?.warbands?.get?.(e.id);
+      if (liveWb) e = liveWb;
+    }
+    if (!e || !e.active || e.state === "destroyed") return;
+    if (sim && Array.isArray(e.soldiers) && e.soldiers.length > 0) {
+      let sx = 0, sy = 0, cnt = 0;
+      for (let i = 0; i < e.soldiers.length; i++) {
+        const sid = e.soldiers[i];
+        const ag = sim._agentById?.(sid) || sim.agents?.find((a) => a && a.id === sid);
+        if (ag && ag.alive) {
+          sx += ag.x;
+          sy += ag.y;
+          cnt++;
+        }
+      }
+      if (cnt > 0) {
+        liveCoords = { x: sx / cnt, y: sy / cnt };
+      }
+    }
+  } else if (kind === "animal") {
+    if (sim && e?.id != null) {
+      const liveAn = (sim.animalSystem?.animals || []).find((a) => a && a.id === e.id);
+      if (liveAn) e = liveAn;
+    }
+    if (!e || e.alive === false) return;
+  } else if (kind === "train") {
+    if (sim && e?.id != null) {
+      const liveTr = (sim.infrastructureSystem?.railConvoys || []).find((c) => c && c.id === e.id);
+      if (liveTr) e = liveTr;
+    }
+    if (!e || e.state === "wrecked") return;
+  } else if (kind === "building" && e?.destroyed) {
+    return;
+  } else if (kind === "resource" && e?.destroyed) {
+    return;
+  }
+
+  if (liveCoords || (e && (e.x !== undefined || e.centroidX !== undefined))) {
+    const coords = liveCoords || r.getEntityRenderCoords(e);
     const elev = r.getInterpolatedElevation(coords.x, coords.y);
     const screen = r.worldToScreen(coords.x, coords.y, elev);
+    const ringColor =
+      kind === "warband"
+        ? "#ef4444"
+        : kind === "animal"
+          ? (e.species === "wolf" ? "#f97316" : "#34d399")
+          : kind === "train"
+            ? "#f59e0b"
+            : kind === "vessel"
+              ? "#22d3ee"
+              : kind === "settlement"
+                ? "#fbbf24"
+                : "#38bdf8";
+    const label =
+      e.name ||
+      (kind === "warband" ? `${e.settlementName || "Realm"} Warband` : null) ||
+      (kind === "animal" ? (e.species === "wolf" ? "Timber Wolf" : e.species === "boar" ? "Wild Boar" : "Forest Deer") : null);
+
     r.ctx.save();
-    r.ctx.strokeStyle = "#38bdf8";
+    r.ctx.strokeStyle = ringColor;
     r.ctx.lineWidth = 2;
     r.ctx.setLineDash([4, 4]);
     r.ctx.beginPath();
     r.ctx.arc(screen.x, screen.y, Math.max(16, r.camera.zoom * 1.4), 0, Math.PI * 2);
     r.ctx.stroke();
-    if (e.name) {
-      r.ctx.fillStyle = "#38bdf8";
+    if (label) {
+      r.ctx.fillStyle = ringColor;
       r.ctx.font = "bold 12px sans-serif";
       r.ctx.textAlign = "center";
-      r.ctx.fillText(e.name, screen.x, screen.y - 24);
+      r.ctx.fillText(label, screen.x, screen.y - 24);
     }
     r.ctx.restore();
   }

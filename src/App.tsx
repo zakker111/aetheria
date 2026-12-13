@@ -18,9 +18,13 @@ import { StartScreen, SavedWorldMeta } from './components/StartScreen';
 import { soundManager } from './systems/audio';
 import {
   buildAgentInspectPayload,
+  buildAnimalInspectPayload,
   buildBuildingInspectPayload,
   buildInspectedEntityPayload,
   buildSettlementInspectPayload,
+  buildTrainInspectPayload,
+  buildVesselInspectPayload,
+  buildWarbandInspectPayload,
   buildWorldHudSnapshot,
 } from './simulation/worldSnapshot';
 import {
@@ -44,10 +48,14 @@ import {
   InspectedEntityData,
   WorldConfig,
   MapOverlayMode,
+  CivilizationFocusTarget,
+  ScenarioMode,
 } from './types';
 
 import type { CivilizationModalTab } from './components/CivilizationModal';
-import { getAgeConfigById } from './systems/civilizationAgeSystem.js';
+import { EpochCelebrationBanner, type EpochCelebrationEvent } from './components/EpochCelebrationBanner';
+import { getAgeConfigById, WONDER_CATALOG } from './systems/civilizationAgeSystem.js';
+import { CURATED_SCENARIOS } from './simulation/modules/scenarios.js';
 
 const DEFAULT_WORLD_CONFIG: WorldConfig = {
   seedInput: '',
@@ -58,6 +66,7 @@ const DEFAULT_WORLD_CONFIG: WorldConfig = {
   startingSettlements: 3,
   startingEpoch: 1,
   disastersEnabled: true,
+  scenarioPreset: 'warring',
 };
 
 function resolveNumericSeed(seedInput: string): number {
@@ -79,6 +88,7 @@ function resolveNumericSeed(seedInput: string): number {
 
 const GuideModal = lazy(() => import('./components/GuideModal'));
 const CivilizationModal = lazy(() => import('./components/CivilizationModal'));
+const WorldSummaryModal = lazy(() => import('./components/WorldSummaryModal'));
 
 export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -89,6 +99,7 @@ export const App: React.FC = () => {
   const [simInstance, setSimInstance] = useState<any>(null);
   const [rendererInstance, setRendererInstance] = useState<any>(null);
   const [isMuted, setIsMuted] = useState(() => soundManager.isMuted());
+  const [ambientEnabled, setAmbientEnabled] = useState(() => soundManager.isAmbientEnabled());
   const [shakeEnabled, setShakeEnabled] = useState(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -114,8 +125,8 @@ export const App: React.FC = () => {
   const [savedMeta, setSavedMeta] = useState<SavedWorldMeta | null>(() => readLegacySavedWorldMetaSync());
 
   // Scenario - default to Tribal Warring Kingdoms (switchable via StartScreen or ControlsHeader)
-  const [scenario, setScenario] = useState<'modern_nuclear' | 'warring'>('warring');
-  const pendingScenarioRef = useRef<'modern_nuclear' | 'warring'>(scenario);
+  const [scenario, setScenario] = useState<ScenarioMode>('warring');
+  const pendingScenarioRef = useRef<ScenarioMode>(scenario);
   const [worldConfig, setWorldConfig] = useState<WorldConfig>(DEFAULT_WORLD_CONFIG);
   const pendingWorldConfigRef = useRef<WorldConfig>(DEFAULT_WORLD_CONFIG);
   const [worldNonce, setWorldNonce] = useState(0);
@@ -126,6 +137,10 @@ export const App: React.FC = () => {
   const [heightScaleLabel, setHeightScaleLabel] = useState('Heights: Normal');
   const [mapOverlayMode, setMapOverlayMode] = useState<MapOverlayMode>('standard');
   const [followAgentId, setFollowAgentId] = useState<number | null>(null);
+  const [followTarget, setFollowTarget] = useState<{
+    kind: 'agent' | 'vessel' | 'warband' | 'animal' | 'train';
+    id: string | number;
+  } | null>(null);
 
   const [societiesOpen, setSocietiesOpen] = useState(true);
   const [diplomacyOpen, setDiplomacyOpen] = useState(true);
@@ -134,9 +149,15 @@ export const App: React.FC = () => {
   const diplomacyOpenRef = useRef(diplomacyOpen);
   const [civilizationOpen, setCivilizationOpen] = useState(false);
   const [civilizationRequestedTab, setCivilizationRequestedTab] = useState<CivilizationModalTab | null>(null);
+  const [civilizationFocus, setCivilizationFocus] = useState<CivilizationFocusTarget | null>(null);
   const civilizationOpenRef = useRef(civilizationOpen);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpOpenRef = useRef(helpOpen);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const summaryOpenRef = useRef(summaryOpen);
+  const [celebrationQueue, setCelebrationQueue] = useState<EpochCelebrationEvent[]>([]);
+  const highestBannerEraRef = useRef<number>(1);
+  const spaceSummaryShownRef = useRef<boolean>(false);
 
   const [notification, setNotification] = useState<string | null>(null);
   const [chronicleEvents, setChronicleEvents] = useState<string[]>([
@@ -144,6 +165,10 @@ export const App: React.FC = () => {
   ]);
   const [inspectedEntity, setInspectedEntity] = useState<InspectedEntityData | null>(null);
   const inspectedEntityRef = useRef(inspectedEntity);
+  const [inspectorNav, setInspectorNav] = useState<{ past: InspectedEntityData[]; future: InspectedEntityData[] }>({
+    past: [],
+    future: [],
+  });
 
   useEffect(() => {
     gameScreenRef.current = gameScreen;
@@ -151,8 +176,9 @@ export const App: React.FC = () => {
     diplomacyOpenRef.current = diplomacyOpen;
     civilizationOpenRef.current = civilizationOpen;
     helpOpenRef.current = helpOpen;
+    summaryOpenRef.current = summaryOpen;
     inspectedEntityRef.current = inspectedEntity;
-  }, [gameScreen, societiesOpen, diplomacyOpen, civilizationOpen, helpOpen, inspectedEntity]);
+  }, [gameScreen, societiesOpen, diplomacyOpen, civilizationOpen, helpOpen, summaryOpen, inspectedEntity]);
 
   // Subscribed typed world telemetry slices (published via worldUiStore)
   const timeState = useWorldHudSelector(
@@ -279,6 +305,7 @@ export const App: React.FC = () => {
       };
 
       const handlePlundered = (e: any) => {
+        if (e.mode === 'capture') return;
         addChronicleEntry(`🔥 ${e.attackerName} sacked ${e.defenderName} and plundered stockpiles!`);
         showNotification(`🔥 ${e.attackerName} sacked ${e.defenderName}!`);
         if (gameScreenRef.current === 'playing') {
@@ -287,11 +314,55 @@ export const App: React.FC = () => {
         }
       };
 
+      const handleSettlementAnnexed = (e: any) => {
+        addChronicleEntry(`🏛️ ${e.victorName} captured ${e.defeatedName} intact!`);
+        showNotification(`🏛️ ${e.victorName} captured ${e.defeatedName}!`);
+        if (gameScreenRef.current === 'playing') {
+          soundManager.playPeaceBell();
+        }
+      };
+
       const handleAgeAdvanced = (e: any) => {
         addChronicleEntry(`🌟 Age Advancement: ${e.settlementName} stepped into the ${e.age}!`);
         showNotification(`🌟 ${e.settlementName} advanced to ${e.icon || ''} ${e.age}!`);
         if (gameScreenRef.current === 'playing') {
           soundManager.playEraDawn();
+        }
+        const eraId = Number(e.ageId || 1);
+        const isWorldFirst = eraId >= 2 && eraId > highestBannerEraRef.current;
+        if (isWorldFirst || eraId >= 10) {
+          if (eraId > highestBannerEraRef.current) {
+            highestBannerEraRef.current = eraId;
+          }
+          const s = targetSim.settlementSystem?.settlements?.get?.(e.settlementId);
+          const cfg = getAgeConfigById(eraId);
+          const tickVal = Number(e.tick ?? targetSim.clock?.tick ?? 0);
+          setCelebrationQueue((prev) => [
+            ...prev.slice(-4),
+            {
+              id: `epoch_${eraId}_${e.settlementId}_${tickVal}`,
+              kind: 'epoch',
+              title: `${e.settlementName} entered ${e.age}`,
+              subtitle:
+                eraId >= 10
+                  ? 'Orbital & Space Age reached across the realm. Humanity steps beyond the horizon.'
+                  : cfg?.description || `A world-first breakthrough into Epoch ${eraId}.`,
+              kicker: eraId >= 10 ? 'Final Epoch Reached' : `World-First Epoch ${eraId}`,
+              icon: e.icon || cfg?.icon || '🌟',
+              accentColor: cfg?.color || '#fbbf24',
+              settlementId: e.settlementId,
+              settlementName: e.settlementName,
+              x: s?.center?.x ?? null,
+              y: s?.center?.y ?? null,
+              eraId,
+              year: Math.floor(tickVal / 400) + 1,
+              isSpaceAge: eraId >= 10,
+            },
+          ]);
+          if (eraId >= 10 && !spaceSummaryShownRef.current && gameScreenRef.current === 'playing') {
+            spaceSummaryShownRef.current = true;
+            setSummaryOpen(true);
+          }
         }
       };
 
@@ -448,6 +519,27 @@ export const App: React.FC = () => {
         if (gameScreenRef.current === 'playing') {
           soundManager.playEraDawn();
         }
+        const s = targetSim.settlementSystem?.settlements?.get?.(e.settlementId);
+        const wonderDef = e.wonderKey ? (WONDER_CATALOG as any)[e.wonderKey] : null;
+        const tickVal = Number(e.tick ?? targetSim.clock?.tick ?? 0);
+        setCelebrationQueue((prev) => [
+          ...prev.slice(-4),
+          {
+            id: `wonder_${e.wonderKey || e.wonderName}_${e.settlementId}_${tickVal}`,
+            kind: 'wonder',
+            title: `${e.wonderName} Completed`,
+            subtitle: `${e.settlementName} finished all construction stages of this Great Wonder.`,
+            kicker: 'Great Wonder Completed',
+            icon: wonderDef?.icon || '🏛️',
+            accentColor: '#fbbf24',
+            settlementId: e.settlementId,
+            settlementName: e.settlementName,
+            x: s?.center?.x ?? null,
+            y: s?.center?.y ?? null,
+            year: Math.floor(tickVal / 400) + 1,
+            buffLabel: e.buffLabel,
+          },
+        ]);
       };
 
       const handleFortificationsBuilt = (e: any) => {
@@ -610,6 +702,7 @@ export const App: React.FC = () => {
         ['DIPLOMATIC_EVENT', handleDiplomatic],
         ['WARBAND_MOBILIZED', handleWarband],
         ['SETTLEMENT_PLUNDERED', handlePlundered],
+        ['SETTLEMENT_ANNEXED', handleSettlementAnnexed],
         ['CIVILIZATION_AGE_ADVANCED', handleAgeAdvanced],
         ['MONUMENT_SURVEYED', handleMonumentSurveyed],
         ['WEATHER_CHANGED', handleWeatherChanged],
@@ -673,6 +766,10 @@ export const App: React.FC = () => {
   }, [gameScreen]);
 
   useEffect(() => {
+    document.body.dataset.modalOpen = civilizationOpen || helpOpen || summaryOpen ? 'true' : 'false';
+  }, [civilizationOpen, helpOpen, summaryOpen]);
+
+  useEffect(() => {
     let active = true;
     void readSavedWorldMetaFromStorage().then((meta) => {
       if (active && meta) setSavedMeta(meta);
@@ -681,6 +778,16 @@ export const App: React.FC = () => {
       active = false;
     };
   }, []);
+
+  const activeCelebration = celebrationQueue[0] ?? null;
+  const activeCelebrationId = activeCelebration?.id ?? null;
+  useEffect(() => {
+    if (!activeCelebrationId) return;
+    const timer = setTimeout(() => {
+      setCelebrationQueue((prev) => prev.slice(1));
+    }, 7000);
+    return () => clearTimeout(timer);
+  }, [activeCelebrationId]);
 
   // Initialize simulation and renderer
   useEffect(() => {
@@ -714,12 +821,15 @@ export const App: React.FC = () => {
     if (gameScreenRef.current === 'playing') {
       const epochNum = activeScenario === 'modern_nuclear' ? 8 : (activeCfg.startingEpoch ?? 1);
       const epochMeta = getAgeConfigById(epochNum);
+      const curatedMeta = CURATED_SCENARIOS.find((s) => s.id === activeScenario);
       scenarioToastTimerRef.current = setTimeout(() => {
         scenarioToastTimerRef.current = null;
         showNotification(
           activeScenario === 'modern_nuclear'
             ? '☢️ Epoch 8: Atomic Total War — Armies & atomic arsenals mobilized!'
-            : `${epochMeta.icon} Epoch ${epochMeta.id}: ${epochMeta.name} — Civilizations awakened!`
+            : curatedMeta && curatedMeta.id !== 'warring'
+              ? `${curatedMeta.icon} ${curatedMeta.name} (${epochMeta.name}) — Civilizations awakened!`
+              : `${epochMeta.icon} Epoch ${epochMeta.id}: ${epochMeta.name} — Civilizations awakened!`
         );
       }, 350);
     }
@@ -741,6 +851,11 @@ export const App: React.FC = () => {
     }
 
     // Reset React HUD state and store cleanly for fresh world initialization
+    const initEpoch = activeScenario === 'modern_nuclear' ? 8 : (activeCfg.startingEpoch ?? 1);
+    highestBannerEraRef.current = initEpoch;
+    spaceSummaryShownRef.current = initEpoch >= 10;
+    setCelebrationQueue([]);
+    setSummaryOpen(false);
     setCurrentTool('inspect');
     setChronicleEvents([
       `World awakened with ${activeCfg.width}×${activeCfg.height} ${activeCfg.terrainProfile} terrain (Seed: ${resolvedSeedLabel}).`,
@@ -758,19 +873,42 @@ export const App: React.FC = () => {
     // Typed UI store subscriptions (replacing window.dispatchEvent channels)
     const unsubInspect = subscribeEntityInspect((detail) => {
       const activeSim = simRef.current || sim;
+      let resolved: InspectedEntityData | null = detail;
       if (detail?.kind === 'agent' && detail.entity?.id != null) {
-        setInspectedEntity(buildAgentInspectPayload(activeSim, detail.entity.id, detail.entity) || detail);
+        resolved = buildAgentInspectPayload(activeSim, detail.entity.id, detail.entity) || detail;
       } else if (detail?.kind === 'settlement' && detail.entity?.id != null) {
         const s = activeSim.settlementSystem?.settlements.get(detail.entity.id) || detail.entity;
-        setInspectedEntity(buildSettlementInspectPayload(activeSim, s));
+        resolved = buildSettlementInspectPayload(activeSim, s);
       } else if (detail?.kind === 'building' && detail.entity) {
-        setInspectedEntity(buildBuildingInspectPayload(activeSim, detail.entity));
-      } else {
-        setInspectedEntity(detail);
+        resolved = buildBuildingInspectPayload(activeSim, detail.entity);
+      } else if (detail?.kind === 'vessel' && detail.entity) {
+        resolved = buildVesselInspectPayload(activeSim, detail.entity) || detail;
+      } else if (detail?.kind === 'warband' && detail.entity) {
+        resolved = buildWarbandInspectPayload(activeSim, detail.entity) || detail;
+      } else if (detail?.kind === 'animal' && detail.entity) {
+        resolved = buildAnimalInspectPayload(activeSim, detail.entity) || detail;
+      } else if (detail?.kind === 'train' && detail.entity) {
+        resolved = buildTrainInspectPayload(activeSim, detail.entity) || detail;
       }
-      if (detail) {
-        setMobilePanelsOpen(true);
+      if (!resolved) {
+        setInspectedEntity(null);
+        setInspectorNav({ past: [], future: [] });
+        return;
       }
+      const current = inspectedEntityRef.current;
+      const sameTarget =
+        current &&
+        current.kind === resolved.kind &&
+        current.entity?.id != null &&
+        current.entity.id === resolved.entity?.id;
+      if (current && !sameTarget) {
+        setInspectorNav((nav) => ({
+          past: [...nav.past.slice(-14), current],
+          future: [],
+        }));
+      }
+      setInspectedEntity(resolved);
+      setMobilePanelsOpen(true);
     });
 
     const unsubNotifications = subscribeNotifications((msg) => {
@@ -828,8 +966,14 @@ export const App: React.FC = () => {
         publishWorldHudSnapshot(snap);
 
         if (rendererRef.current) {
-          const rFollow = rendererRef.current.followAgentId ?? null;
-          setFollowAgentId((prev) => (prev === rFollow ? prev : rFollow));
+          const rFollow = rendererRef.current.followTarget ?? (rendererRef.current.followAgentId != null ? { kind: 'agent' as const, id: rendererRef.current.followAgentId } : null);
+          const rFollowAgentId = rFollow?.kind === 'agent' ? (rFollow.id as number) : null;
+          setFollowAgentId((prev) => (prev === rFollowAgentId ? prev : rFollowAgentId));
+          setFollowTarget((prev) => {
+            if (!prev && !rFollow) return prev;
+            if (prev && rFollow && prev.kind === rFollow.kind && prev.id === rFollow.id) return prev;
+            return rFollow;
+          });
         }
 
         if (inspectedEntityRef.current !== null) {
@@ -837,6 +981,27 @@ export const App: React.FC = () => {
             currentInspect ? buildInspectedEntityPayload(activeSim, currentInspect) : currentInspect
           );
         }
+
+        const settlementsMap = activeSim.settlementSystem?.settlements;
+        let eraSum = 0;
+        let eraCnt = 0;
+        if (settlementsMap && activeSim.civilizationAgeSystem) {
+          for (const st of settlementsMap.values()) {
+            const stEra = activeSim.civilizationAgeSystem.getSettlementAge?.(st.id)?.ageId;
+            if (stEra) {
+              eraSum += stEra;
+              eraCnt++;
+            }
+          }
+        }
+        soundManager.updateAmbientState({
+          isPlaying: true,
+          isPaused: currentSpeed <= 0,
+          hasWar: (snap.wars?.length || 0) > 0,
+          totalPop: snap.agentCount || 0,
+          avgEra: eraCnt > 0 ? eraSum / eraCnt : 1,
+          zoom: rendererRef.current?.camera?.zoom ?? 14,
+        });
 
         lastUiUpdate = currentTime;
       }
@@ -982,27 +1147,40 @@ export const App: React.FC = () => {
       if (e.key === 'Escape') {
         setCivilizationOpen(false);
         setHelpOpen(false);
+        setSummaryOpen(false);
         return;
       }
       if (e.key === 'c' || e.key === 'C') {
-        if (!helpOpenRef.current) {
+        if (!helpOpenRef.current && !summaryOpenRef.current) {
           setCivilizationOpen((prev) => !prev);
         }
         return;
       }
-      if (civilizationOpenRef.current || helpOpenRef.current) {
+      if (civilizationOpenRef.current || helpOpenRef.current || summaryOpenRef.current) {
+        if (
+          e.code === 'Space' &&
+          !(document.activeElement as HTMLElement | null)?.closest?.('[role="dialog"]')
+        ) {
+          e.preventDefault();
+        }
         return;
       }
 
       if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePause();
-      } else if (e.key === '[' || e.key === '-') {
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+      } else if (e.key === '+' || e.key === '=') {
+        rendererRef.current?.zoomBy?.(1.18);
+      } else if (e.key === '-' || e.key === '_') {
+        rendererRef.current?.zoomBy?.(0.85);
+      } else if (e.key === '[') {
         const steps = [0, 0.5, 1, 2, 4, 8];
         const curr = simRef.current?.clock?.speed ?? 1;
         const idx = Math.max(0, steps.findIndex((v) => Math.abs(v - curr) < 0.01));
         if (idx > 0) handleSetSpeed(steps[idx - 1]);
-      } else if (e.key === ']' || e.key === '=') {
+      } else if (e.key === ']') {
         const steps = [0, 0.5, 1, 2, 4, 8];
         const curr = simRef.current?.clock?.speed ?? 1;
         const idx = steps.findIndex((v) => Math.abs(v - curr) < 0.01);
@@ -1045,50 +1223,199 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const focusInspectorTarget = useCallback((target: InspectedEntityData, pushHistory = true) => {
+    const current = inspectedEntityRef.current;
+    const sameTarget =
+      current &&
+      current.kind === target.kind &&
+      current.entity?.id != null &&
+      current.entity.id === target.entity?.id;
+    if (pushHistory && current && !sameTarget) {
+      setInspectorNav((nav) => ({
+        past: [...nav.past.slice(-14), current],
+        future: [],
+      }));
+    }
+    setInspectedEntity(target);
+    setMobilePanelsOpen(true);
+
+    if (rendererRef.current) {
+      const ent = target.entity;
+      if (target.kind === 'agent') {
+        const isLive = Boolean(ent && ent.alive && typeof ent.x === 'number' && typeof ent.y === 'number');
+        rendererRef.current.selectedEntity = isLive ? target : null;
+        if (isLive) {
+          rendererRef.current.centerOn(ent.x, ent.y, Math.max(rendererRef.current.camera.zoom, 15));
+        }
+      } else if (target.kind === 'settlement') {
+        rendererRef.current.selectedEntity = target;
+        if (ent?.center) {
+          rendererRef.current.centerOn(ent.center.x, ent.center.y, 14);
+        }
+      } else if (target.kind === 'building') {
+        rendererRef.current.selectedEntity = target;
+        if (typeof ent?.x === 'number' && typeof ent?.y === 'number') {
+          rendererRef.current.centerOn(ent.x, ent.y, Math.max(rendererRef.current.camera.zoom, 16));
+        }
+      } else if (target.kind === 'vessel' || target.kind === 'warband' || target.kind === 'animal' || target.kind === 'train') {
+        rendererRef.current.selectedEntity = target;
+        const tx = ent?.x ?? ent?.centroidX;
+        const ty = ent?.y ?? ent?.centroidY;
+        if (typeof tx === 'number' && typeof ty === 'number') {
+          rendererRef.current.centerOn(tx, ty, Math.max(rendererRef.current.camera.zoom, 15));
+        }
+      } else {
+        rendererRef.current.selectedEntity = target;
+      }
+    }
+  }, []);
+
+  const handleInspectorBack = useCallback(() => {
+    setInspectorNav((nav) => {
+      if (nav.past.length === 0) return nav;
+      const prevTarget = nav.past[nav.past.length - 1];
+      const nextPast = nav.past.slice(0, -1);
+      const current = inspectedEntityRef.current;
+      const activeSim = simRef.current;
+      const refreshed = activeSim ? buildInspectedEntityPayload(activeSim, prevTarget) || prevTarget : prevTarget;
+      focusInspectorTarget(refreshed, false);
+      return {
+        past: nextPast,
+        future: current ? [current, ...nav.future.slice(0, 14)] : nav.future,
+      };
+    });
+  }, [focusInspectorTarget]);
+
+  const handleInspectorForward = useCallback(() => {
+    setInspectorNav((nav) => {
+      if (nav.future.length === 0) return nav;
+      const nextTarget = nav.future[0];
+      const nextFuture = nav.future.slice(1);
+      const current = inspectedEntityRef.current;
+      const activeSim = simRef.current;
+      const refreshed = activeSim ? buildInspectedEntityPayload(activeSim, nextTarget) || nextTarget : nextTarget;
+      focusInspectorTarget(refreshed, false);
+      return {
+        past: current ? [...nav.past.slice(-14), current] : nav.past,
+        future: nextFuture,
+      };
+    });
+  }, [focusInspectorTarget]);
+
   const handleSelectSettlement = (s: SettlementSummary) => {
     if (!rendererRef.current || !simRef.current) return;
-    rendererRef.current.centerOn(s.center.x, s.center.y, 14);
-
     const fullSettlement = simRef.current.settlementSystem?.settlements.get(s.id);
     if (fullSettlement) {
       const target = buildSettlementInspectPayload(simRef.current, fullSettlement);
-      rendererRef.current.selectedEntity = target;
-      setInspectedEntity(target);
-      setMobilePanelsOpen(true);
+      focusInspectorTarget(target, true);
+    } else {
+      rendererRef.current.centerOn(s.center.x, s.center.y, 14);
     }
     showNotification(`View centered on ${s.name}`);
   };
 
-  const handleFollowAgent = useCallback((agentId: number | null) => {
-    if (!rendererRef.current) return;
-    const nextId = rendererRef.current.followAgentId === agentId ? null : agentId;
-    rendererRef.current.followAgentId = nextId;
-    setFollowAgentId(nextId);
-    if (nextId != null && simRef.current) {
-      const ag = simRef.current._agentById?.(nextId) || simRef.current.agents?.find((a: any) => a.id === nextId);
+  const handleSelectSettlementById = useCallback((settlementId: number) => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const fullSettlement = sim.settlementSystem?.settlements?.get?.(settlementId);
+    if (fullSettlement) {
+      const target = buildSettlementInspectPayload(sim, fullSettlement);
+      focusInspectorTarget(target, true);
+      setCivilizationOpen(false);
+      showNotification(`View centered on ${fullSettlement.name}`);
+      return;
+    }
+    const fallen = Array.isArray(sim.fallenSettlements)
+      ? sim.fallenSettlements.find((fs: any) => fs && fs.id === settlementId)
+      : null;
+    if (fallen && fallen.center && rendererRef.current) {
+      rendererRef.current.centerOn(fallen.center.x, fallen.center.y, 14);
+      setCivilizationOpen(false);
+      showNotification(`Centered on ruins of ${fallen.name}`);
+    }
+  }, [focusInspectorTarget, showNotification]);
+
+  const handleOpenCivilizationFocus = useCallback((focus: CivilizationFocusTarget) => {
+    setCivilizationFocus(focus);
+    setCivilizationRequestedTab(focus.tab);
+    setCivilizationOpen(true);
+  }, []);
+
+  const handleFollowEntity = useCallback((
+    kind: 'agent' | 'vessel' | 'warband' | 'animal' | 'train',
+    id: string | number | null
+  ) => {
+    if (!rendererRef.current || id == null) return;
+    const current = rendererRef.current.followTarget || (rendererRef.current.followAgentId != null ? { kind: 'agent', id: rendererRef.current.followAgentId } : null);
+    const alreadyFollowing = Boolean(current && current.kind === kind && current.id === id);
+    if (alreadyFollowing) {
+      rendererRef.current.setFollowTarget?.(null);
+      setFollowAgentId(null);
+      setFollowTarget(null);
+      return;
+    }
+    const nextTarget = { kind, id };
+    rendererRef.current.setFollowTarget?.(nextTarget);
+    setFollowTarget(nextTarget);
+    setFollowAgentId(kind === 'agent' ? (id as number) : null);
+
+    const sim = simRef.current;
+    if (!sim) return;
+    if (kind === 'agent') {
+      const ag = sim._agentById?.(id) || sim.agents?.find((a: any) => a.id === id);
       if (ag && ag.alive) {
         rendererRef.current.centerOn(ag.x, ag.y, Math.max(rendererRef.current.camera.zoom, 16), false, true);
         showNotification(`Following ${ag.name}`);
       }
+    } else if (kind === 'vessel') {
+      const v = (sim.navalSystem?.vessels || []).find((item: any) => item && item.id === id && !item._sunk);
+      if (v) {
+        rendererRef.current.centerOn(v.x, v.y, Math.max(rendererRef.current.camera.zoom, 15), false, true);
+        showNotification(`Following ${v.name || v.vesselClass || 'Vessel'}`);
+      }
+    } else if (kind === 'warband') {
+      const wb = sim.warfareSystem?.warbands?.get?.(id);
+      if (wb && wb.active) {
+        const payload = buildWarbandInspectPayload(sim, wb);
+        const wx = payload?.entity?.x ?? wb.x;
+        const wy = payload?.entity?.y ?? wb.y;
+        if (Number.isFinite(wx) && Number.isFinite(wy)) {
+          rendererRef.current.centerOn(wx, wy, Math.max(rendererRef.current.camera.zoom, 15), false, true);
+          showNotification(`Following ${payload?.entity?.name || 'Warband'}`);
+        }
+      }
+    } else if (kind === 'animal') {
+      const an = (sim.animalSystem?.animals || []).find((item: any) => item && item.id === id && item.alive !== false);
+      if (an) {
+        rendererRef.current.centerOn(an.x, an.y, Math.max(rendererRef.current.camera.zoom, 16), false, true);
+        showNotification(`Following ${an.species === 'wolf' ? 'Timber Wolf' : an.species === 'boar' ? 'Wild Boar' : 'Forest Deer'}`);
+      }
+    } else if (kind === 'train') {
+      const tr = (sim.infrastructureSystem?.railConvoys || []).find((item: any) => item && item.id === id && item.state !== 'wrecked');
+      if (tr) {
+        rendererRef.current.centerOn(tr.x, tr.y, Math.max(rendererRef.current.camera.zoom, 15), false, true);
+        showNotification(`Following ${tr.name || 'Freight Train'}`);
+      }
     }
   }, [showNotification]);
+
+  const handleFollowAgent = useCallback((agentId: number | null) => {
+    if (agentId == null) {
+      rendererRef.current?.setFollowTarget?.(null);
+      setFollowAgentId(null);
+      setFollowTarget(null);
+      return;
+    }
+    handleFollowEntity('agent', agentId);
+  }, [handleFollowEntity]);
 
   const handleSelectAgentById = useCallback((agentId: number) => {
     const sim = simRef.current;
     if (!sim) return;
     const target = buildAgentInspectPayload(sim, agentId);
     if (!target) return;
-    setInspectedEntity(target);
-    setMobilePanelsOpen(true);
-    if (rendererRef.current) {
-      const live = target.entity;
-      const isLive = Boolean(live && live.alive && typeof live.x === 'number' && typeof live.y === 'number');
-      rendererRef.current.selectedEntity = isLive ? target : null;
-      if (isLive) {
-        rendererRef.current.centerOn(live.x, live.y, Math.max(rendererRef.current.camera.zoom, 15));
-      }
-    }
-  }, []);
+    focusInspectorTarget(target, true);
+  }, [focusInspectorTarget]);
 
   const handleSelectBuildingById = useCallback((buildingId: number) => {
     const sim = simRef.current;
@@ -1096,13 +1423,8 @@ export const App: React.FC = () => {
     const b = sim.buildings.find((item: any) => item && item.id === buildingId);
     if (!b) return;
     const target = buildBuildingInspectPayload(sim, b);
-    setInspectedEntity(target);
-    setMobilePanelsOpen(true);
-    if (rendererRef.current) {
-      rendererRef.current.selectedEntity = target;
-      rendererRef.current.centerOn(b.x, b.y, Math.max(rendererRef.current.camera.zoom, 16));
-    }
-  }, []);
+    focusInspectorTarget(target, true);
+  }, [focusInspectorTarget]);
 
   const handleNextBattle = useCallback(() => {
     if (!rendererRef.current) return;
@@ -1272,6 +1594,12 @@ export const App: React.FC = () => {
     const next = soundManager.toggleMute();
     setIsMuted(next);
     showNotification(next ? '🔇 Sound muted' : '🔊 Sound enabled');
+  };
+
+  const handleToggleAmbient = () => {
+    const next = soundManager.toggleAmbient();
+    setAmbientEnabled(next);
+    showNotification(next ? '🎧 Ambient world soundscape enabled' : '🔇 Ambient audio muted');
   };
 
   const handleToggleShake = () => {
@@ -1492,7 +1820,7 @@ export const App: React.FC = () => {
       scenarioToastTimerRef.current = null;
     }
 
-    const loadedScenario = loaded._scenario === 'modern_nuclear' ? 'modern_nuclear' : 'warring';
+    const loadedScenario = (loaded._scenario || 'warring') as ScenarioMode;
     pendingScenarioRef.current = loadedScenario;
     setScenario(loadedScenario);
 
@@ -1525,9 +1853,19 @@ export const App: React.FC = () => {
       interactionRef.current.selectedEntity = null;
       interactionRef.current.setTool('inspect');
     }
+    let loadedMaxEra = 1;
+    for (const s of loaded.settlementSystem?.settlements?.values?.() || []) {
+      const eId = loaded.civilizationAgeSystem?.getSettlementAge?.(s.id)?.ageId || 1;
+      if (eId > loadedMaxEra) loadedMaxEra = eId;
+    }
+    highestBannerEraRef.current = loadedMaxEra;
+    spaceSummaryShownRef.current = loadedMaxEra >= 10;
+    setCelebrationQueue([]);
+    setSummaryOpen(false);
     setCurrentTool('inspect');
     setSimInstance(loaded);
     setInspectedEntity(null);
+    setInspectorNav({ past: [], future: [] });
     setFollowAgentId(null);
 
     const restoredHighlights = loaded.chronicleSystem?.getHighlights?.(15) || [];
@@ -1564,7 +1902,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handlePlayNewGame = (chosenScenario: 'warring' | 'modern_nuclear', chosenConfig?: WorldConfig) => {
+  const handlePlayNewGame = (chosenScenario: ScenarioMode, chosenConfig?: WorldConfig) => {
     if (typeof document !== 'undefined') {
       document.body.dataset.screen = 'playing';
     }
@@ -1577,9 +1915,13 @@ export const App: React.FC = () => {
     pendingScenarioRef.current = chosenScenario;
     setScenario(chosenScenario);
     setInspectedEntity(null);
+    setInspectorNav({ past: [], future: [] });
     setFollowAgentId(null);
     setCivilizationOpen(false);
+    setCivilizationFocus(null);
     setHelpOpen(false);
+    setSummaryOpen(false);
+    setCelebrationQueue([]);
     setWorldNonce((n) => n + 1);
   };
 
@@ -1588,11 +1930,14 @@ export const App: React.FC = () => {
   };
 
   const handleReturnToMenu = () => {
+    soundManager.stopAmbient();
     void readSavedWorldMetaFromStorage().then((meta) => {
       if (meta) setSavedMeta(meta);
     });
     setCivilizationOpen(false);
     setHelpOpen(false);
+    setSummaryOpen(false);
+    setCelebrationQueue([]);
     setGameScreen('title');
   };
 
@@ -1746,17 +2091,43 @@ export const App: React.FC = () => {
                   societiesOpen={societiesOpen}
                   diplomacyOpen={diplomacyOpen}
                   civilizationOpen={civilizationOpen}
+                  summaryOpen={summaryOpen}
+                  onOpenSummary={() => setSummaryOpen((prev) => !prev)}
                   isMuted={isMuted}
                   onToggleMute={handleToggleMute}
+                  ambientEnabled={ambientEnabled}
+                  onToggleAmbient={handleToggleAmbient}
                   shakeEnabled={shakeEnabled}
                   onToggleShake={handleToggleShake}
                   warsCount={wars.length}
                   treatiesCount={treaties.length}
                   scenario={scenario}
                   onChangeScenario={(nextScenario) => {
+                    const preset = CURATED_SCENARIOS.find((p: any) => p.id === nextScenario);
+                    if (preset) {
+                      const nextCfg: WorldConfig = {
+                        ...worldConfig,
+                        scenarioPreset: preset.id as any,
+                        terrainProfile: preset.worldConfig.terrainProfile as WorldConfig['terrainProfile'],
+                        resourceRichness: preset.worldConfig.resourceRichness as WorldConfig['resourceRichness'],
+                        startingSettlements: preset.worldConfig.startingSettlements,
+                        startingEpoch: preset.worldConfig.startingEpoch,
+                        disastersEnabled: preset.worldConfig.disastersEnabled,
+                      };
+                      pendingWorldConfigRef.current = nextCfg;
+                      setWorldConfig(nextCfg);
+                    } else if (nextScenario === 'modern_nuclear') {
+                      const nextCfg: WorldConfig = {
+                        ...worldConfig,
+                        startingEpoch: 8,
+                      };
+                      pendingWorldConfigRef.current = nextCfg;
+                      setWorldConfig(nextCfg);
+                    }
                     pendingScenarioRef.current = nextScenario;
                     setInspectedEntity(null);
                     setFollowAgentId(null);
+                    setFollowTarget(null);
                     setScenario(nextScenario);
                     setWorldNonce((n) => n + 1);
                   }}
@@ -1787,14 +2158,24 @@ export const App: React.FC = () => {
                   <div className="shrink-0">
                     <InspectorPanel
                       data={inspectedEntity}
-                      isFollowing={
-                        inspectedEntity.kind === 'agent' &&
-                        followAgentId != null &&
-                        followAgentId === inspectedEntity.entity?.id
-                      }
+                      isFollowing={Boolean(
+                        (followTarget &&
+                          followTarget.kind === inspectedEntity.kind &&
+                          followTarget.id === inspectedEntity.entity?.id) ||
+                          (inspectedEntity.kind === 'agent' &&
+                            followAgentId != null &&
+                            followAgentId === inspectedEntity.entity?.id)
+                      )}
+                      canGoBack={inspectorNav.past.length > 0}
+                      canGoForward={inspectorNav.future.length > 0}
+                      onBack={handleInspectorBack}
+                      onForward={handleInspectorForward}
                       onFollowAgent={handleFollowAgent}
+                      onFollowEntity={handleFollowEntity}
                       onSelectAgent={handleSelectAgentById}
+                      onSelectSettlement={handleSelectSettlementById}
                       onSelectBuilding={handleSelectBuildingById}
+                      onOpenCivilizationFocus={handleOpenCivilizationFocus}
                       onPanTo={handlePanTo}
                       onRallyWarband={handleRallyWarband}
                       onSpawnCitizens={handleSpawnSettlementCitizens}
@@ -1806,11 +2187,13 @@ export const App: React.FC = () => {
                       onRenameAgent={handleRenameAgent}
                       onClose={() => {
                         setInspectedEntity(null);
+                        setInspectorNav({ past: [], future: [] });
                         if (rendererRef.current) {
                           rendererRef.current.selectedEntity = null;
-                          rendererRef.current.followAgentId = null;
+                          rendererRef.current.setFollowTarget?.(null);
                         }
                         setFollowAgentId(null);
+                        setFollowTarget(null);
                       }}
                     />
                   </div>
@@ -1888,12 +2271,24 @@ export const App: React.FC = () => {
                 onClose={() => {
                   setCivilizationOpen(false);
                   setCivilizationRequestedTab(null);
+                  setCivilizationFocus(null);
                 }}
                 simulation={simInstance}
                 requestedTab={civilizationRequestedTab}
-                onSelectAgent={handleSelectAgentById}
-                onSelectBuilding={handleSelectBuildingById}
-                onFollowAgent={handleFollowAgent}
+                focusTarget={civilizationFocus}
+                onSelectAgent={(id) => {
+                  handleSelectAgentById(id);
+                  setCivilizationOpen(false);
+                }}
+                onSelectSettlement={handleSelectSettlementById}
+                onSelectBuilding={(buildingId) => {
+                  handleSelectBuildingById(buildingId);
+                  setCivilizationOpen(false);
+                }}
+                onFollowAgent={(id) => {
+                  handleFollowAgent(id);
+                  setCivilizationOpen(false);
+                }}
                 onImposeSanctions={handleImposeSanctions}
                 onIssueUltimatum={handleIssueUltimatum}
                 onLaunchNuke={handleLaunchNuke}
@@ -1912,7 +2307,41 @@ export const App: React.FC = () => {
                 onPanTo={handlePanTo}
               />
             )}
+            {summaryOpen && (
+              <WorldSummaryModal
+                isOpen={summaryOpen}
+                simulation={simInstance}
+                onClose={() => setSummaryOpen(false)}
+                onOpenChancellery={(tab) => {
+                  setSummaryOpen(false);
+                  setCivilizationRequestedTab(tab);
+                  setCivilizationOpen(true);
+                }}
+                onSelectSettlement={handleSelectSettlementById}
+                onSelectAgent={handleSelectAgentById}
+                onExportChronicle={handleExportChronicle}
+                onReturnToMenu={handleReturnToMenu}
+              />
+            )}
           </Suspense>
+
+          <EpochCelebrationBanner
+            event={activeCelebration}
+            queueCount={Math.max(0, celebrationQueue.length - 1)}
+            onLocate={(x, y, settlementId) => {
+              if (settlementId != null) {
+                handleSelectSettlementById(settlementId);
+              } else {
+                handlePanTo(x, y);
+              }
+            }}
+            onOpenChancellery={(tab) => {
+              setCivilizationRequestedTab(tab);
+              setCivilizationOpen(true);
+            }}
+            onOpenWorldSummary={() => setSummaryOpen(true)}
+            onDismiss={() => setCelebrationQueue((prev) => prev.slice(1))}
+          />
 
           {/* Spatial Map Hover Tooltip */}
           <MapHoverTooltip />

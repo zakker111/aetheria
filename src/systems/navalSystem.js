@@ -118,6 +118,23 @@ export class NavalSystem {
       bargesIntercepted: 0,
       raidsIntercepted: 0
     };
+    this._bfsStamp = null;
+    this._bfsParent = null;
+    this._bfsQueue = null;
+    this._bfsToken = 0;
+  }
+
+  _ensureBfsBuffers(size) {
+    if (!this._bfsStamp || this._bfsStamp.length < size) {
+      this._bfsStamp = new Int32Array(size);
+      this._bfsParent = new Int32Array(size);
+    }
+    this._bfsToken = (this._bfsToken + 1) | 0;
+    if (this._bfsToken <= 0) {
+      this._bfsStamp.fill(0);
+      this._bfsToken = 1;
+    }
+    return this._bfsToken;
   }
 
   /**
@@ -227,18 +244,75 @@ export class NavalSystem {
   }
 
   /**
-   * True if a trade route between s1 and s2 can operate via river/coastal barge.
+   * True if a connected water path exists between two water coordinates.
+   */
+  hasWaterPath(wx1, wy1, wx2, wy2, maxExpand = 1400) {
+    const world = this.sim?.world;
+    if (!world) return false;
+    const W = world.width;
+    const H = world.height;
+    const startX = Math.max(0, Math.min(W - 1, Math.floor(wx1)));
+    const startY = Math.max(0, Math.min(H - 1, Math.floor(wy1)));
+    const goalX = Math.max(0, Math.min(W - 1, Math.floor(wx2)));
+    const goalY = Math.max(0, Math.min(H - 1, Math.floor(wy2)));
+
+    if (!this.isWaterTile(startX, startY) || !this.isWaterTile(goalX, goalY)) return false;
+    if ((goalX - startX) * (goalX - startX) + (goalY - startY) * (goalY - startY) <= 6.25) return true;
+
+    const size = W * H;
+    const token = this._ensureBfsBuffers(size);
+    const stamp = this._bfsStamp;
+    const qCap = Math.min(size, maxExpand * 8 + 64);
+    if (!this._bfsQueue || this._bfsQueue.length < qCap) {
+      this._bfsQueue = new Int32Array(Math.max(size, qCap));
+    }
+    const queue = this._bfsQueue;
+
+    const startKey = startY * W + startX;
+    stamp[startKey] = token;
+    queue[0] = startKey;
+    let qLen = 1;
+    let expanded = 0;
+
+    for (let head = 0; head < qLen && expanded < maxExpand; head++) {
+      const cKey = queue[head];
+      const cx = cKey % W;
+      const cy = (cKey / W) | 0;
+      expanded++;
+      if ((goalX - cx) * (goalX - cx) + (goalY - cy) * (goalY - cy) <= 6.25) {
+        return true;
+      }
+      for (let d = 0; d < WATER_DIRS.length; d++) {
+        const nx = cx + WATER_DIRS[d][0];
+        const ny = cy + WATER_DIRS[d][1];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const nKey = ny * W + nx;
+        if (stamp[nKey] === token) continue;
+        if (!this.isWaterTile(nx, ny)) continue;
+        stamp[nKey] = token;
+        queue[qLen++] = nKey;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * True if a trade route between s1 and s2 can operate via connected river/coastal barge.
    */
   routeUsesWater(s1, s2) {
     if (!s1?.center || !s2?.center) return false;
     const buildings = this.sim.buildings || [];
-    const s1HasDock = buildings.some(b => b.settlementId === s1.id && b.buildingType === BUILDING_TYPES.DOCK && !b.isRuined);
-    const s2HasDock = buildings.some(b => b.settlementId === s2.id && b.buildingType === BUILDING_TYPES.DOCK && !b.isRuined);
+    const dock1 = buildings.find(b => b.settlementId === s1.id && b.buildingType === BUILDING_TYPES.DOCK && !b.isRuined);
+    const dock2 = buildings.find(b => b.settlementId === s2.id && b.buildingType === BUILDING_TYPES.DOCK && !b.isRuined);
 
-    const w1 = this.findNearestWaterTile(s1.center.x, s1.center.y, 14);
-    const w2 = this.findNearestWaterTile(s2.center.x, s2.center.y, 14);
+    const w1 = this.findNearestWaterTile(dock1?.x ?? s1.center.x, dock1?.y ?? s1.center.y, 14);
+    const w2 = this.findNearestWaterTile(dock2?.x ?? s2.center.x, dock2?.y ?? s2.center.y, 14);
     if (!w1 || !w2) return false;
-    if (s1HasDock && s2HasDock) return true;
+
+    // Must actually share a connected waterway (prevents barges stranded on isolated lakes)
+    if (!this.hasWaterPath(w1.x, w1.y, w2.x, w2.y, 1400)) return false;
+
+    if (dock1 && dock2) return true;
 
     // Check if the direct line crosses unbridged water tiles
     const steps = Math.max(4, Math.ceil(Math.hypot(s2.center.x - s1.center.x, s2.center.y - s1.center.y)));
@@ -251,14 +325,14 @@ export class NavalSystem {
         if (waterHits >= 1) return true;
       }
     }
-    return Boolean(s1HasDock || s2HasDock);
+    return Boolean(dock1 || dock2);
   }
 
   /**
    * Bounded deterministic BFS over water tiles from (sx, sy) toward (tx, ty).
    * Returns next waypoint { x, y } on water, or null if disconnected.
    */
-  findNextWaterStep(sx, sy, tx, ty, maxExpand = 220) {
+  findNextWaterStep(sx, sy, tx, ty, maxExpand = 500) {
     const world = this.sim?.world;
     if (!world) return null;
     const W = world.width;
@@ -270,24 +344,34 @@ export class NavalSystem {
 
     if (startX === goalX && startY === goalY) return { x: goalX + 0.5, y: goalY + 0.5 };
 
-    const visited = new Set();
-    const parent = new Map();
-    const queue = [];
+    const size = W * H;
+    const token = this._ensureBfsBuffers(size);
+    const stamp = this._bfsStamp;
+    const parent = this._bfsParent;
+    const qCap = Math.min(size, maxExpand * 8 + 64);
+    if (!this._bfsQueue || this._bfsQueue.length < qCap) {
+      this._bfsQueue = new Int32Array(Math.max(size, qCap));
+    }
+    const queue = this._bfsQueue;
 
     const startKey = startY * W + startX;
-    visited.add(startKey);
-    queue.push([startX, startY]);
+    stamp[startKey] = token;
+    parent[startKey] = -1;
+    queue[0] = startKey;
+    let qLen = 1;
 
-    let bestNode = null;
-    let bestDistSq = Math.pow(goalX - startX, 2) + Math.pow(goalY - startY, 2);
+    let bestNode = -1;
+    let bestDistSq = (goalX - startX) * (goalX - startX) + (goalY - startY) * (goalY - startY);
     let expanded = 0;
 
-    for (let head = 0; head < queue.length && expanded < maxExpand; head++) {
-      const [cx, cy] = queue[head];
+    for (let head = 0; head < qLen && expanded < maxExpand; head++) {
+      const cKey = queue[head];
+      const cx = cKey % W;
+      const cy = (cKey / W) | 0;
       expanded++;
 
       if (cx === goalX && cy === goalY) {
-        bestNode = cx * 1 + cy * W;
+        bestNode = cKey;
         break;
       }
 
@@ -296,12 +380,12 @@ export class NavalSystem {
         const ny = cy + WATER_DIRS[d][1];
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const nKey = ny * W + nx;
-        if (visited.has(nKey)) continue;
+        if (stamp[nKey] === token) continue;
         if (!this.isWaterTile(nx, ny)) continue;
 
-        visited.add(nKey);
-        parent.set(nKey, cy * W + cx);
-        queue.push([nx, ny]);
+        stamp[nKey] = token;
+        parent[nKey] = cKey;
+        queue[qLen++] = nKey;
 
         const d2 = (goalX - nx) * (goalX - nx) + (goalY - ny) * (goalY - ny);
         if (d2 < bestDistSq) {
@@ -310,24 +394,23 @@ export class NavalSystem {
         }
         if (nx === goalX && ny === goalY) {
           bestNode = nKey;
-          head = queue.length; // terminate outer loop
+          head = qLen;
           break;
         }
       }
     }
 
-    if (bestNode === null || bestNode === startKey) return null;
+    if (bestNode === -1 || bestNode === startKey) return null;
 
-    // Walk backward from bestNode to the first step after startKey
     let cur = bestNode;
-    let prev = parent.get(cur);
+    let prev = parent[cur];
     let guard = 0;
-    while (prev !== undefined && prev !== startKey && guard++ < maxExpand) {
+    while (prev !== -1 && prev !== startKey && guard++ < maxExpand) {
       cur = prev;
-      prev = parent.get(cur);
+      prev = parent[cur];
     }
     const rx = cur % W;
-    const ry = Math.floor(cur / W);
+    const ry = (cur / W) | 0;
     return { x: rx + 0.5, y: ry + 0.5 };
   }
 
@@ -593,7 +676,10 @@ export class NavalSystem {
 
       const startW = this.findNearestWaterTile(fromDock?.x ?? fromS.center.x, fromDock?.y ?? fromS.center.y, 14);
       const endW = this.findNearestWaterTile(toDock?.x ?? toS.center.x, toDock?.y ?? toS.center.y, 14);
-      if (!startW || !endW) continue;
+      if (!startW || !endW || !this.hasWaterPath(startW.x, startW.y, endW.x, endW.y, 1400)) {
+        route.transportMode = 'land';
+        continue;
+      }
 
       // Pick tradable commodity (safe against going negative)
       const cargoLoad = this._loadBargeCargo(fromS, toS);
@@ -865,6 +951,17 @@ export class NavalSystem {
     const toS = settlements?.get(v.targetSettlementId);
     if (!fromS || !toS || fromS.ruined || toS.ruined) return false;
 
+    if ((v._stuckCount || 0) >= 24) {
+      const route = (this.sim.tradeSystem?.tradeRoutes || []).find(r => r.id === v.routeId);
+      if (route) route.transportMode = 'land';
+      if (v.cargo?.amount > 0) {
+        const refundTarget = v.state === 'sailing_return' ? toS : fromS;
+        this.sim.settlementSystem?.depositToStockpile(refundTarget.id, v.cargo.resource, v.cargo.amount);
+        v.cargo.amount = 0;
+      }
+      return false;
+    }
+
     if (v.state === 'sailing_outbound') {
       const arrived = this.moveVesselToward(v, v.targetX, v.targetY, 0.34);
       if (arrived || Math.hypot(v.x - v.targetX, v.y - v.targetY) <= 1.2) {
@@ -879,6 +976,8 @@ export class NavalSystem {
           this.sim.settlementSystem?.depositToStockpile(toS.id, v.cargo.resource, delivered);
           this.stats.bargeDeliveries++;
           this.stats.bargeCargoMoved += delivered;
+          const outRoute = (this.sim.tradeSystem?.tradeRoutes || []).find(r => r.id === v.routeId) || null;
+          this.sim.tradeSystem?._recordLedgerTrade?.(fromS.id, toS.id, v.cargo.resource, delivered, outRoute);
           this.sim.eventBus?.emit('BARGE_TRADE_COMPLETED', {
             from: fromS.name,
             to: toS.name,
@@ -905,6 +1004,8 @@ export class NavalSystem {
           this.sim.settlementSystem?.depositToStockpile(fromS.id, v.cargo.resource, delivered);
           this.stats.bargeDeliveries++;
           this.stats.bargeCargoMoved += delivered;
+          const retRoute = (this.sim.tradeSystem?.tradeRoutes || []).find(r => r.id === v.routeId) || null;
+          this.sim.tradeSystem?._recordLedgerTrade?.(toS.id, fromS.id, v.cargo.resource, delivered, retRoute);
           this.sim.eventBus?.emit('BARGE_TRADE_COMPLETED', {
             from: toS.name,
             to: fromS.name,

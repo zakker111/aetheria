@@ -131,6 +131,7 @@ export class Agent {
     this.health = 100;
     this.maxHealth = 100;
     this.starvationTicks = 0;
+    this.reproduceCooldown = 0;
     this.deathDetail = null;
     this._lastCombatTick = null;
     
@@ -328,11 +329,9 @@ export class Agent {
   // Advances needs, handles emergency feeding, macro movement toward home/workplace,
   // and stockpile production contributions without expensive micro-perceptions or steering trees.
   executeMacroTick(simulation, dt = 12, moved = null, births = null) {
-    this.updateNeeds(dt);
-    if (!this.alive) return;
-
-    // 1. Emergency self-sustenance: consume personal inventory or community stockpile
-    if (this.needs.food < 45) {
+    // 1. Emergency self-sustenance BEFORE dt drain so off-camera agents drink/eat
+    // before updateNeeds(dt) ticks starvation/dehydration damage.
+    if (this.needs.food < 55) {
       if ((this.inventory.bread || 0) > 0) {
         this.inventory.bread--;
         this.needs.food = Math.min(100, this.needs.food + 45);
@@ -353,17 +352,24 @@ export class Agent {
       }
     }
 
-    if (this.needs.water < 45 && this.settlementId && simulation?.settlementSystem) {
-      const set = simulation.settlementSystem.settlements.get(this.settlementId);
-      if (set) {
-        if (set.stockpile && (set.stockpile.water || 0) > 0) {
-          set.stockpile.water = Math.max(0, set.stockpile.water - 1);
-          this.needs.water = Math.min(100, this.needs.water + 55);
-        } else if (set.center) {
-          this.needs.water = Math.min(100, this.needs.water + 45);
+    if (this.needs.water < 55) {
+      if (this.settlementId && simulation?.settlementSystem) {
+        const set = simulation.settlementSystem.settlements.get(this.settlementId);
+        if (set) {
+          if (set.stockpile && (set.stockpile.water || 0) > 0) {
+            set.stockpile.water = Math.max(0, set.stockpile.water - 1);
+            this.needs.water = Math.min(100, this.needs.water + 55);
+          } else if (set.center) {
+            this.needs.water = Math.min(100, this.needs.water + 45);
+          }
         }
+      } else if (this.needs.water < 30 && simulation?.world) {
+        this.needs.water = Math.min(100, this.needs.water + 35);
       }
     }
+
+    this.updateNeeds(dt);
+    if (!this.alive) return;
 
     // 2. Macro production contribution backed by actual map resource consumption
     if (this.settlementId && simulation?.settlementSystem && simulation.world) {
@@ -438,15 +444,42 @@ export class Agent {
     const totalPop = simulation ? simulation.agents.length : 0;
     const popCap = simulation?.maxAgents ?? 420;
     const macroOcc = totalPop / Math.max(1, popCap);
-    const needFloor = macroOcc < 0.7 ? 68 : 75;
+    const needFloor = macroOcc < 0.7 ? 56 : 64;
     const maxKids = macroOcc < 0.55 ? 4 : 3;
-    const interval = macroOcc < 0.7 ? 360 : 450;
+    const stepCadence = macroOcc < 0.7 ? 24 : 32;
+    const macroStep = Math.floor((this.id + (simulation?.clock?.tick ?? 0)) / 12);
     if (totalPop < popCap && this.lifeStage === 'adult' && this.age <= this.maxAge - 13 &&
         this.children < maxKids && this.needs.food > needFloor && this.needs.water > needFloor &&
-        this.reproduceCooldown <= 0 && this.partnerId && births && simulation) {
-      if ((this.id * 31 + simulation.clock.tick) % interval === 0) {
-        const partner = simulation._agentById(this.partnerId);
-        if (partner && partner.alive && partner.reproduceCooldown <= 0 && partner.children < maxKids) {
+        (this.reproduceCooldown || 0) <= 0 && births && simulation) {
+      if (macroStep % stepCadence === 0) {
+        let partner = this.partnerId ? simulation._agentById(this.partnerId) : null;
+        if (partner && (!partner.alive || (partner.reproduceCooldown || 0) > 0 || partner.children >= maxKids)) {
+          partner = null;
+        }
+        // Unmarried adults in settled towns also pair with an eligible local adult
+        // (matching Tier 0 reproduction semantics where partnerId is not required).
+        if (!partner && this.settlementId != null && this.gender === 'female') {
+          const set = simulation.settlementSystem?.settlements?.get(this.settlementId);
+          if (set && set.agentIds) {
+            const relSys = simulation.relationshipSystem;
+            const fam = relSys ? relSys.getRelatives(this.id) : null;
+            for (const candId of set.agentIds) {
+              if (candId === this.id) continue;
+              const cand = simulation._agentById(candId);
+              if (!cand || !cand.alive || cand.lifeStage !== 'adult' ||
+                  cand.age > cand.maxAge - 13 || cand.gender === this.gender ||
+                  cand.children >= maxKids || (cand.reproduceCooldown || 0) > 0 ||
+                  cand.needs.food <= 55 || cand.needs.water <= 55) continue;
+              if (fam && (fam.spouse === cand.id ||
+                          fam.parents.includes(cand.id) ||
+                          fam.children.includes(cand.id) ||
+                          fam.siblings.includes(cand.id))) continue;
+              partner = cand;
+              break;
+            }
+          }
+        }
+        if (partner && partner.alive && (partner.reproduceCooldown || 0) <= 0 && partner.children < maxKids) {
           this.reproduceCooldown = 390;
           partner.reproduceCooldown = 390;
           births.push({ x: this.x, y: this.y, parentId1: this.id, parentId2: partner.id });
@@ -786,7 +819,12 @@ export class Agent {
       captive: this.captive === true,
       prisonerOf: this.prisonerOf ?? null,
       isExternalRaider: this.isExternalRaider === true,
-      raiderClan: this.raiderClan ?? null
+      raiderClan: this.raiderClan ?? null,
+      role: this.role ?? null,
+      targetRoute: this.targetRoute ?? null,
+      cargo: this.cargo ? { ...this.cargo } : null,
+      politicalRole: this.politicalRole ?? null,
+      ambition: this.ambition ? { ...this.ambition } : null
     };
   }
 
@@ -972,6 +1010,11 @@ export class Agent {
     agent.prisonerOf = data.prisonerOf ?? null;
     agent.isExternalRaider = data.isExternalRaider === true;
     agent.raiderClan = data.raiderClan ?? null;
+    if (data.role !== undefined && data.role !== null) agent.role = data.role;
+    agent.targetRoute = data.targetRoute ?? null;
+    agent.cargo = data.cargo ? { ...data.cargo } : null;
+    agent.politicalRole = data.politicalRole ?? null;
+    agent.ambition = data.ambition ? { ...data.ambition } : null;
     return agent;
   }
 }

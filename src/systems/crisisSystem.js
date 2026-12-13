@@ -397,7 +397,7 @@ export class CrisisSystem {
     // Trigger next deterministic era crisis once settlements are established
     if (this.activeCrises.length === 0 && tick >= this.nextCrisisTick) {
       const settlements = [...this.sim.settlementSystem.settlements.values()]
-        .filter((s) => s && !s.ruined && (s.population || s.agentIds?.size || 0) >= 7)
+        .filter((s) => s && !s.ruined && (s.population || s.agentIds?.size || 0) >= 5)
         .sort((a, b) => (b.population || 0) - (a.population || 0) || a.id - b.id);
       if (settlements.length > 0) {
         const dominantAge = this.sim.civilizationAgeSystem?.getDominantAge?.()?.id || 1;
@@ -407,7 +407,7 @@ export class CrisisSystem {
         const picked = pool[hash % pool.length] || pool[0];
         const target = settlements[(hash + settlements[0].id) % settlements.length] || settlements[0];
         this.triggerCrisis(picked.id, { settlementId: target.id, tick });
-        this.nextCrisisTick = tick + 840 + ((hash % 6) * 40);
+        this.nextCrisisTick = tick + 720 + ((hash % 5) * 60);
       } else {
         this.nextCrisisTick = tick + 160;
       }

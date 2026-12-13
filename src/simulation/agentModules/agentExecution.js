@@ -782,27 +782,28 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
       }
       break;
 
-    case "drink_water":
-      if (!action.target || action.target.amount <= 0 || action.target.depleted) {
+    case "drink_water": {
+      const waterTarget = agent._resolveLiveTarget(action, world);
+      if (!waterTarget || typeof waterTarget.amount !== "number" || waterTarget.amount <= 0 || waterTarget.depleted) {
         agent.currentAction = null;
         break;
       }
-      if (agent.distanceTo(action.target) < 1.8) {
+      if (agent.distanceTo(waterTarget) < 1.8) {
         agent.needs.water = Math.min(100, agent.needs.water + 45);
-        if (typeof action.target.consume === "function") {
-          action.target.consume(2.5, world);
-        } else if (typeof action.target.amount === "number" && action.target.amount > 0) {
-          action.target.amount = Math.max(0, action.target.amount - 2.5);
-          if (action.target.amount <= 0 && typeof action.target.markDepleted === "function") {
-            action.target.markDepleted(world);
+        if (typeof waterTarget.consume === "function") {
+          waterTarget.consume(2.5, world);
+        } else if (typeof waterTarget.amount === "number" && waterTarget.amount > 0) {
+          waterTarget.amount = Math.max(0, waterTarget.amount - 2.5);
+          if (waterTarget.amount <= 0 && typeof waterTarget.markDepleted === "function") {
+            waterTarget.markDepleted(world);
           }
         }
-        if ((action.target.amount <= 0 || action.target.depleted) && eventBus) {
+        if ((waterTarget.amount <= 0 || waterTarget.depleted) && eventBus) {
           eventBus.emit("RESOURCE_DEPLETED", {
             agentId: agent.id,
             resourceType: "water",
-            x: action.target.x,
-            y: action.target.y
+            x: waterTarget.x,
+            y: waterTarget.y
           });
         }
         if (eventBus) {
@@ -814,9 +815,10 @@ export function executeAction(agent, AgentClass, action, world, eventBus, crafti
         }
         agent.currentAction = null;
       } else {
-        agent.moveToward(action.target, world);
+        agent.moveToward(waterTarget, world);
       }
       break;
+    }
 
     case "rest":
       agent.needs.rest = Math.min(100, agent.needs.rest + 10);

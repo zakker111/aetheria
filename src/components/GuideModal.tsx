@@ -51,7 +51,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({ isOpen, onClose }) => {
         <div className="my-1">
           • <b>Atomic Deterrence &amp; Infrastructure:</b> Warhead enrichment unlocks at Epoch 8
           with a <b>Factory + Nuclear Plant + Uranium/Ore</b> (boosted by Labs &amp; Silos);
-          autonomous nukes fire only as a last resort.
+          MAD deterrence counters rival strikes while autonomous nukes fire only as a last resort.
         </div>
         <div className="my-1">
           • <b>Deep Diplomacy (W):</b> Scarcity Trade &amp; Non-Aggression Pacts, nuclear
@@ -61,16 +61,29 @@ export const GuideModal: React.FC<GuideModalProps> = ({ isOpen, onClose }) => {
         <div className="my-1">
           • <b>Naval Fleets &amp; Map Lenses (M):</b> Coastal Docks launch Era-scaled Warships
           (Longships → Frigates → Ironclads → Destroyers) that clash at sea, raid enemy barges,
-          and bombard shores. Press <b>M</b> to toggle <b>Diplomacy</b>, <b>Epochs</b>, or{' '}
-          <b>Trade &amp; Sea</b> overlays.
+          and bombard shores. Press <b>M</b> to cycle <b>Diplomacy</b>, <b>Epochs</b>,{' '}
+          <b>Trade &amp; Sea</b>, <b>Density</b>, <b>Prosperity</b>, and <b>Creed</b> lenses.
         </div>
         <div className="my-1">
-          • <b>Spectator Controls:</b> Use <b>⚔️ Next Battle</b> to jump to active fronts, or
-          inspect citizens, buildings, and mines for live stats &amp; Follow camera.
+          • <b>Rail Convoys &amp; Radar SAM Defense:</b> Epoch 7+ Rail Depots dispatch clickable
+          Steam Freight &amp; Electric Maglev trains (raidable in wartime), while Lv 1–3{' '}
+          <b>Radar Stations</b> shoot down hostile aircraft, drones, and incoming missiles!
         </div>
         <div className="my-1">
-          • <b>Drag</b> map to pan · <b>Scroll wheel</b> to zoom · <b>Keys 1-0</b> for tools ·{' '}
-          <b>M</b> map lenses · <b>Spacebar</b> pause/resume
+          • <b>Divine Sculpting, Wonders &amp; Scenarios:</b> Shape worlds with{' '}
+          <b>🏔️ Raise / 🕳️ Lower</b> terrain tools and <b>🏛️ Inspire Wonder</b>, toggle{' '}
+          <b>🎧 Ambient</b> soundscapes &amp; warm night cityscapes, or launch any curated{' '}
+          <b>Start Screen Scenario</b>.
+        </div>
+        <div className="my-1">
+          • <b>Spectator Controls &amp; Summary:</b> Use <b>⚔️ Next Battle</b> to jump to active
+          fronts, click any citizen, train, ship, warband, or beast to <b>Follow</b>, or open{' '}
+          <b>🌌 Summary</b> to track Epochs, Great Wonders, and Hall of Legends.
+        </div>
+        <div className="my-1">
+          • <b>Drag</b> or <b>Arrow Keys</b> (+<b>Shift</b> boost) to pan · <b>Scroll</b> or{' '}
+          <b>+ / -</b> to zoom · <b>[ / ]</b> speed · <b>1-0</b> tools · <b>M</b> lenses ·{' '}
+          <b>W</b> diplomacy · <b>Spacebar</b> pause
         </div>
       </div>
     </div>

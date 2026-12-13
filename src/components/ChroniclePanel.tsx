@@ -26,6 +26,13 @@ const ERA_FILTERS: Array<{ id: number | null; label: string }> = [
   { id: 10, label: 'E10' },
 ];
 
+const CATEGORY_FILTERS: Array<{ id: 'all' | 'politics' | 'war' | 'era'; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'politics', label: '🏛️ Politics' },
+  { id: 'war', label: '⚔️ Wars' },
+  { id: 'era', label: '🌟 Eras' },
+];
+
 const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
   events,
   structuredEntries = [],
@@ -37,16 +44,21 @@ const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
   onSelectBuilding,
 }) => {
   const [eraFilter, setEraFilter] = useState<number | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'politics' | 'war' | 'era'>('all');
 
   const filteredEntries =
     structuredEntries.length > 0
-      ? eraFilter == null
-        ? structuredEntries
-        : structuredEntries.filter((e) => (e.eraId ?? 1) === eraFilter)
+      ? structuredEntries.filter((e) => {
+          if (eraFilter != null && (e.eraId ?? 1) !== eraFilter) return false;
+          if (categoryFilter === 'politics') return e.kind === 'politics' || e.kind === 'dynasty';
+          if (categoryFilter === 'war') return e.kind === 'war' || e.kind === 'peace';
+          if (categoryFilter === 'era') return e.kind === 'era' || e.kind === 'founding' || e.kind === 'wonder';
+          return true;
+        })
       : [];
 
   return (
-    <div className="bg-slate-900/90 backdrop-blur-md border border-white/12 rounded-xl px-3.5 py-3 pointer-events-auto shadow-xl text-xs max-h-[240px] flex flex-col overflow-hidden">
+    <div className="bg-slate-900/90 backdrop-blur-md border border-white/12 rounded-xl px-3.5 py-3 pointer-events-auto shadow-xl text-xs max-h-[268px] flex flex-col overflow-hidden">
       <div className="flex items-center justify-between font-semibold text-sky-400 mb-1.5 border-b border-white/8 pb-1 text-[13px] gap-1.5">
         <span className="whitespace-nowrap">📜 World Chronicle</span>
         <div className="flex gap-1 items-center">
@@ -84,30 +96,48 @@ const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
       </div>
 
       {structuredEntries.length > 0 && (
-        <div className="flex flex-wrap gap-1 mb-1.5 shrink-0">
-          {ERA_FILTERS.map((ef) => (
-            <button
-              type="button"
-              key={String(ef.id ?? 'all')}
-              onClick={() => setEraFilter(ef.id)}
-              title={ef.id == null ? 'All Epochs' : `Filter Epoch ${ef.id}`}
-              className={`min-w-[26px] py-0.5 px-1.5 rounded border-0 text-[9px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                eraFilter === ef.id
-                  ? 'bg-sky-400 text-slate-900'
-                  : 'bg-slate-800/70 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {ef.label}
-            </button>
-          ))}
+        <div className="flex flex-col gap-1 mb-1.5 shrink-0">
+          <div className="flex flex-wrap gap-1">
+            {CATEGORY_FILTERS.map((cf) => (
+              <button
+                type="button"
+                key={cf.id}
+                onClick={() => setCategoryFilter(cf.id)}
+                className={`py-0.5 px-1.5 rounded border-0 text-[9px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                  categoryFilter === cf.id
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-slate-800/75 text-slate-300 hover:text-white'
+                }`}
+              >
+                {cf.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {ERA_FILTERS.map((ef) => (
+              <button
+                type="button"
+                key={String(ef.id ?? 'all')}
+                onClick={() => setEraFilter(ef.id)}
+                title={ef.id == null ? 'All Epochs' : `Filter Epoch ${ef.id}`}
+                className={`min-w-[26px] py-0.5 px-1.5 rounded border-0 text-[9px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                  eraFilter === ef.id
+                    ? 'bg-sky-400 text-slate-900'
+                    : 'bg-slate-800/70 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {ef.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      <div className="overflow-y-auto flex-1 pr-1 max-h-[165px] leading-snug">
+      <div className="overflow-y-auto flex-1 pr-1 max-h-[160px] leading-snug">
         {structuredEntries.length > 0 ? (
           filteredEntries.length === 0 ? (
             <div className="text-slate-400 italic text-[11px]">
-              No chronicle highlights recorded in Epoch {eraFilter} yet.
+              No chronicle highlights match the active filter yet.
             </div>
           ) : (
             filteredEntries.slice(0, 35).map((entry) => {

@@ -7,16 +7,28 @@
 class SoundManager {
   private ctx: AudioContext | null = null;
   private muted: boolean = false;
+  private ambientEnabled: boolean = true;
   private lastCueAt: Map<string, number> = new Map();
+  private ambientNodes: {
+    masterGain: GainNode;
+    filter: BiquadFilterNode;
+    noise: AudioBufferSourceNode;
+    droneA: OscillatorNode;
+    droneB: OscillatorNode;
+    droneGain: GainNode;
+  } | null = null;
 
   constructor() {
     try {
       if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
         const saved = window.localStorage.getItem('aetheria_muted');
         this.muted = saved === 'true';
+        const savedAmbient = window.localStorage.getItem('aetheria_ambient');
+        this.ambientEnabled = savedAmbient === 'false' ? false : true;
       }
     } catch {
       this.muted = false;
+      this.ambientEnabled = true;
     }
   }
 
@@ -58,6 +70,10 @@ class SoundManager {
     return this.muted;
   }
 
+  public isAmbientEnabled(): boolean {
+    return this.ambientEnabled;
+  }
+
   public toggleMute(): boolean {
     this.muted = !this.muted;
     try {
@@ -67,10 +83,147 @@ class SoundManager {
     } catch {
       // Ignore storage restrictions in private/sandboxed iframes
     }
-    if (!this.muted) {
+    if (this.muted) {
+      this.stopAmbient();
+    } else {
       this.playClick();
     }
     return this.muted;
+  }
+
+  public toggleAmbient(): boolean {
+    this.ambientEnabled = !this.ambientEnabled;
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+        window.localStorage.setItem('aetheria_ambient', String(this.ambientEnabled));
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    if (!this.ambientEnabled) {
+      this.stopAmbient();
+    } else if (!this.muted) {
+      this.playClick();
+    }
+    return this.ambientEnabled;
+  }
+
+  public stopAmbient() {
+    if (!this.ambientNodes) return;
+    try {
+      const { masterGain, noise, droneA, droneB } = this.ambientNodes;
+      if (this.ctx) {
+        masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08);
+      }
+      noise.stop();
+      droneA.stop();
+      droneB.stop();
+      noise.disconnect();
+      droneA.disconnect();
+      droneB.disconnect();
+      masterGain.disconnect();
+    } catch {
+      // Safe cleanup even if nodes already stopped
+    } finally {
+      this.ambientNodes = null;
+    }
+  }
+
+  public updateAmbientState(opts: {
+    isPlaying: boolean;
+    isPaused?: boolean;
+    hasWar?: boolean;
+    totalPop?: number;
+    avgEra?: number;
+    zoom?: number;
+  }) {
+    if (
+      this.muted ||
+      !this.ambientEnabled ||
+      !opts.isPlaying ||
+      (typeof document !== 'undefined' && document.body?.dataset?.screen === 'title')
+    ) {
+      this.stopAmbient();
+      return;
+    }
+
+    try {
+      if (!this.ctx) return; // Wait for first user gesture to unlock AudioContext
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      if (this.ctx.state !== 'running') return;
+
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+
+      if (!this.ambientNodes) {
+        const bufferLen = Math.max(ctx.sampleRate * 3, 44100);
+        const buffer = ctx.createBuffer(1, bufferLen, ctx.sampleRate);
+        const raw = buffer.getChannelData(0);
+        this.fillNoiseBuffer(raw, 409);
+        // Smooth white noise into warm pink/brown horizon wind
+        let lastOut = 0;
+        for (let i = 0; i < raw.length; i++) {
+          lastOut = (lastOut + 0.03 * raw[i]) / 1.03;
+          raw[i] = lastOut * 2.2;
+        }
+
+        const noise = ctx.createBufferSource();
+        noise.buffer = buffer;
+        noise.loop = true;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(340, now);
+        filter.Q.setValueAtTime(0.6, now);
+
+        const masterGain = ctx.createGain();
+        masterGain.gain.setValueAtTime(0.0001, now);
+
+        const droneA = ctx.createOscillator();
+        droneA.type = 'sine';
+        droneA.frequency.setValueAtTime(110, now);
+
+        const droneB = ctx.createOscillator();
+        droneB.type = 'sine';
+        droneB.frequency.setValueAtTime(164.81, now);
+
+        const droneGain = ctx.createGain();
+        droneGain.gain.setValueAtTime(0.18, now);
+
+        noise.connect(filter);
+        filter.connect(masterGain);
+        droneA.connect(droneGain);
+        droneB.connect(droneGain);
+        droneGain.connect(masterGain);
+        masterGain.connect(ctx.destination);
+
+        noise.start(now);
+        droneA.start(now);
+        droneB.start(now);
+
+        this.ambientNodes = { masterGain, filter, noise, droneA, droneB, droneGain };
+      }
+
+      const nodes = this.ambientNodes;
+      const zoom = Number(opts.zoom ?? 14);
+      const zoomFactor = Math.max(0.55, Math.min(1.25, 18 / Math.max(5, zoom)));
+      const popFactor = Math.min(1.0, (Number(opts.totalPop ?? 20)) / 90);
+      const era = Math.max(1, Math.min(10, Number(opts.avgEra ?? 1)));
+      const pauseScale = opts.isPaused ? 0.35 : 1.0;
+
+      const targetMaster = Math.min(0.036, (0.012 + popFactor * 0.014) * zoomFactor * pauseScale);
+      const targetFilterFreq = opts.hasWar ? 240 + era * 18 : 300 + era * 24;
+      const targetToneB = opts.hasWar ? 155.56 : 164.81; // subtle minor vs fifth harmonic shift
+
+      nodes.masterGain.gain.setTargetAtTime(targetMaster, now, 0.35);
+      nodes.filter.frequency.setTargetAtTime(targetFilterFreq, now, 0.45);
+      nodes.droneB.frequency.setTargetAtTime(targetToneB, now, 0.6);
+      nodes.droneGain.gain.setTargetAtTime(opts.hasWar ? 0.14 : 0.2, now, 0.45);
+    } catch {
+      // Audio fails gracefully without throwing
+    }
   }
 
   /**

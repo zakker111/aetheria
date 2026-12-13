@@ -109,6 +109,7 @@ export function buildSettlementInspectPayload(
   const activeCoalitions: Array<{
     partnerId: number;
     partnerName: string;
+    commonEnemyId?: number;
     commonEnemyName?: string;
     title?: string;
   }> = [];
@@ -122,15 +123,144 @@ export function buildSettlementInspectPayload(
     if (!partner || partner.ruined) continue;
     seenPartners.add(partnerId);
     const rel = sim.diplomacySystem?.getRelation?.(sId, partnerId);
+    const commonEnemyId = t.commonEnemyId ?? rel?.commonEnemyId ?? undefined;
     const enemyName =
-      t.commonEnemyName || (rel?.commonEnemyId != null ? sMap?.get(rel.commonEnemyId)?.name : undefined);
+      t.commonEnemyName || (commonEnemyId != null ? sMap?.get(commonEnemyId)?.name : undefined);
     activeCoalitions.push({
       partnerId,
       partnerName: partner.name,
+      commonEnemyId,
       commonEnemyName: enemyName,
       title: t.title,
     });
   }
+
+  const dynId = sim.dynastySystem?.settlementDynastyMap?.get?.(sId) ?? null;
+  const dyn = dynId != null ? sim.dynastySystem?.dynasties?.get?.(dynId) : null;
+  const monarchAgent =
+    (dyn?.monarchId != null ? sim._agentById?.(dyn.monarchId) : null) ||
+    (settlement.leadership
+      ? (sim.agents || []).find(
+          (a: any) => a && a.alive && a.settlementId === sId && a.name === settlement.leadership
+        )
+      : null);
+
+  const overlordRefId = settlement.overlordId ?? settlement.tributeTo;
+  const overlordName =
+    overlordRefId != null ? sMap?.get?.(overlordRefId)?.name ?? null : null;
+
+  const activeWars = (sim.diplomacySystem?.activeWars || [])
+    .filter((w: any) => w && (w.attackerId === sId || w.defenderId === sId))
+    .map((w: any) => {
+      const isAttacker = w.attackerId === sId;
+      const enemyId = isAttacker ? w.defenderId : w.attackerId;
+      const enemyName = isAttacker ? w.defenderName : w.attackerName;
+      return {
+        id: w.id ?? `${w.attackerId}_${w.defenderId}`,
+        attackerId: w.attackerId,
+        defenderId: w.defenderId,
+        title: w.title || `${w.attackerName}–${w.defenderName} War`,
+        enemyId,
+        enemyName,
+        role: isAttacker ? 'Attacker' : 'Defender',
+        warScore: sim.diplomacySystem?.calculateWarScore ? sim.diplomacySystem.calculateWarScore(w) : 0,
+        frontLine: w.frontLine || null,
+      };
+    });
+
+  const tradePartners: Array<{
+    routeId: string;
+    partnerId: number;
+    partnerName: string;
+    transportMode: 'land' | 'barge';
+    tripsCompleted: number;
+    cargoMoved: number;
+    lastResource: string | null;
+    status: string;
+  }> = [];
+  for (const r of sim.tradeSystem?.tradeRoutes || []) {
+    if (!r || (r.from !== sId && r.to !== sId)) continue;
+    const partnerId = r.from === sId ? r.to : r.from;
+    const partner = sMap?.get?.(partnerId);
+    if (!partner || partner.ruined) continue;
+    const rel = sim.diplomacySystem?.getRelation?.(sId, partnerId);
+    const status = !r.active
+      ? 'Paused'
+      : rel?.status === 'war'
+        ? 'Disrupted'
+        : (rel?.sanctionedUntil || 0) > tickNow
+          ? 'Sanctioned'
+          : 'Active';
+    tradePartners.push({
+      routeId: r.id,
+      partnerId,
+      partnerName: partner.name,
+      transportMode: r.transportMode === 'barge' ? 'barge' : 'land',
+      tripsCompleted: r.tripsCompleted || 0,
+      cargoMoved: Math.round(r.cargoMoved || 0),
+      lastResource: r.lastResource || null,
+      status,
+    });
+  }
+
+  // Notable living citizens for instant cross-navigation
+  const notableAgents: Array<{ id: number; name: string; role: string }> = [];
+  const seenNotables = new Set<number>();
+  const pushNotable = (ag: any, role: string) => {
+    if (!ag || !ag.alive || seenNotables.has(ag.id)) return;
+    seenNotables.add(ag.id);
+    notableAgents.push({
+      id: ag.id,
+      name: `${ag.name || 'Citizen'}${ag.surname && !String(ag.name || '').includes(ag.surname) ? ` ${ag.surname}` : ''}`,
+      role,
+    });
+  };
+  if (monarchAgent) pushNotable(monarchAgent, dyn?.monarchTitle || settlement.leadershipTitle || 'Ruler');
+  if (dyn?.heirId != null) pushNotable(sim._agentById?.(dyn.heirId), 'Royal Heir');
+  let bestHero: any = null;
+  let bestCrafter: any = null;
+  let bestScholar: any = null;
+  let farmers = 0;
+  let gatherers = 0;
+  let hunters = 0;
+  let lumberjacks = 0;
+  let craftsmen = 0;
+  for (const aid of settlement.agentIds || []) {
+    const a = sim._agentById?.(aid);
+    if (!a || !a.alive) continue;
+    if (a.job === 'farmer') farmers++;
+    else if (a.job === 'gatherer') gatherers++;
+    else if (a.job === 'hunter') hunters++;
+    else if (a.job === 'lumberjack') lumberjacks++;
+    else if (a.job === 'craftsman') craftsmen++;
+    if ((a.kills || 0) > 0 && (!bestHero || (a.kills || 0) > (bestHero.kills || 0))) bestHero = a;
+    if (a.job === 'craftsman' && (!bestCrafter || (a.buildingsBuilt || 0) > (bestCrafter.buildingsBuilt || 0))) bestCrafter = a;
+    if ((a.job === 'scholar' || a.job === 'priest') && !bestScholar) bestScholar = a;
+  }
+  if (bestHero) pushNotable(bestHero, `Champion · ${bestHero.kills} kills`);
+  if (bestCrafter) pushNotable(bestCrafter, 'Master Artisan');
+  if (bestScholar) pushNotable(bestScholar, bestScholar.job === 'priest' ? 'High Priest' : 'Chief Scholar');
+
+  let farms = 0;
+  let windmills = 0;
+  let granaries = 0;
+  for (let i = 0; i < bList.length; i++) {
+    const b = bList[i];
+    if (!b || b.settlementId !== sId || b.isRuined || !b.complete) continue;
+    const bt = b.buildingType || b.type;
+    if (bt === 'farm') farms++;
+    else if (bt === 'windmill') windmills++;
+    else if (bt === 'granary') granaries++;
+  }
+  let fishingBoats = 0;
+  for (let i = 0; i < vList.length; i++) {
+    if (vList[i] && vList[i].settlementId === sId && vList[i].kind === 'fishing') fishingBoats++;
+  }
+  const pop = settlement.population || settlement.agentIds?.size || 0;
+  const foodProd = Math.round(farmers * 18 + gatherers * 12 + hunters * 14 + fishingBoats * 16 + farms * 6 + windmills * 8);
+  const foodCons = Math.max(1, Math.round(pop * 1.4 + (pop >= 12 ? 4 : 0) - Math.min(pop * 0.35, granaries * 4)));
+  const ledger = sim.tradeSystem?.settlementLedger?.get?.(sId) || { exports: 0, imports: 0 };
+  const wsSummary = sim.craftingSystem?.getWorkshopSummary?.(sId);
 
   const recentDisaster =
     settlement.lastDisasterStruckTick != null && tickNow - settlement.lastDisasterStruckTick <= 180
@@ -153,8 +283,31 @@ export function buildSettlementInspectPayload(
       goldenAgeRemaining,
       recentDisaster,
       activeCoalitions,
+      activeWars,
+      tradePartners,
+      notableAgents: notableAgents.slice(0, 4),
+      monarchId: monarchAgent?.id ?? dyn?.monarchId ?? sim.politicsSystem?.getSettlementPolitics?.(sId)?.sovereignId ?? null,
+      monarchName: dyn?.monarchName || settlement.leadership || null,
+      dynastyId: dyn?.id ?? null,
+      dynastyName: dyn?.name ?? null,
+      heirId: dyn?.heirId ?? null,
+      heirName: dyn?.heirName ?? null,
+      overlordName,
+      economySummary: {
+        foodNetPerYear: foodProd - foodCons,
+        foodProducedPerYear: foodProd,
+        foodConsumedPerYear: foodCons,
+        woodPerYear: lumberjacks * 16 - (pop >= 6 ? 4 + Math.floor(pop / 18) * 4 : 1),
+        craftedTotal: wsSummary?.totalCrafted || 0,
+        workshopsCount: wsSummary?.totalWorkshops || 0,
+        activeWorkshops: wsSummary?.activeWorkshops || 0,
+        exports: Math.round(ledger.exports || 0),
+        imports: Math.round(ledger.imports || 0),
+        craftsmenCount: craftsmen,
+      },
       age: ageSummary,
       governance: sim.governanceSystem?.getSettlementGovernance?.(sId),
+      politics: sim.politicsSystem?.getSettlementPolitics?.(sId) ?? null,
       nuclearProgram,
       guilds,
       fortifications,
@@ -249,6 +402,176 @@ export function buildAgentInspectPayload(
   return null;
 }
 
+export function buildVesselInspectPayload(sim: any, vessel: any): InspectedEntityData | null {
+  if (!sim || !vessel) return null;
+  const sMap = sim.settlementSystem?.settlements;
+  const home = vessel.settlementId != null ? sMap?.get?.(vessel.settlementId) : null;
+  const target = vessel.targetSettlementId != null ? sMap?.get?.(vessel.targetSettlementId) : null;
+  const ageInfo =
+    vessel.eraId != null
+      ? sim.civilizationAgeSystem?.getSettlementAgeSummary?.(vessel.settlementId)
+      : null;
+
+  return {
+    kind: 'vessel',
+    entity: {
+      ...vessel,
+      settlementName: home?.name || null,
+      targetSettlementName: target?.name || null,
+      factionColor: vessel.bannerColor || home?.factionColor || '#38bdf8',
+      eraName: ageInfo?.name || null,
+      eraIcon: ageInfo?.icon || null,
+      alive: !vessel._sunk,
+    },
+  };
+}
+
+export function buildWarbandInspectPayload(sim: any, warband: any): InspectedEntityData | null {
+  if (!sim || !warband) return null;
+  const sMap = sim.settlementSystem?.settlements;
+  const home = warband.settlementId != null ? sMap?.get?.(warband.settlementId) : null;
+  const target = warband.targetSettlementId != null ? sMap?.get?.(warband.targetSettlementId) : null;
+  const soldierIds: number[] = Array.isArray(warband.soldiers) ? warband.soldiers : [];
+  let sumX = 0;
+  let sumY = 0;
+  let hpSum = 0;
+  let maxHpSum = 0;
+  let aliveCount = 0;
+  let commanderName: string | null = null;
+  const soldiersList: Array<{
+    id: number;
+    name: string;
+    combatRole: string;
+    weaponType: string;
+    hp: number;
+    maxHp: number;
+    kills: number;
+    isCommander: boolean;
+  }> = [];
+
+  for (let i = 0; i < soldierIds.length; i++) {
+    const sid = soldierIds[i];
+    const ag =
+      typeof sim._agentById === 'function'
+        ? sim._agentById(sid)
+        : sim.agents?.find((a: any) => a && a.id === sid);
+    if (!ag || !ag.alive) continue;
+    aliveCount++;
+    sumX += ag.x || 0;
+    sumY += ag.y || 0;
+    const hp = Math.round(ag.combat?.health ?? ag.health ?? 100);
+    const maxHp = Math.round(ag.combat?.maxHealth ?? ag.maxHealth ?? 100);
+    hpSum += hp;
+    maxHpSum += maxHp;
+    const isCommander = ag.id === warband.commanderId;
+    const fullName = ag.fullName || `${ag.name || 'Soldier'}${ag.surname ? ` ${ag.surname}` : ''}`;
+    if (isCommander) commanderName = fullName;
+    if (soldiersList.length < 18) {
+      soldiersList.push({
+        id: ag.id,
+        name: fullName,
+        combatRole: ag.combatRole || 'warrior',
+        weaponType: ag.combat?.weaponType || 'unarmed',
+        hp,
+        maxHp,
+        kills: ag.kills || 0,
+        isCommander,
+      });
+    }
+  }
+
+  const cx = aliveCount > 0 ? sumX / aliveCount : (warband.centroidX ?? warband.x ?? home?.center?.x ?? 0);
+  const cy = aliveCount > 0 ? sumY / aliveCount : (warband.centroidY ?? warband.y ?? home?.center?.y ?? 0);
+  const avgHpPct = maxHpSum > 0 ? Math.round((hpSum / maxHpSum) * 100) : 100;
+
+  return {
+    kind: 'warband',
+    entity: {
+      ...warband,
+      name: `${warband.settlementName || home?.name || 'Realm'} Warband #${warband.id}`,
+      x: cx,
+      y: cy,
+      centroidX: cx,
+      centroidY: cy,
+      settlementName: warband.settlementName || home?.name || null,
+      targetSettlementName: target?.name || null,
+      factionColor: warband.bannerColor || home?.factionColor || '#ef4444',
+      commanderName,
+      soldierCount: aliveCount || soldierIds.length,
+      avgHpPct,
+      soldiersList,
+      alive: Boolean(warband.active && warband.state !== 'destroyed'),
+    },
+  };
+}
+
+export function buildAnimalInspectPayload(sim: any, animal: any): InspectedEntityData | null {
+  if (!sim || !animal) return null;
+  const w = sim.world;
+  const tx = Math.max(0, Math.min((w?.width || 160) - 1, Math.floor(animal.x || 0)));
+  const ty = Math.max(0, Math.min((w?.height || 160) - 1, Math.floor(animal.y || 0)));
+  const biome = w?.biome ? w.biome[ty * (w.width || 160) + tx] || 'plains' : 'plains';
+
+  const speciesLabels: Record<string, string> = {
+    deer: 'Forest Deer',
+    boar: 'Wild Boar',
+    wolf: 'Timber Wolf',
+  };
+  let nearbyHerd = 0;
+  const allAnimals = sim.animalSystem?.animals || [];
+  for (let i = 0; i < allAnimals.length; i++) {
+    const other = allAnimals[i];
+    if (!other || !other.alive || other.id === animal.id || other.species !== animal.species) continue;
+    if (Math.hypot((other.x || 0) - (animal.x || 0), (other.y || 0) - (animal.y || 0)) <= 12) {
+      nearbyHerd++;
+    }
+  }
+
+  return {
+    kind: 'animal',
+    entity: {
+      ...animal,
+      name: speciesLabels[animal.species] || 'Wild Beast',
+      hostile: animal.species === 'wolf',
+      biome,
+      nearbyHerd,
+      stateLabel:
+        (animal.fleeingTicks || 0) > 0
+          ? 'Fleeing Danger'
+          : (animal.migrateTicks || 0) > 0
+            ? 'Migrating'
+            : animal.species === 'wolf' && (animal.attackCooldown || 0) > 0
+              ? 'Stalking Prey'
+              : 'Foraging Wilds',
+    },
+  };
+}
+
+export function buildTrainInspectPayload(sim: any, train: any): InspectedEntityData | null {
+  if (!sim || !train || train.state === 'wrecked') return null;
+  const sMap = sim.settlementSystem?.settlements;
+  const origin = train.originSettlementId != null ? sMap?.get?.(train.originSettlementId) : null;
+  const target = train.targetSettlementId != null ? sMap?.get?.(train.targetSettlementId) : null;
+  const ageInfo =
+    train.originSettlementId != null
+      ? sim.civilizationAgeSystem?.getSettlementAgeSummary?.(train.originSettlementId)
+      : null;
+  const eraId = train.eraId ?? ageInfo?.id ?? 7;
+
+  return {
+    kind: 'train',
+    entity: {
+      ...train,
+      originName: train.originName || origin?.name || 'Origin Depot',
+      targetName: train.targetName || target?.name || 'Destination Depot',
+      factionColor: train.factionColor || origin?.factionColor || '#f59e0b',
+      eraId,
+      tierLabel: eraId >= 9 ? 'Electric Maglev' : 'Steam Freight',
+      alive: train.state !== 'wrecked',
+    },
+  };
+}
+
 export function buildInspectedEntityPayload(
   sim: any,
   currentInspect: InspectedEntityData | null
@@ -280,6 +603,34 @@ export function buildInspectedEntityPayload(
     const rId = currentInspect.entity.id;
     const stillRes = (sim.resources || []).find((r: any) => r.id === rId && !r.destroyed);
     return stillRes ? { kind: 'resource', entity: stillRes } : null;
+  }
+
+  if (currentInspect.kind === 'vessel') {
+    const vId = currentInspect.entity.id;
+    const liveVessel = (sim.navalSystem?.vessels || []).find((v: any) => v && v.id === vId && !v._sunk);
+    return liveVessel ? buildVesselInspectPayload(sim, liveVessel) : null;
+  }
+
+  if (currentInspect.kind === 'warband') {
+    const wbId = currentInspect.entity.id;
+    const liveWb = sim.warfareSystem?.warbands?.get?.(wbId);
+    return liveWb && liveWb.active && liveWb.state !== 'destroyed'
+      ? buildWarbandInspectPayload(sim, liveWb)
+      : null;
+  }
+
+  if (currentInspect.kind === 'animal') {
+    const aId = currentInspect.entity.id;
+    const liveAnimal = (sim.animalSystem?.animals || []).find((a: any) => a && a.id === aId && a.alive);
+    return liveAnimal ? buildAnimalInspectPayload(sim, liveAnimal) : null;
+  }
+
+  if (currentInspect.kind === 'train') {
+    const tId = currentInspect.entity.id;
+    const liveTrain = (sim.infrastructureSystem?.railConvoys || []).find(
+      (c: any) => c && c.id === tId && c.state !== 'wrecked'
+    );
+    return liveTrain ? buildTrainInspectPayload(sim, liveTrain) : null;
   }
 
   return currentInspect;

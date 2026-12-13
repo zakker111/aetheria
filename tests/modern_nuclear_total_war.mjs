@@ -249,4 +249,17 @@ console.log('--- Testing Modern & Nuclear Age, Devastating Total Wars & MAD Reta
   assertTrue(targetBld.health < 100, `Modern artillery barrage inflicts collateral building damage (hp ${targetBld.health}/100)`);
 }
 
+// 5. Espionage Sabotage Rotation (Does Not Perma-Lock MAD Deterrence On Even Ticks)
+{
+  const sim = new Simulation(1077, 160, 160, { scenario: 'modern_nuclear' });
+  const settlements = Array.from(sim.settlementSystem.settlements.values()).sort((a, b) => a.id - b.id);
+  const [attacker, target] = settlements;
+  const picks = new Set();
+  for (let t = 0; t <= 1200; t += 200) {
+    picks.add(sim.espionageSystem._pickSabotageOp(attacker, target, t));
+  }
+  assertTrue(picks.size >= 3,
+    `AI sabotage rotates across diverse operations on Epoch 8+ targets instead of locking nuclear deterrence (${Array.from(picks).join(', ')})`);
+}
+
 console.log('ALL MODERN & NUCLEAR AGE TOTAL WAR TESTS PASSED!');

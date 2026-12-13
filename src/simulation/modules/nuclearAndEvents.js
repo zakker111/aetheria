@@ -395,7 +395,7 @@ export function updateBuildings(sim) {
 
 export function detonateNuclearStrike(
   sim,
-  { x, y, attackerSettlementId = null, targetSettlementId = null, targetType = null, targetLabel = null, reason = "Strategic Nuclear Strike", isGodPower = false, isRetaliation = false } = {}
+  { x, y, attackerSettlementId = null, targetSettlementId = null, targetType = null, targetLabel = null, reason = "Strategic Nuclear Strike", isGodPower = false, isRetaliation = false, bypassRadar = false } = {}
 ) {
   const tick = sim.clock?.tick ?? 0;
   const W = sim.world.width || 160;
@@ -405,6 +405,20 @@ export function detonateNuclearStrike(
 
   const attacker = attackerSettlementId != null ? sim.settlementSystem?.settlements?.get(attackerSettlementId) : null;
   const target = targetSettlementId != null ? sim.settlementSystem?.settlements?.get(targetSettlementId) : null;
+
+  if (!isGodPower && !bypassRadar && sim.fortificationSystem?.tryInterceptNuclearStrike) {
+    const intercept = sim.fortificationSystem.tryInterceptNuclearStrike(
+      cx,
+      cy,
+      attackerSettlementId,
+      targetSettlementId,
+      false
+    );
+    if (intercept?.intercepted) {
+      return { x: cx, y: cy, casualties: 0, buildingsRuined: 0, intercepted: true };
+    }
+  }
+
   const attackerEraId = attackerSettlementId != null
     ? (sim.civilizationAgeSystem?.getSettlementAge?.(attackerSettlementId)?.ageId || 8)
     : 8;

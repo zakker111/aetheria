@@ -248,6 +248,11 @@ export function updateSettlements(sim) {
       }
     }
 
+    // Assign completed homes across settled citizens and prune ruined/dead residencies
+    if (sim.clock.tick % 20 === 0) {
+      sim.settlementSystem.syncHousing?.(sim.agents);
+    }
+
     // Close large peaceful cities periodically unite into a Metropolis
     if (sim.clock.tick % 100 === 0) {
       sim.settlementSystem.mergeCloseBigCities?.(sim.clock.tick);
@@ -436,36 +441,51 @@ export function updateSettlements(sim) {
 
       // Continuous urban civic planning & outward city expansion over time (Epochs 1..10)
       const ageId = sim.civilizationAgeSystem?.getSettlementAge?.(settlement.id)?.ageId || 1;
-      const maxBuildings = Math.min(84, Math.max(12, Math.ceil(pop * 1.45) + ageId * 3 + 6));
+      const maxBuildings = Math.min(96, Math.max(12, Math.ceil(pop * 1.45) + ageId * 4 + 6));
       const maxPending = pop >= 16 ? 4 : 2;
       const stock = settlement.stockpile || {};
       const timberAvail = (stock.wood || 0) + (stock.plank || 0);
-      if (pending < maxPending && nonRuined < maxBuildings) {
-        const targetHouses = Math.max(2, Math.ceil(pop * 0.62) + Math.floor(ageId / 2));
-        const targetFarms = pop >= 4 ? Math.max(1, Math.floor(pop / 7)) : 0;
-        const targetWorkshops = pop >= 3 ? Math.max(1, Math.floor(pop / 10)) : 0;
-        const targetGranaries = pop >= 18 ? 2 : (pop >= 6 ? 1 : 0);
-        const targetMarkets = pop >= 20 ? 2 : (pop >= 7 ? 1 : 0);
-        const targetBarracks = pop >= 22 ? 2 : (pop >= 9 ? 1 : 0);
-        const targetWarehouses = pop >= 22 ? 2 : (pop >= 11 ? 1 : 0);
-        const targetTowers = pop >= 8 ? Math.min(4, Math.max(1, Math.floor(pop / 9))) : 0;
-        const targetWindmills = (ageId >= 2 && pop >= 7) ? (pop >= 19 ? 2 : 1) : 0;
-        const targetInns = (ageId >= 2 && pop >= 8) ? (pop >= 21 ? 2 : 1) : 0;
-        const targetLibraries = (ageId >= 3 && pop >= 9) ? (pop >= 24 ? 2 : 1) : 0;
-        const targetApothecaries = (ageId >= 3 && pop >= 10) ? (pop >= 24 ? 2 : 1) : 0;
-        const targetBanks = (ageId >= 5 && pop >= 11) ? (pop >= 26 ? 2 : 1) : 0;
-        const targetAcademies = (ageId >= 6 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
-        const targetFactories = (ageId >= 7 && pop >= 10) ? (pop >= 22 ? 2 : 1) : 0;
-        const targetRailDepots = (ageId >= 7 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
-        const targetLabs = (ageId >= 7 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
-        const targetPlants = (ageId >= 8 && pop >= 12) ? (pop >= 28 ? 2 : 1) : 0;
-        const targetRadars = (ageId >= 8 && pop >= 12) ? (pop >= 24 ? 2 : 1) : 0;
-        const targetSilos = (ageId >= 8 && pop >= 13) ? (pop >= 28 ? 2 : 1) : 0;
-        const targetDataHubs = (ageId >= 9 && pop >= 14) ? (pop >= 30 ? 2 : 1) : 0;
-        const targetFusionLabs = (ageId >= 10 && pop >= 15) ? 1 : 0;
 
+      const targetHouses = Math.max(2, Math.min(20, Math.ceil(pop * 0.44) + Math.floor(ageId / 2)));
+      const targetFarms = pop >= 4 ? Math.max(1, Math.floor(pop / 7)) : 0;
+      const targetWorkshops = pop >= 3 ? ((pop >= 12 || ageId >= 2) ? Math.max(2, Math.floor(pop / 8)) : 1) : 0;
+      const targetGranaries = pop >= 18 ? 2 : (pop >= 6 ? 1 : 0);
+      const targetMarkets = pop >= 20 ? 2 : (pop >= 7 ? 1 : 0);
+      const targetBarracks = pop >= 22 ? 2 : (pop >= 9 ? 1 : 0);
+      const targetWarehouses = pop >= 22 ? 2 : (pop >= 11 ? 1 : 0);
+      const targetTowers = pop >= 8 ? Math.min(4, Math.max(1, Math.floor(pop / 9))) : 0;
+      const targetWindmills = (ageId >= 2 && pop >= 7) ? (pop >= 19 ? 2 : 1) : 0;
+      const targetInns = (ageId >= 2 && pop >= 8) ? (pop >= 21 ? 2 : 1) : 0;
+      const targetLibraries = (ageId >= 3 && pop >= 9) ? (pop >= 24 ? 2 : 1) : 0;
+      const targetApothecaries = (ageId >= 3 && pop >= 10) ? (pop >= 24 ? 2 : 1) : 0;
+      const targetBanks = (ageId >= 5 && pop >= 11) ? (pop >= 26 ? 2 : 1) : 0;
+      const targetAcademies = (ageId >= 6 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
+      const targetFactories = (ageId >= 7 && pop >= 10) ? (pop >= 22 ? 2 : 1) : 0;
+      const targetRailDepots = (ageId >= 7 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
+      const targetLabs = (ageId >= 7 && pop >= 12) ? (pop >= 26 ? 2 : 1) : 0;
+      const targetPlants = (ageId >= 8 && pop >= 12) ? (pop >= 28 ? 2 : 1) : 0;
+      const targetRadars = (ageId >= 8 && pop >= 12) ? (pop >= 24 ? 2 : 1) : 0;
+      const targetSilos = (ageId >= 8 && pop >= 13) ? (pop >= 28 ? 2 : 1) : 0;
+      const targetDataHubs = (ageId >= 9 && pop >= 14) ? (pop >= 30 ? 2 : 1) : 0;
+      const targetFusionLabs = (ageId >= 10 && pop >= 15) ? 1 : 0;
+
+      let missingStrategicEra = null;
+      if (factories < Math.min(1, targetFactories)) missingStrategicEra = "factory";
+      else if (researchLabs < Math.min(1, targetLabs)) missingStrategicEra = "research_lab";
+      else if (railDepots < Math.min(1, targetRailDepots)) missingStrategicEra = "rail_depot";
+      else if (nuclearPlants < Math.min(1, targetPlants)) missingStrategicEra = "nuclear_plant";
+      else if (radarStations < Math.min(1, targetRadars)) missingStrategicEra = "radar_station";
+      else if (nuclearPlants >= 1 && missileSilos < Math.min(1, targetSilos)) missingStrategicEra = "missile_silo";
+      else if (dataHubs < Math.min(1, targetDataHubs)) missingStrategicEra = "data_hub";
+      else if (fusionLabs < Math.min(1, targetFusionLabs)) missingStrategicEra = "fusion_lab";
+
+      const allowSlot = (pending < maxPending && nonRuined < maxBuildings) ||
+        Boolean(missingStrategicEra && nonRuined < Math.max(maxBuildings + 20, pop + 35));
+
+      if (allowSlot) {
         let neededType = null;
-        if (houses < Math.max(1, Math.min(4, Math.ceil(pop / 4)))) {
+        const starterHouses = Math.max(2, Math.min(6, Math.ceil(pop / 6)));
+        if (houses < Math.max(1, Math.min(3, Math.ceil(pop / 5)))) {
           neededType = "house";
         } else if (workshops < 1 && pop >= 3) {
           neededType = "workshop";
@@ -474,6 +494,8 @@ export function updateSettlements(sim) {
         } else if (timberAvail < 8 && nonRuined >= 3) {
           // Preserve minimal timber reserve before queuing non-essential expansion
           neededType = null;
+        } else if (missingStrategicEra) {
+          neededType = missingStrategicEra;
         } else if (shrines === 0 && temples === 0 && churches === 0 && pop >= 4) {
           neededType = "shrine";
         } else if (temples === 0 && pop >= 6) {
@@ -482,6 +504,32 @@ export function updateSettlements(sim) {
           neededType = "cemetery";
         } else if (churches === 0 && ageId >= 3 && pop >= 9) {
           neededType = "church";
+        } else if (houses < starterHouses) {
+          neededType = "house";
+        } else if (granaries < Math.min(1, targetGranaries)) {
+          neededType = "granary";
+        } else if (markets < Math.min(1, targetMarkets)) {
+          neededType = "market";
+        } else if (barracksCount < Math.min(1, targetBarracks)) {
+          neededType = "barracks";
+        } else if (warehouses < Math.min(1, targetWarehouses)) {
+          neededType = "warehouse";
+        } else if (windmills < Math.min(1, targetWindmills)) {
+          neededType = "windmill";
+        } else if (inns < Math.min(1, targetInns)) {
+          neededType = "inn";
+        } else if (libraries < Math.min(1, targetLibraries)) {
+          neededType = "library";
+        } else if (apothecaries < Math.min(1, targetApothecaries)) {
+          neededType = "apothecary";
+        } else if (banks < Math.min(1, targetBanks)) {
+          neededType = "bank";
+        } else if (academies < Math.min(1, targetAcademies)) {
+          neededType = "academy";
+        } else if (farms < targetFarms) {
+          neededType = "farm";
+        } else if (workshops < targetWorkshops) {
+          neededType = "workshop";
         } else if (granaries < targetGranaries) {
           neededType = "granary";
         } else if (markets < targetMarkets) {
@@ -498,10 +546,6 @@ export function updateSettlements(sim) {
           neededType = "library";
         } else if (apothecaries < targetApothecaries) {
           neededType = "apothecary";
-        } else if (farms < targetFarms) {
-          neededType = "farm";
-        } else if (workshops < targetWorkshops) {
-          neededType = "workshop";
         } else if (houses < targetHouses) {
           neededType = "house";
         } else if (towers < targetTowers) {
@@ -668,35 +712,42 @@ export function updateEconomy(sim) {
     const needsBuilders = new Set();
     const needsFood = new Set();
     const needsHunters = new Set();
+    const needsWood = new Set();
     const craftsmanSurplus = new Set();
     const builderCountBySettlement = new Map();
     const craftsmanCountBySettlement = new Map();
+    const lumberjackCountBySettlement = new Map();
     const workshopCapBySettlement = new Map();
     for (const [sid, settlement] of sim.settlementSystem.settlements) {
-      let builders = 0, foodWorkers = 0, craftsmen = 0, hunters = 0;
+      let builders = 0, foodWorkers = 0, craftsmen = 0, hunters = 0, lumberjacks = 0;
       for (const agentId of settlement.agentIds) {
         const a = sim._agentById(agentId);
-        if (!a || !a.alive) continue;
+        if (!a || !a.alive || a.lifeStage === "child") continue;
         if (a.job === "builder") builders++;
         else if (a.job === "craftsman") craftsmen++;
+        else if (a.job === "lumberjack") { lumberjacks++; foodWorkers++; }
         else if (a.job === "hunter") { hunters++; foodWorkers++; }
-        else if (a.job !== "unemployed") foodWorkers++;
+        else if (a.job && a.job !== "unemployed") foodWorkers++;
       }
       const pop = settlement.agentIds.size;
       const pendingLocal = pendingCountBySettlement.get(sid) || 0;
       const builderQuota = pendingLocal > 0 ? (pop >= 22 ? 3 : (pop >= 10 ? 2 : 1)) : 0;
       builderCountBySettlement.set(sid, builders);
       craftsmanCountBySettlement.set(sid, craftsmen);
+      lumberjackCountBySettlement.set(sid, lumberjacks);
       if (pop >= 2 && pendingLocal > 0 && builders < builderQuota) needsBuilders.add(sid);
       if (pop >= 3 && foodWorkers <= 1) needsFood.add(sid);
       if (pop >= 5 && hunters === 0) needsHunters.add(sid);
+      const woodStock = settlement.stockpile?.wood || 0;
+      const lumberQuota = pop >= 12 ? 2 : 1;
+      if (pop >= 3 && (woodStock < 16 || lumberjacks < lumberQuota)) needsWood.add(sid);
       const wsCount = wsCountBySettlement.get(sid) || 0;
       const wsCap = Math.max(1, wsCount) * 4;
       workshopCapBySettlement.set(sid, wsCap);
       const target = Math.min(wsCap, Math.max(2, Math.floor(pop / 3)));
       if (craftsmen > target) craftsmanSurplus.add(sid);
     }
-    sim._jobDemand = { needsBuilders, needsFood, needsHunters, craftsmanSurplus };
+    sim._jobDemand = { needsBuilders, needsFood, needsHunters, needsWood, craftsmanSurplus };
 
     for (const settlement of sim.settlementSystem.settlements.values()) {
       const homeSid = settlement.id;
@@ -706,7 +757,7 @@ export function updateEconomy(sim) {
       const wsCap = workshopCapBySettlement.get(homeSid) || 4;
       for (const agentId of settlement.agentIds) {
         const agent = sim._agentById(agentId);
-        if (agent && agent.alive) {
+        if (agent && agent.alive && agent.lifeStage !== "child") {
           const currentJob = sim.economySystem.getAgentJob(agentId);
           if (!currentJob || currentJob.job === "unemployed" || agent.job === "unemployed" || !agent.job) {
             if (agent._lastJobAssignedTick === Infinity) agent._lastJobAssignedTick = sim.clock.tick - 120;
@@ -729,6 +780,7 @@ export function updateEconomy(sim) {
             const curBuilders = builderCountBySettlement.get(homeSid) || 0;
             const curCraftsmen = craftsmanCountBySettlement.get(homeSid) || 0;
             const curScholars = scholarCountBySettlement.get(homeSid) || 0;
+            const curLumberjacks = lumberjackCountBySettlement.get(homeSid) || 0;
             const intCount = intellectualCountBySettlement.get(homeSid) || 0;
             const ageState = sim.civilizationAgeSystem?.getSettlementAge?.(homeSid);
             const scholarFocusOn = Boolean(ageState?.scholarFocus);
@@ -743,6 +795,9 @@ export function updateEconomy(sim) {
             } else if (curScholars < scholarQuota && (agent.personality?.curious ?? 0.5) >= 0.45) {
               scholarCountBySettlement.set(homeSid, curScholars + 1);
               jobPool = ["scholar"];
+            } else if (needsWood.has(homeSid) && curLumberjacks < (sPop >= 12 ? 2 : 1)) {
+              lumberjackCountBySettlement.set(homeSid, curLumberjacks + 1);
+              jobPool = ["lumberjack"];
             } else {
               jobPool = availableJobs.filter((j) =>
                 j !== "soldier" &&
@@ -799,6 +854,13 @@ export function updateEconomy(sim) {
                 agent._jobAssignedTick = sim.clock.tick;
                 agent._lastJobAssignedTick = sim.clock.tick;
                 sim._jobChangeCount.set(agent.id, (sim._jobChangeCount.get(agent.id) || 0) + 1);
+              } else if (needsWood.has(homeSid) && agent.job !== "lumberjack" && agent.job !== "builder" &&
+                         agent.job !== "soldier" && (agent.job !== "craftsman" || craftsmanSurplus.has(homeSid))) {
+                needsWood.delete(homeSid);
+                sim.economySystem.assignJob(agent, ["lumberjack"]);
+                agent._jobAssignedTick = sim.clock.tick;
+                agent._lastJobAssignedTick = sim.clock.tick;
+                sim._jobChangeCount.set(agent.id, (sim._jobChangeCount.get(agent.id) || 0) + 1);
               } else if (needsFood.has(homeSid) && agent.job !== "farmer" && agent.job !== "gatherer" &&
                          agent.job !== "lumberjack" && agent.job !== "hunter" &&
                          agent.job !== "craftsman") {
@@ -814,7 +876,7 @@ export function updateEconomy(sim) {
     }
 
     for (const agent of sim.agents) {
-      if (agent.alive && (!agent.job || agent.job === "unemployed")) {
+      if (agent.alive && agent.lifeStage !== "child" && (!agent.job || agent.job === "unemployed")) {
         if (agent._lastJobAssignedTick === Infinity) agent._lastJobAssignedTick = sim.clock.tick - 120;
         if (sim.clock.tick - (agent._lastJobAssignedTick ?? -9999) < 60) continue;
         const attempts = (sim._jobChangeCount.get(agent.id) || 0) + 1;
@@ -904,8 +966,10 @@ export function updateCareerChanges(sim) {
       if (enlistOffer) pool = ["soldier"];
     } else if (rec.job === "builder") {
       if (demand.needsBuilders.has(homeSid)) continue;
-    } else if (rec.job === "farmer" || rec.job === "gatherer" || rec.job === "lumberjack") {
+    } else if (rec.job === "farmer" || rec.job === "gatherer") {
       if (demand.needsFood.has(homeSid)) continue;
+    } else if (rec.job === "lumberjack") {
+      if (demand.needsWood?.has(homeSid) || demand.needsFood.has(homeSid)) continue;
     } else if (rec.job === "soldier") {
       const stt = sim.settlementSystem.getAgentSettlement(agent.id);
       let adultsHere = 0;

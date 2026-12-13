@@ -15,13 +15,48 @@ export class TradeSystem {
         
         // Configuration
         this.CARAVAN_SIZE = 3; // Agents per caravan
-        this.TRADE_CHECK_INTERVAL = 2000; // Ticks between trade checks
+        this.TRADE_CHECK_INTERVAL = 300; // Ticks between market analysis & caravan dispatch
         this.MIN_SURPLUS = 12; // Minimum surplus to trigger trade (finished
         // craft goods accumulate slowly — one caravan load is 20 units, so a
         // threshold of 50 meant routes/caravans essentially never spawned)
         this.MIN_DEFICIT = 10; // Minimum deficit to request trade
         
         this.lastCheckTick = 0;
+        this.stats = {
+            totalTrades: 0,
+            totalCargoMoved: 0,
+            fairExchanges: 0,
+            goodsTraded: {}
+        };
+        this.settlementLedger = new Map();
+    }
+
+    _recordLedgerTrade(fromId, toId, resource, amount, route = null) {
+        if (!amount || amount <= 0) return;
+        this.stats.totalTrades = (this.stats.totalTrades || 0) + 1;
+        this.stats.totalCargoMoved = (this.stats.totalCargoMoved || 0) + amount;
+        if (resource) {
+            if (!this.stats.goodsTraded) this.stats.goodsTraded = {};
+            this.stats.goodsTraded[resource] = (this.stats.goodsTraded[resource] || 0) + amount;
+        }
+        if (route) {
+            route.tripsCompleted = (route.tripsCompleted || 0) + 1;
+            route.cargoMoved = (route.cargoMoved || 0) + amount;
+            if (resource) route.lastResource = resource;
+            route.lastTradeTick = this.sim?.clock?.tick ?? 0;
+        }
+        if (fromId != null) {
+            const cur = this.settlementLedger.get(fromId) || { exports: 0, imports: 0, tradeTrips: 0 };
+            cur.exports += amount;
+            cur.tradeTrips += 1;
+            this.settlementLedger.set(fromId, cur);
+        }
+        if (toId != null) {
+            const cur = this.settlementLedger.get(toId) || { exports: 0, imports: 0, tradeTrips: 0 };
+            cur.imports += amount;
+            cur.tradeTrips += 1;
+            this.settlementLedger.set(toId, cur);
+        }
     }
 
     getAgent(agentId) {
@@ -40,11 +75,14 @@ export class TradeSystem {
 
     update() {
         const currentTick = this.sim.clock.tick;
-        
+
+        if (currentTick % 10 === 0) {
+            this.updateCaravans();
+        }
+
         if (currentTick - this.lastCheckTick >= this.TRADE_CHECK_INTERVAL) {
             this.lastCheckTick = currentTick;
             this.analyzeMarket();
-            this.updateCaravans();
         }
     }
 
@@ -97,6 +135,40 @@ export class TradeSystem {
 
         // Establish routes between complementary settlements
         this.establishRoutes(settlements);
+        // Ensure active land routes without an active caravan dispatch one when surplus exists
+        this.dispatchIdleCaravans();
+    }
+
+    dispatchIdleCaravans() {
+        const settlements = this.sim?.settlementSystem?.settlements;
+        if (!settlements) return;
+        const diplomacy = this.sim?.diplomacySystem;
+        for (let i = 0; i < this.tradeRoutes.length; i++) {
+            const route = this.tradeRoutes[i];
+            if (!route || !route.active) continue;
+            const s1 = settlements.get(route.from);
+            const s2 = settlements.get(route.to);
+            if (!s1 || !s2 || s1.ruined || s2.ruined) continue;
+
+            if (diplomacy) {
+                try {
+                    const rel = diplomacy.getRelation(s1.id, s2.id);
+                    if (!rel || rel.status === 'war' || rel.score < 40) continue;
+                } catch { continue; }
+            }
+
+            if (route.transportMode === 'barge' && this.sim?.navalSystem) {
+                if (!this.sim.navalSystem.routeUsesWater(s1, s2)) {
+                    route.transportMode = 'land';
+                }
+            }
+
+            if (route.transportMode === 'barge') continue;
+            const hasCaravan = this.caravans.some(c => c.routeId === route.id);
+            if (!hasCaravan) {
+                this.spawnCaravan(route);
+            }
+        }
     }
 
     establishRoutes(settlements) {
@@ -182,6 +254,7 @@ export class TradeSystem {
                         partner.stockpile[key] = pAmt + qty;
                         tradedItem = key;
                         tradedAmount = qty;
+                        this._recordLedgerTrade(hostSettlement.id, partner.id, key, qty);
                         break;
                     }
                     if (pAmt >= 18 && hAmt < 14) {
@@ -190,9 +263,13 @@ export class TradeSystem {
                         hostSettlement.stockpile[key] = hAmt + qty;
                         tradedItem = key;
                         tradedAmount = qty;
+                        this._recordLedgerTrade(partner.id, hostSettlement.id, key, qty);
                         break;
                     }
                 }
+            }
+            if (tradedAmount > 0) {
+                this.stats.fairExchanges = (this.stats.fairExchanges || 0) + 1;
             }
             if (diplomacy) {
                 const rel = diplomacy.getRelation?.(hostSettlement.id, partner.id);
@@ -220,7 +297,11 @@ export class TradeSystem {
             to: s2.id,
             distance: this.calculateDistance(s1, s2),
             transportMode: isWaterRoute ? 'barge' : 'land',
-            active: true
+            active: true,
+            tripsCompleted: 0,
+            cargoMoved: 0,
+            lastResource: null,
+            lastTradeTick: this.sim?.clock?.tick ?? 0
         };
         this.tradeRoutes.push(route);
         
@@ -297,20 +378,22 @@ export class TradeSystem {
                 continue;
             }
 
-            // Move caravan logic (simplified pathfinding along vector)
-            const speed = 0.5;
+            // Move caravan logic (stepped every 10 ticks)
+            const speed = 1.6;
             const dx = toSettlement.center.x - fromSettlement.center.x;
             const dy = toSettlement.center.y - fromSettlement.center.y;
-            const dist = Math.sqrt(dx*dx + dy*dy);
+            const dist = Math.max(1, Math.sqrt(dx * dx + dy * dy));
             
             // Update progress (0 to 1)
             if (caravan.state === 'traveling_to_market') {
                 caravan.progress += speed / dist;
                 if (caravan.progress >= 1) {
+                    caravan.progress = 1;
                     this.executeTrade(caravan, fromSettlement, toSettlement);
                 }
             } else if (caravan.state === 'trading') {
-                if (--caravan.tradeTicksLeft <= 0) {
+                caravan.tradeTicksLeft -= 10;
+                if (caravan.tradeTicksLeft <= 0) {
                     caravan.state = 'returning';
                     caravan.progress = 1;
                     const trader = this.getAgent(caravan.agents[0]);
@@ -327,6 +410,7 @@ export class TradeSystem {
                         );
                         toSettlement.stockpile[cargoResource] = (toSettlement.stockpile[cargoResource] || 0) + cargoAmount;
                         trader.cargo.amount = 0;
+                        this._recordLedgerTrade(fromSettlement.id, toSettlement.id, cargoResource, cargoAmount, route);
                         this.eventBus.emit('trade:completed', {
                             from: fromSettlement.name,
                             to: toSettlement.name,
@@ -338,8 +422,10 @@ export class TradeSystem {
             } else if (caravan.state === 'returning') {
                 caravan.progress -= speed / dist;
                 if (caravan.progress <= 0) {
+                    caravan.progress = 0;
                     this.completeTrade(caravan, fromSettlement, toSettlement);
                     this.caravans.splice(i, 1); // Remove completed caravan
+                    continue;
                 }
             }
 
@@ -379,34 +465,35 @@ export class TradeSystem {
         // Identify goods: prefer what the destination actually needs
         // (matching deficit), fall back to any real surplus. Deterministic.
         const agent = this.getAgent(caravan.agents[0]);
-        if (!agent || !agent.cargo) {
+        if (agent && (!agent.cargo || !agent.cargo.amount)) {
             const deficits = new Set((to.tradeProfile?.deficit || []).map(d => d.resource));
             const candidates = (from.tradeProfile?.surplus || [])
                 .filter(item => this.tradeableAmount(from, item.resource) > 0);
             const item =
                 candidates.find(c => deficits.has(c.resource)) ||
                 candidates[0];
-            if (item && agent && agent.cargo) {
-                const amount = Math.min(20, this.tradeableAmount(from, item.resource));
+            if (item) {
+                const amount = Math.min(20, Math.floor(this.tradeableAmount(from, item.resource)));
                 if (amount > 0) {
                     from.stockpile[item.resource] -= amount;
-                    agent.cargo.resource = item.resource;
-                    agent.cargo.amount = amount;
+                    agent.cargo = { resource: item.resource, amount };
                 }
             }
         }
 
         // Trade pause modeled in sim ticks (deterministic; survives save/load)
-        caravan.tradeTicksLeft = 120; // ~2s at 60tps, but driven by update loop
+        caravan.tradeTicksLeft = 60;
     }
 
     completeTrade(caravan, from, to) {
-        // Caravan returns, agents revert to normal or stay as merchants
+        // Caravan returns, agents revert to normal settlers
         caravan.agents.forEach(agentId => {
             const agent = this.getAgent(agentId);
             if (agent) {
                 agent.state = 'idle';
                 agent.role = 'settler'; // Revert role
+                agent.targetRoute = null;
+                agent.cargo = null;
             }
         });
         
@@ -419,6 +506,8 @@ export class TradeSystem {
             if (agent) {
                 agent.state = 'idle';
                 agent.role = 'settler';
+                agent.targetRoute = null;
+                agent.cargo = null;
             }
         });
     }
@@ -433,17 +522,37 @@ export class TradeSystem {
         return {
             caravans: this.caravans,
             tradeRoutes: this.tradeRoutes,
+            caravanSeq: this.caravanSeq || 0,
             // Determinism: the 2000-tick scheduler phase must survive save/load.
             // Reset to 0 made a resumed world fire analyzeMarket() on a tick an
             // uninterrupted run skips — extra RNG draws -> divergence.
-            lastCheckTick: this.lastCheckTick
+            lastCheckTick: this.lastCheckTick,
+            stats: {
+                totalTrades: this.stats?.totalTrades || 0,
+                totalCargoMoved: this.stats?.totalCargoMoved || 0,
+                fairExchanges: this.stats?.fairExchanges || 0,
+                goodsTraded: { ...(this.stats?.goodsTraded || {}) }
+            },
+            settlementLedger: Array.from(this.settlementLedger.entries())
         };
     }
 
     deserialize(data) {
         if (data.caravans) this.caravans = data.caravans;
         if (data.tradeRoutes) this.tradeRoutes = data.tradeRoutes;
+        if (Number.isFinite(data.caravanSeq)) this.caravanSeq = data.caravanSeq;
         if (Number.isFinite(data.lastCheckTick)) this.lastCheckTick = data.lastCheckTick;
+        if (data.stats) {
+            this.stats = {
+                totalTrades: data.stats.totalTrades || 0,
+                totalCargoMoved: data.stats.totalCargoMoved || 0,
+                fairExchanges: data.stats.fairExchanges || 0,
+                goodsTraded: { ...(data.stats.goodsTraded || {}) }
+            };
+        }
+        if (Array.isArray(data.settlementLedger)) {
+            this.settlementLedger = new Map(data.settlementLedger.map(([k, v]) => [k, { ...v }]));
+        }
     }
 
     static deserialize(data, sim) {

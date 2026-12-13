@@ -29,70 +29,186 @@ export function renderSettlementTerritories(r) {
   if (!settlements || settlements.size === 0) return;
   const ctx = r.ctx;
   const is25D = r.camera.is25D;
-  const radScale = is25D ? r.camera.zoom * 1.4 : r.camera.zoom;
+  const zoom = r.camera.zoom;
+  const radScale = is25D ? zoom * 1.4 : zoom;
   const screen = r._pTmp;
   const cw = r.canvas.width;
   const ch = r.canvas.height;
+  const tickNow = r.simulation?.clock?.tick ?? 0;
+  const ageSys = r.simulation?.civilizationAgeSystem;
+  const activeWars = r.simulation?.diplomacySystem?.activeWars || [];
+  const warSet = r._plaqueWarSet || (r._plaqueWarSet = new Set());
+  warSet.clear();
+  for (let i = 0; i < activeWars.length; i++) {
+    const w = activeWars[i];
+    if (w && w.active) {
+      warSet.add(w.attackerId);
+      warSet.add(w.defenderId);
+    }
+  }
+
+  const candidates = r._plaqueCandidates || (r._plaqueCandidates = []);
+  candidates.length = 0;
 
   ctx.save();
   ctx.lineWidth = 1.5;
   ctx.font = "bold 11px sans-serif";
   ctx.textAlign = "center";
 
-  const tickNow = r.simulation?.clock?.tick ?? 0;
-
   for (const s of settlements.values()) {
     if (!s.center) continue;
     r.worldToScreenFast(s.center.x, s.center.y, null, screen);
     const rad = (s.radius || 8) * radScale;
-    const cullPad = rad + 90;
+    const cullPad = rad + 110;
     if (screen.x < -cullPad || screen.x > cw + cullPad || screen.y < -cullPad || screen.y > ch + cullPad) {
       continue;
     }
 
     const isRuined = Boolean(s.ruined || s.tier === "Ruins" || s.status === "ruined");
     const isGoldenAge = !isRuined && (s.culture?.goldenAgeUntil || 0) >= tickNow && (s.culture?.goldenAgeUntil || 0) > 0;
+    const ageObj = !isRuined && ageSys?.getSettlementAge ? ageSys.getSettlementAge(s.id) : null;
+    const eraId = ageObj?.ageId || 1;
+    const nukes = !isRuined && ageSys?.getNuclearProgram ? (ageSys.getNuclearProgram(s.id)?.warheads || 0) : 0;
+    const atWar = !isRuined && warSet.has(s.id);
+    const isSpace = eraId >= 10;
+
     ctx.strokeStyle = isRuined
-      ? "rgba(148, 163, 184, 0.45)"
-      : isGoldenAge
-        ? "rgba(251, 191, 36, 0.72)"
-        : (s.factionColor || "rgba(251, 191, 36, 0.45)");
+      ? "rgba(148, 163, 184, 0.4)"
+      : isSpace
+        ? "rgba(168, 85, 247, 0.72)"
+        : isGoldenAge
+          ? "rgba(251, 191, 36, 0.72)"
+          : (s.factionColor || "rgba(251, 191, 36, 0.45)");
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
     ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.setLineDash([]);
     const popCount = s.population ?? (s.agentIds ? s.agentIds.size : (s.agents?.length || 0));
+    const priority =
+      (isRuined ? 0 : 10000) +
+      (isSpace ? 500 : 0) +
+      (nukes > 0 ? 250 : 0) +
+      (atWar ? 180 : 0) +
+      (isGoldenAge ? 120 : 0) +
+      Math.min(500, popCount * 4) +
+      eraId * 10;
+
+    candidates.push({
+      s,
+      sx: screen.x,
+      sy: screen.y,
+      rad,
+      isRuined,
+      isGoldenAge,
+      isSpace,
+      nukes,
+      atWar,
+      popCount,
+      priority,
+    });
+  }
+
+  ctx.setLineDash([]);
+  if (candidates.length > 1) {
+    candidates.sort((a, b) => (b.priority - a.priority) || (a.s.id - b.s.id));
+  }
+
+  const boxes = r._plaqueBoxes || (r._plaqueBoxes = []);
+  boxes.length = 0;
+  const isZoomedOut = zoom < 8.5;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    const s = c.s;
     const tierIcon = s.tierIcon || "🏰";
-    const sName = s.name || (isRuined ? "Ruins" : "Settlement");
+    const sName = s.name || (c.isRuined ? "Ruins" : "Settlement");
     if (
-      s._plaquePop !== popCount ||
+      s._plaquePop !== c.popCount ||
       s._plaqueName !== sName ||
       s._plaqueIcon !== tierIcon ||
-      s._plaqueRuined !== isRuined ||
-      s._plaqueGolden !== isGoldenAge
+      s._plaqueRuined !== c.isRuined ||
+      s._plaqueGolden !== c.isGoldenAge ||
+      s._plaqueSpace !== c.isSpace ||
+      s._plaqueNukes !== c.nukes
     ) {
-      s._plaquePop = popCount;
+      s._plaquePop = c.popCount;
       s._plaqueName = sName;
       s._plaqueIcon = tierIcon;
-      s._plaqueRuined = isRuined;
-      s._plaqueGolden = isGoldenAge;
-      s._plaqueTxt = isRuined
-        ? `🏚️ ${sName} (Abandoned)`
-        : `${isGoldenAge ? "✨ " : ""}${tierIcon} ${sName} (Pop ${popCount})`;
-      s._plaqueW = ctx.measureText(s._plaqueTxt).width + 16;
+      s._plaqueRuined = c.isRuined;
+      s._plaqueGolden = c.isGoldenAge;
+      s._plaqueSpace = c.isSpace;
+      s._plaqueNukes = c.nukes;
+      if (c.isRuined) {
+        s._plaqueTxt = `🏚️ ${sName} (Abandoned)`;
+      } else {
+        const prefix = c.isSpace ? "🛰️ " : c.isGoldenAge ? "✨ " : "";
+        const nukeTag = c.nukes > 0 ? ` · ☢️${c.nukes}` : "";
+        s._plaqueTxt = `${prefix}${tierIcon} ${sName} (${c.popCount}${nukeTag})`;
+      }
+      s._plaqueW = Math.ceil(ctx.measureText(s._plaqueTxt).width) + 16;
     }
 
     const txt = s._plaqueTxt;
     const w = s._plaqueW;
-    const plaqueY = is25D ? screen.y - rad - 20 : screen.y - Math.min(rad, 42) - 22;
-    ctx.fillStyle = isRuined ? "rgba(30, 25, 25, 0.9)" : isGoldenAge ? "rgba(30, 27, 16, 0.9)" : "rgba(15, 23, 42, 0.85)";
-    ctx.fillRect(screen.x - w * 0.5, plaqueY, w, 22);
-    ctx.strokeStyle = isRuined ? "#64748b" : isGoldenAge ? "#fbbf24" : (s.factionColor || "#f59e0b");
-    ctx.strokeRect(screen.x - w * 0.5, plaqueY, w, 22);
-    ctx.fillStyle = isRuined ? "#cbd5e1" : isGoldenAge ? "#fef3c7" : "#f8fafc";
-    ctx.fillText(txt, screen.x, plaqueY + 14);
+    let plaqueY = is25D ? c.sy - c.rad - 20 : c.sy - Math.min(c.rad, 42) - 22;
+    const bx1 = c.sx - w * 0.5;
+    const bx2 = bx1 + w;
+    if (bx2 < 0 || bx1 > cw) continue;
+
+    let overlaps = false;
+    for (let j = 0; j < boxes.length; j++) {
+      const b = boxes[j];
+      if (bx1 < b.x2 + 6 && bx2 > b.x1 - 6 && plaqueY < b.y2 + 4 && plaqueY + 22 > b.y1 - 4) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) {
+      if (isZoomedOut) continue;
+      // When zoomed in, attempt one vertical offset before skipping
+      const altY = plaqueY - 25;
+      let altOverlaps = false;
+      for (let j = 0; j < boxes.length; j++) {
+        const b = boxes[j];
+        if (bx1 < b.x2 + 6 && bx2 > b.x1 - 6 && altY < b.y2 + 4 && altY + 22 > b.y1 - 4) {
+          altOverlaps = true;
+          break;
+        }
+      }
+      if (altOverlaps) continue;
+      plaqueY = altY;
+    }
+
+    if (plaqueY + 22 < 0 || plaqueY > ch) continue;
+    boxes.push({ x1: bx1, y1: plaqueY, x2: bx2, y2: plaqueY + 22 });
+
+    ctx.fillStyle = c.isRuined
+      ? "rgba(30, 25, 25, 0.9)"
+      : c.isSpace
+        ? "rgba(24, 16, 42, 0.92)"
+        : c.isGoldenAge
+          ? "rgba(30, 27, 16, 0.9)"
+          : "rgba(15, 23, 42, 0.88)";
+    ctx.fillRect(bx1, plaqueY, w, 22);
+    ctx.strokeStyle = c.isRuined
+      ? "#64748b"
+      : c.isSpace
+        ? "#a855f7"
+        : c.nukes > 0 && c.atWar
+          ? "#84cc16"
+          : c.isGoldenAge
+            ? "#fbbf24"
+            : (s.factionColor || "#f59e0b");
+    ctx.strokeRect(bx1, plaqueY, w, 22);
+    ctx.fillStyle = c.isRuined
+      ? "#cbd5e1"
+      : c.isSpace
+        ? "#f3e8ff"
+        : c.isGoldenAge
+          ? "#fef3c7"
+          : "#f8fafc";
+    ctx.fillText(txt, c.sx, plaqueY + 14.5);
   }
   ctx.restore();
 }
@@ -265,6 +381,15 @@ export function renderMapLensOverlay(r) {
   ctx.save();
 
   if (mode === "diplomacy") {
+    const polSys = sim.politicsSystem;
+    const regimeIconMap = {
+      monarchy: "👑",
+      tribal: "🛖",
+      republic: "🏛️",
+      democracy: "🗳️",
+      dictatorship: "🦅",
+    };
+
     // Translucent faction influence zones
     for (const s of settlements.values()) {
       if (!s?.center || s.ruined) continue;
@@ -274,6 +399,42 @@ export function renderMapLensOverlay(r) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Overlord <-> Vassal fealty tethers (gold solid line)
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "center";
+    for (const v of settlements.values()) {
+      if (!v?.center || v.ruined) continue;
+      const overlordId = v.overlordId ?? v.tributeTo ?? null;
+      if (overlordId == null || overlordId === v.id) continue;
+      const ov = settlements.get(overlordId);
+      if (!ov?.center || ov.ruined) continue;
+      const pv = r.worldToScreen(v.center.x, v.center.y);
+      const po = r.worldToScreen(ov.center.x, ov.center.y);
+      const midX = (pv.x + po.x) * 0.5;
+      const midY = (pv.y + po.y) * 0.5;
+      const vPol = polSys?.getSettlementPolitics?.(v.id);
+      const fealty = vPol?.overlord?.fealty ?? null;
+
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.90)";
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([6, 3]);
+      ctx.beginPath();
+      ctx.moveTo(po.x, po.y);
+      ctx.lineTo(pv.x, pv.y);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      const vTag = fealty != null ? `👑 VASSAL · ${Math.round(fealty)}%` : "👑 VASSAL";
+      const tw = ctx.measureText(vTag).width + 10;
+      ctx.fillStyle = "rgba(38, 24, 6, 0.92)";
+      ctx.fillRect(midX - tw * 0.5, midY - 22, tw, 15);
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.72)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(midX - tw * 0.5, midY - 22, tw, 15);
+      ctx.fillStyle = "#fde68a";
+      ctx.fillText(vTag, midX, midY - 11);
     }
 
     // Diplomatic network chords (war / alliance / tension)
@@ -318,6 +479,41 @@ export function renderMapLensOverlay(r) {
         ctx.fillRect(midX - tw * 0.5, midY - 9, tw, 16);
         ctx.fillStyle = rel.status === "war" ? "#fca5a5" : rel.status === "alliance" ? "#86efac" : "#fde68a";
         ctx.fillText(tag, midX, midY + 3);
+      }
+    }
+
+    // Regime & Vassal status strip per settlement
+    if (polSys) {
+      ctx.font = "bold 10px sans-serif";
+      ctx.textAlign = "center";
+      for (const s of settlements.values()) {
+        if (!s?.center || s.ruined) continue;
+        const pol = polSys.getSettlementPolitics?.(s.id);
+        if (!pol) continue;
+        const p = r.worldToScreen(s.center.x, s.center.y);
+        const rad = (s.radius || 8) * radScale;
+        const rIcon = regimeIconMap[pol.regimeKind] || "🏛️";
+        const vassalSuffix = pol.vassals?.length > 0
+          ? ` · ${pol.vassals.length} Vassal${pol.vassals.length > 1 ? "s" : ""}`
+          : pol.overlord
+            ? ` · Vassal (${pol.overlord.fealty}%)`
+            : "";
+        const label = `${rIcon} ${pol.regimeLabel}${vassalSuffix}`;
+        const tw = ctx.measureText(label).width + 12;
+        const boxY = p.y + Math.min(26, rad * 0.35);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.90)";
+        ctx.fillRect(p.x - tw * 0.5, boxY, tw, 17);
+        ctx.strokeStyle = pol.regimeKind === "dictatorship"
+          ? "#fb7185"
+          : pol.regimeKind === "democracy"
+            ? "#38bdf8"
+            : pol.regimeKind === "republic"
+              ? "#34d399"
+              : "#fbbf24";
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(p.x - tw * 0.5, boxY, tw, 17);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText(label, p.x, boxY + 12);
       }
     }
   } else if (mode === "epochs") {
@@ -689,13 +885,25 @@ export function renderKingdomActionBadges(r) {
     const by1 = badgeY;
     const by2 = badgeY + 18;
 
-    // Screen-space collision avoidance (urgent/capital badges already sorted first)
+    // Screen-space collision avoidance against neighboring plaques and higher-priority badges
+    const plaqueBoxes = r._plaqueBoxes;
     let overlaps = false;
-    for (let j = 0; j < boxes.length; j++) {
-      const b = boxes[j];
-      if (bx1 < b.x2 + 4 && bx2 > b.x1 - 4 && by1 < b.y2 + 3 && by2 > b.y1 - 3) {
-        overlaps = true;
-        break;
+    if (plaqueBoxes && plaqueBoxes.length > 0) {
+      for (let j = 0; j < plaqueBoxes.length; j++) {
+        const p = plaqueBoxes[j];
+        if (bx1 < p.x2 + 4 && bx2 > p.x1 - 4 && by1 < p.y2 + 1 && by2 > p.y1 - 1) {
+          overlaps = true;
+          break;
+        }
+      }
+    }
+    if (!overlaps) {
+      for (let j = 0; j < boxes.length; j++) {
+        const b = boxes[j];
+        if (bx1 < b.x2 + 4 && bx2 > b.x1 - 4 && by1 < b.y2 + 3 && by2 > b.y1 - 3) {
+          overlaps = true;
+          break;
+        }
       }
     }
     if (overlaps) continue;
@@ -884,7 +1092,7 @@ export function renderCombatEffects(r) {
     if (zoom < 6 && (eff.type === "resource_gain" || eff.type === "shield_block")) {
       continue;
     }
-    const maxDur = eff.type === "nuke" ? 55 : eff.type === "spirit" ? 36 : eff.type === "loot" ? 32 : eff.type === "resource_gain" ? 22 : eff.type === "bomb_blast" ? 26 : eff.type === "casualty" ? 25 : eff.type === "wall_breach" ? 24 : eff.type === "catapult_boulder" ? 18 : eff.type === "tank_shell" || eff.type === "air_strafing" ? 16 : 15;
+    const maxDur = eff.type === "nuke" ? 55 : eff.type === "spirit" ? 36 : eff.type === "loot" ? 32 : eff.type === "sam_intercept" ? 24 : eff.type === "resource_gain" ? 22 : eff.type === "bomb_blast" ? 26 : eff.type === "casualty" ? 25 : eff.type === "wall_breach" ? 24 : eff.type === "catapult_boulder" ? 18 : eff.type === "tank_shell" || eff.type === "air_strafing" || eff.type === "orbital_beam" ? 18 : 15;
     const progress = Math.max(0, Math.min(1, 1 - (eff.duration / maxDur)));
     const alpha = Math.max(0, 1 - progress);
 
@@ -982,6 +1190,52 @@ export function renderCombatEffects(r) {
       ctx.lineWidth = isBomb ? 2.2 : 1.5;
       ctx.beginPath();
       ctx.arc(screen.x, ey, blastR * 1.15, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (eff.type === "sam_intercept") {
+      if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
+      else { pFrom.x = screen.x; pFrom.y = screen.y; }
+      if (eff.toX !== undefined && eff.toY !== undefined) r.worldToScreenFast(eff.toX, eff.toY, null, pTo);
+      else { pTo.x = screen.x; pTo.y = screen.y; }
+      const lift = Math.max(16, r.camera.zoom * 1.5);
+      const mx = pFrom.x + (pTo.x - pFrom.x) * progress;
+      const my = pFrom.y - 6 + ((pTo.y - lift) - (pFrom.y - 6)) * progress - Math.sin(progress * Math.PI) * 18;
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.72)";
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pFrom.x, pFrom.y - 6);
+      ctx.quadraticCurveTo((pFrom.x + pTo.x) * 0.5, Math.min(pFrom.y, pTo.y) - lift - 18, pTo.x, pTo.y - lift);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#fef08a";
+      ctx.beginPath();
+      ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(pTo.x, pTo.y - lift, 6 + progress * 8, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (eff.type === "orbital_beam") {
+      if (eff.toX !== undefined && eff.toY !== undefined) r.worldToScreenFast(eff.toX, eff.toY, null, pTo);
+      else { pTo.x = screen.x; pTo.y = screen.y; }
+      const topY = Math.max(0, pTo.y - Math.max(110, r.camera.zoom * 9));
+      ctx.strokeStyle = "rgba(168, 85, 247, 0.65)";
+      ctx.lineWidth = Math.max(5, r.camera.zoom * 0.45);
+      ctx.beginPath();
+      ctx.moveTo(pTo.x, topY);
+      ctx.lineTo(pTo.x, pTo.y);
+      ctx.stroke();
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = Math.max(2, r.camera.zoom * 0.16);
+      ctx.beginPath();
+      ctx.moveTo(pTo.x, topY);
+      ctx.lineTo(pTo.x, pTo.y);
+      ctx.stroke();
+      ctx.strokeStyle = "#c084fc";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(pTo.x, pTo.y, 8 + progress * 16, (8 + progress * 16) * 0.5, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (eff.type === "air_strafing") {
       if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
@@ -1292,6 +1546,9 @@ export function renderDayNightLighting(r) {
     const alpha = (Math.round(nightIntensity * 0.42 * 50) * 0.02).toFixed(2);
     ctx.fillStyle = `rgba(10, 20, 50, ${alpha})`;
     ctx.fillRect(0, 0, w, height);
+    if (nightIntensity > 0.14) {
+      renderNightCityLights(r, nightIntensity);
+    }
   }
 
   const duskDist = Math.abs(h - 18.5);
@@ -1307,6 +1564,152 @@ export function renderDayNightLighting(r) {
     ctx.fillStyle = `rgba(192, 132, 252, ${dawnAlpha})`;
     ctx.fillRect(0, 0, w, height);
   }
+}
+
+/**
+ * Era-evolving city lights at night: flickering hearths (Era 1-4), golden lantern districts (Era 5-7),
+ * electric tungsten + radar sweeps + cyan fusion cores (Era 8-10), plus rail convoy headlamps.
+ */
+function renderNightCityLights(r, nightIntensity) {
+  const sim = r.simulation;
+  if (!sim) return;
+  const ctx = r.ctx;
+  const zoom = r.camera.zoom;
+  const now = r._frameNow;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
+  const screen = r._pTmp;
+
+  ctx.save();
+  const baseGlow = Math.min(1, nightIntensity * 1.15);
+
+  // 1. Buildings: warm hearths -> golden lanterns -> tungsten/cyan/radar beacons
+  const buildings = sim.buildings;
+  if (buildings && buildings.length > 0) {
+    const radScale = Math.max(4, zoom * 0.78);
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (!b || b.isRuined || !b.complete) continue;
+      if (b.health !== undefined && b.health <= 0) continue;
+      const elev = r.getInterpolatedElevation(b.x, b.y);
+      r.worldToScreenFast(b.x, b.y, elev, screen);
+      if (screen.x < -36 || screen.y < -36 || screen.x > cw + 36 || screen.y > ch + 36) continue;
+
+      const eraId = b.settlementId != null ? r.getSettlementAgeId(b.settlementId) : 1;
+      const bt = b.buildingType || "house";
+      const ly = screen.y - radScale * 0.42;
+
+      if (bt === "radar_station") {
+        // Rotating emerald radar sweep line + beacon
+        const sweepAngle = now * 0.0028 + (b.id || 0);
+        const sweepR = Math.max(12, zoom * 1.45);
+        ctx.fillStyle = `rgba(52, 211, 153, ${(0.22 * baseGlow).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, sweepR, sweepAngle, sweepAngle + 0.65);
+        ctx.lineTo(screen.x, ly);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = `rgba(110, 231, 183, ${(0.85 * baseGlow).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, Math.max(2, radScale * 0.24), 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+
+      if (bt === "fusion_lab" || bt === "data_hub" || bt === "monument_quantum_nexus" || bt === "monument_orbital_ring") {
+        const pulse = 0.8 + 0.2 * Math.sin(now * 0.004 + (b.id || 0));
+        ctx.fillStyle = `rgba(34, 211, 238, ${(0.24 * baseGlow * pulse).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, radScale * 1.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(165, 243, 252, ${(0.72 * baseGlow).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, Math.max(2, radScale * 0.32), 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+
+      if (eraId >= 8) {
+        // Electric tungsten grids & neon factory beacons
+        const isIndustrial = bt === "factory" || bt === "rail_depot" || bt === "nuclear_plant" || bt === "missile_silo";
+        ctx.fillStyle = isIndustrial
+          ? `rgba(56, 189, 248, ${(0.22 * baseGlow).toFixed(2)})`
+          : `rgba(254, 240, 138, ${(0.25 * baseGlow).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, radScale * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = isIndustrial
+          ? `rgba(125, 211, 252, ${(0.68 * baseGlow).toFixed(2)})`
+          : `rgba(254, 249, 195, ${(0.74 * baseGlow).toFixed(2)})`;
+        ctx.fillRect(screen.x - radScale * 0.24, ly - radScale * 0.14, Math.max(2, radScale * 0.2), Math.max(2, radScale * 0.2));
+        ctx.fillRect(screen.x + radScale * 0.06, ly - radScale * 0.14, Math.max(2, radScale * 0.2), Math.max(2, radScale * 0.2));
+      } else if (eraId >= 5) {
+        // Golden gaslamp / lantern corridor warmth
+        const flicker = 0.88 + 0.12 * Math.sin(now * 0.006 + (b.id || 0));
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.24 * baseGlow * flicker).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, radScale * 0.88, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(253, 224, 71, ${(0.66 * baseGlow).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, Math.max(1.8, radScale * 0.24), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Early-era flickering warm hearth ember
+        const flicker = 0.72 + 0.28 * Math.sin(now * 0.011 + (b.id || i) * 2.1);
+        ctx.fillStyle = `rgba(251, 146, 60, ${(0.22 * baseGlow * flicker).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, radScale * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(253, 186, 116, ${(0.58 * baseGlow * flicker).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(screen.x, ly, Math.max(1.5, radScale * 0.19), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 2. Settlement Center Plaza Hearths / Floodlights
+  if (sim.settlementSystem?.settlements) {
+    const plazaR = Math.max(12, zoom * 1.55);
+    for (const s of sim.settlementSystem.settlements.values()) {
+      if (!s || s.ruined || !s.center) continue;
+      const elev = r.getInterpolatedElevation(s.center.x, s.center.y);
+      r.worldToScreenFast(s.center.x, s.center.y, elev, screen);
+      if (screen.x < -50 || screen.y < -50 || screen.x > cw + 50 || screen.y > ch + 50) continue;
+      const eraId = r.getSettlementAgeId(s.id);
+      ctx.fillStyle = eraId >= 9
+        ? `rgba(56, 189, 248, ${(0.16 * baseGlow).toFixed(2)})`
+        : eraId >= 7
+          ? `rgba(254, 240, 138, ${(0.18 * baseGlow).toFixed(2)})`
+          : `rgba(251, 146, 60, ${(0.18 * baseGlow).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y - zoom * 0.25, plazaR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 3. Moving Rail Convoy Headlamps cutting through the dark
+  const convoys = sim.infrastructureSystem?.railConvoys;
+  if (convoys && convoys.length > 0) {
+    for (let i = 0; i < convoys.length; i++) {
+      const c = convoys[i];
+      if (!c || c.state === "wrecked") continue;
+      const coords = r.getEntityRenderCoords(c);
+      const elev = r.getInterpolatedElevation(coords.x, coords.y);
+      r.worldToScreenFast(coords.x, coords.y, elev, screen);
+      if (screen.x < -40 || screen.y < -40 || screen.x > cw + 40 || screen.y > ch + 40) continue;
+      const isElec = (c.eraId || 7) >= 9;
+      ctx.fillStyle = isElec
+        ? `rgba(103, 232, 249, ${(0.35 * baseGlow).toFixed(2)})`
+        : `rgba(254, 240, 138, ${(0.36 * baseGlow).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y - zoom * 0.22, Math.max(8, zoom * 1.15), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
 }
 
 export function renderVisualEffects(r, visualRng) {
@@ -1355,6 +1758,17 @@ export function renderVisualEffects(r, visualRng) {
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(screen.x, screen.y, progress * 45, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (fx.type === "raise_terrain" || fx.type === "lower_terrain" || fx.type === "inspire_wonder") {
+      const waveR = Math.max(12, progress * Math.max(70, r.camera.zoom * 7.5));
+      ctx.strokeStyle = fx.type === "raise_terrain"
+        ? `rgba(163, 230, 53, ${Math.max(0, 1 - progress)})`
+        : fx.type === "lower_terrain"
+          ? `rgba(56, 189, 248, ${Math.max(0, 1 - progress)})`
+          : `rgba(251, 191, 36, ${Math.max(0, 1 - progress)})`;
+      ctx.lineWidth = Math.max(2, (1 - progress) * 5);
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y, waveR, waveR * 0.56, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (fx.type === "flood" || fx.type === "earthquake" || fx.type === "blizzard") {
       const waveR = Math.max(14, progress * Math.max(90, r.camera.zoom * 11));

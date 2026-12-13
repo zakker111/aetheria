@@ -386,6 +386,13 @@ export class DynastySystem {
       if (oldNode.reignStart != null && oldNode.reignEnd == null) oldNode.reignEnd = tick;
     }
 
+    const regimeKind = this.sim?.governanceSystem?.getSettlementGovernance?.(dynasty.settlementId)?.regimeKind || "tribal";
+    if (regimeKind === "republic" || regimeKind === "democracy" || regimeKind === "dictatorship") {
+      dynasty.monarchId = null;
+      dynasty.monarchName = "Seat Vacant";
+      return null;
+    }
+
     let successor = null;
     let disputed = false;
 
@@ -868,13 +875,23 @@ export class DynastySystem {
 
     // Verify living monarchs, pretenders & succession crisis escalation
     for (const dynasty of this.dynasties.values()) {
+      const regimeKind = this.sim?.governanceSystem?.getSettlementGovernance?.(dynasty.settlementId)?.regimeKind || "tribal";
       if (dynasty.monarchId) {
         const monarch = this.sim._agentById(dynasty.monarchId);
         if (!monarch || !monarch.alive) {
           if (dynasty.civilWar?.active) {
             this.resolveCivilWar(dynasty, "usurpation");
-          } else {
+          } else if (regimeKind === "monarchy" || regimeKind === "tribal") {
             this.handleMonarchDeath(dynasty, { id: dynasty.monarchId, name: dynasty.monarchName }, "natural causes");
+          } else {
+            const oldNode = dynasty.lineage.find(n => n.id === dynasty.monarchId);
+            if (oldNode) {
+              oldNode.alive = false;
+              if (oldNode.deathTick == null) oldNode.deathTick = tick;
+              if (oldNode.reignStart != null && oldNode.reignEnd == null) oldNode.reignEnd = tick;
+            }
+            dynasty.monarchId = null;
+            dynasty.monarchName = "Seat Vacant";
           }
         }
       }
@@ -910,9 +927,9 @@ export class DynastySystem {
         continue;
       }
 
-      // Build succession crisis tension on weak legitimacy in sizable realms
+      // Build succession crisis tension on weak legitimacy in sizable royal/tribal realms
       const pop = settlement.population || settlement.agentIds?.size || 0;
-      if (dynasty.legitimacy < 45 && pop >= 10 && dynasty.pretenderId) {
+      if ((regimeKind === "monarchy" || regimeKind === "tribal") && dynasty.legitimacy < 45 && pop >= 10 && dynasty.pretenderId) {
         const inc = Math.max(5, Math.round((45 - dynasty.legitimacy) * 0.55));
         dynasty.crisisTension = Math.min(100, (dynasty.crisisTension || 0) + inc);
         if (dynasty.crisisTension >= 100) {
@@ -970,9 +987,11 @@ export class DynastySystem {
       system.agentDynastyMap = new Map(data.agentDynastyMap);
     }
 
-    // Restore isMonarch flag on agents
+    // Restore isMonarch flag on agents only for hereditary/tribal monarchies
     for (const d of system.dynasties.values()) {
-      if (d.monarchId && sim?._agentById) {
+      const regimeKind = sim?.governanceSystem?.getSettlementGovernance?.(d.settlementId)?.regimeKind;
+      const isCrownRegime = !regimeKind || regimeKind === "monarchy" || regimeKind === "tribal";
+      if (d.monarchId && sim?._agentById && isCrownRegime) {
         const monarch = sim._agentById(d.monarchId);
         if (monarch) monarch.isMonarch = true;
       }

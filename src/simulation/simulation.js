@@ -34,6 +34,7 @@ import { EspionageSystem } from "../systems/espionageSystem.js";
 import { FortificationSystem } from "../systems/fortificationSystem.js";
 import { GovernanceSystem } from "../systems/governanceSystem.js";
 import { CrisisSystem } from "../systems/crisisSystem.js";
+import { PoliticsSystem } from "../systems/politicsSystem.js";
 import {
   recordDeadDossier,
   buildAgentBiography,
@@ -48,6 +49,7 @@ import {
   applyWarringScenario,
   applyModernNuclearScenario,
   applyEpochBookmarkScenario,
+  applyCuratedScenario,
 } from "./modules/scenarios.js";
 import {
   updateEnvironment as runUpdateEnvironment,
@@ -218,6 +220,7 @@ export class Simulation {
       causes: {}
     };
     this.metricsHistory = [];
+    this.metricsArchive = [];
 
     // High-agent performance scaling & Spatial LOD (1,000-2,500 agents)
     this._inSimTick = false;
@@ -318,6 +321,7 @@ export class Simulation {
     this.fortificationSystem = new FortificationSystem(this);
     this.governanceSystem = new GovernanceSystem(this);
     this.crisisSystem = new CrisisSystem(this);
+    this.politicsSystem = new PoliticsSystem(this);
     
     // Session statistics
     this.birthsThisSession = 0;
@@ -385,13 +389,18 @@ export class Simulation {
         this.mortalityStats.causes[cause] = (this.mortalityStats.causes[cause] || 0) + 1;
       }
       const fallenAgent = this._agentById(data.agentId);
-      if (fallenAgent && ((fallenAgent.kills || 0) >= 1 || fallenAgent.isMonarch || fallenAgent.legendaryWeapon)) {
+      if (fallenAgent && ((fallenAgent.kills || 0) >= 1 || fallenAgent.isMonarch || fallenAgent.politicalRole || fallenAgent.legendaryWeapon)) {
         const sName = fallenAgent.settlementId
           ? (this.settlementSystem?.settlements?.get(fallenAgent.settlementId)?.name || 'Wilds')
           : 'Wilds';
         if (!this.fallenHeroes.some(h => h.id === fallenAgent.id)) {
           const deathAge = Math.floor(fallenAgent.age || data.age || 0);
           const cause = data.cause || 'natural';
+          const polInfo = this.politicsSystem?.getAgentPoliticalInfo?.(fallenAgent.id) || null;
+          const politicalRole = polInfo?.officeTitle ?? fallenAgent.politicalRole ?? null;
+          const ambition = polInfo
+            ? { id: polInfo.ambitionId, label: polInfo.ambitionLabel, icon: polInfo.ambitionIcon }
+            : (fallenAgent.ambition ? { ...fallenAgent.ambition } : null);
           this.fallenHeroes.push({
             id: fallenAgent.id,
             name: fallenAgent.name,
@@ -406,20 +415,25 @@ export class Simulation {
             battlesFought: fallenAgent.battlesFought || 0,
             settlementName: sName,
             isMonarch: !!fallenAgent.isMonarch,
+            politicalRole,
+            ambition,
             age: deathAge,
             deathTick: this.clock?.tick ?? 0,
             cause,
             deathDetail: fallenAgent.deathDetail || null,
-            biography: this.buildAgentBiography(fallenAgent, { alive: false, deathCause: cause, deathDetail: fallenAgent.deathDetail || null, age: deathAge, settlementName: sName }),
+            biography: this.buildAgentBiography({ ...fallenAgent, politicalRole, ambition }, { alive: false, deathCause: cause, deathDetail: fallenAgent.deathDetail || null, age: deathAge, settlementName: sName }),
             x: fallenAgent.x,
             y: fallenAgent.y
           });
-          this.fallenHeroes.sort((a, b) => (b.kills - a.kills) || ((b.isMonarch ? 1 : 0) - (a.isMonarch ? 1 : 0)) || (a.id - b.id));
+          this.fallenHeroes.sort((a, b) => (b.kills - a.kills) || ((b.isMonarch ? 1 : 0) - (a.isMonarch ? 1 : 0)) || ((b.politicalRole ? 1 : 0) - (a.politicalRole ? 1 : 0)) || (a.id - b.id));
           if (this.fallenHeroes.length > 24) this.fallenHeroes.length = 24;
         }
       }
       if (this.dynastySystem) {
         this.dynastySystem.onAgentDied({ id: data.agentId, name: data.name }, data.cause || "natural");
+      }
+      if (this.politicsSystem) {
+        this.politicsSystem.onAgentDied({ id: data.agentId, name: data.name }, data.cause || "natural");
       }
       // Memory: nearby survivors witness the death and remember it (trauma).
       if (Number.isFinite(data.x) && Number.isFinite(data.y)) {
@@ -622,6 +636,13 @@ export class Simulation {
 
     if (this._scenario === 'modern_nuclear') {
       this.applyModernNuclearScenario();
+    } else if (
+      this._scenario === 'island_armada' ||
+      this._scenario === 'atomic_cold_war' ||
+      this._scenario === 'golden_builders' ||
+      this._scenario === 'shattered_tribes'
+    ) {
+      this.applyCuratedScenario(this._scenario);
     } else if ((this.worldConfig?.startingEpoch ?? 1) > 1) {
       this.applyEpochBookmarkScenario(this.worldConfig.startingEpoch);
     } else if (this.governanceSystem && this.settlementSystem) {
@@ -903,6 +924,7 @@ export class Simulation {
       this.updatePioneers(); // god-spawned wanderers found new villages
       this.updateCulture(); // Societies & Culture
       this.updateGovernance(); // State governments & social laws
+      this.updatePolitics(); // Kings, court lords, vassals, elections, coups & ambitions
       this.updateCrises(); // Historical era crises & mitigation
       this.updateEconomy();
       this.updateCrafting();
@@ -974,6 +996,12 @@ export class Simulation {
   updateGovernance() {
     if (this.governanceSystem) {
       this.governanceSystem.update(this.clock.tick);
+    }
+  }
+
+  updatePolitics() {
+    if (this.politicsSystem) {
+      this.politicsSystem.update(this.clock.tick);
     }
   }
 
@@ -1918,6 +1946,10 @@ export class Simulation {
     return applyEpochBookmarkScenario(this, targetEpoch);
   }
 
+  applyCuratedScenario(scenarioId) {
+    return applyCuratedScenario(this, scenarioId);
+  }
+
   setSettlementGovernment(settlementId, governmentId) {
     return this.governanceSystem
       ? this.governanceSystem.setSettlementGovernment(Number(settlementId), governmentId, { byPlayer: true, tick: this.clock?.tick ?? 0 })
@@ -1942,39 +1974,245 @@ export class Simulation {
       : { ok: false, reason: "Crisis system unavailable" };
   }
 
+  holdSettlementElection(settlementId) {
+    if (!this.politicsSystem) return { ok: false, reason: "Politics system unavailable" };
+    const summary = this.politicsSystem.holdElection(Number(settlementId), "Snap Election");
+    return summary
+      ? { ok: true, summary }
+      : { ok: false, reason: "Election requires an active republic or democracy" };
+  }
+
+  stageSettlementCoup(settlementId, actorId = null, reason = "Military Junta Coup") {
+    if (!this.politicsSystem) return { ok: false, reason: "Politics system unavailable" };
+    const state = this.politicsSystem.stageCoup(Number(settlementId), actorId != null ? Number(actorId) : null, reason);
+    return state
+      ? { ok: true, state }
+      : { ok: false, reason: "Unable to stage coup in this settlement" };
+  }
+
+  sparkSettlementRevolution(settlementId, targetKind = "democracy", actorId = null, reason = "Popular Revolution") {
+    if (!this.politicsSystem) return { ok: false, reason: "Politics system unavailable" };
+    const state = this.politicsSystem.sparkRevolution(Number(settlementId), targetKind, actorId != null ? Number(actorId) : null, reason);
+    return state
+      ? { ok: true, state }
+      : { ok: false, reason: "Unable to spark revolution in this settlement" };
+  }
+
+  sculptTerrainAt(x, y, delta = 18) {
+    const protectedCenters = [];
+    if (this.settlementSystem?.settlements) {
+      for (const s of this.settlementSystem.settlements.values()) {
+        if (s && !s.ruined && s.center) {
+          protectedCenters.push(s.center);
+        }
+      }
+    }
+    const result = this.world.sculptTerrain(x, y, delta, 2.5, protectedCenters);
+    if (result?.changedTiles > 0) {
+      this._occStamp = -1;
+      this._bldgDirtySeq = (this._bldgDirtySeq + 1) | 0;
+    }
+    return result;
+  }
+
+  inspireWonderAt(x, y) {
+    const tick = this.clock?.tick ?? 0;
+    let nearest = null;
+    let minDist = 30;
+    if (this.settlementSystem?.settlements) {
+      for (const s of this.settlementSystem.settlements.values()) {
+        if (!s || s.ruined || !s.center) continue;
+        const d = Math.hypot(s.center.x - x, s.center.y - y);
+        if (d < minDist) {
+          minDist = d;
+          nearest = s;
+        }
+      }
+    }
+    if (!nearest) return { ok: false, reason: "No settlement within reach" };
+
+    const ageSys = this.civilizationAgeSystem;
+    let targetLabel = "Monument & Scholars";
+    let wonderCompleted = false;
+    let boostedBuilding = null;
+
+    // 1. Boost unfinished Monument or Wonder in progress
+    if (ageSys) {
+      let activeWonder = ageSys.wonders?.get?.(nearest.id);
+      if (!activeWonder) {
+        activeWonder = ageSys.commissionWonder?.(nearest.id, null, tick);
+      }
+      if (activeWonder && !activeWonder.complete) {
+        const beforeStage = activeWonder.stage || 1;
+        ageSys.advanceWonderProgress(nearest.id, 48, tick);
+        targetLabel = `${activeWonder.name} (Stage ${activeWonder.stage}/${activeWonder.maxStage || 3})`;
+        wonderCompleted = Boolean(activeWonder.complete);
+        if (activeWonder.stage > beforeStage || wonderCompleted) {
+          targetLabel = `${activeWonder.name}${wonderCompleted ? " Completed!" : ` -> Stage ${activeWonder.stage}`}`;
+        }
+      } else {
+        const state = ageSys.getSettlementAge?.(nearest.id);
+        if (state) {
+          state.knowledgePoints = (state.knowledgePoints || 0) + 45;
+          targetLabel = `${nearest.name} (+45 Knowledge & Renown)`;
+        }
+      }
+    }
+
+    // Also accelerate nearest incomplete monument/landmark building if present
+    for (const b of this.buildings || []) {
+      if (!b || b.isRuined || b.settlementId !== nearest.id) continue;
+      if (typeof b.isMonument === "function" && b.isMonument()) {
+        if (!b.complete) {
+          b.constructionProgress = Math.min(100, (b.constructionProgress || 0) + 50);
+          if (b.constructionProgress >= 100) {
+            b.complete = true;
+            b.isComplete = true;
+          }
+          boostedBuilding = b;
+          break;
+        }
+      }
+    }
+
+    if (nearest.culture) {
+      nearest.culture.culturalRenown = (nearest.culture.culturalRenown || 0) + 8;
+    }
+
+    // Uplift local citizens' morale
+    for (const aId of nearest.agentIds || []) {
+      const a = this._agentById(aId);
+      if (a && a.alive && a.needs) {
+        a.needs.morale = Math.min(100, (a.needs.morale ?? 65) + 12);
+      }
+    }
+
+    this.chronicleSystem?.add?.("wonder", `🏛️ Divine Inspiration swept ${nearest.name}, accelerating ${targetLabel}!`, {
+      icon: "🏛️",
+      settlementId: nearest.id,
+      x: nearest.center.x,
+      y: nearest.center.y,
+    });
+
+    if (this.warfareSystem?.combatEffects) {
+      this.warfareSystem.combatEffects.push({
+        x: boostedBuilding?.x ?? nearest.center.x,
+        y: boostedBuilding?.y ?? nearest.center.y,
+        type: "loot",
+        label: `🏛️ +48 Wonder Inspiration!`,
+        duration: 28,
+      });
+    }
+
+    return {
+      ok: true,
+      settlementId: nearest.id,
+      settlementName: nearest.name,
+      label: targetLabel,
+      wonderCompleted,
+    };
+  }
+
   recordMetricsSnapshot() {
     const tick = this.clock?.tick ?? 0;
     if (tick > 0 && tick % 20 === 0) {
       evaluateGreatFigures(this);
     }
     if (!Array.isArray(this.metricsHistory)) this.metricsHistory = [];
+    if (!Array.isArray(this.metricsArchive)) this.metricsArchive = [];
     const prev = this.metricsHistory[this.metricsHistory.length - 1];
     if (prev && prev.tick === tick) return prev;
 
-    let activeSettlements = 0;
-    let food = 0;
-    let wood = 0;
-    let ore = 0;
-    if (this.settlementSystem?.settlements) {
-      for (const s of this.settlementSystem.settlements.values()) {
-        if (!s || s.ruined) continue;
-        activeSettlements++;
-        const st = s.stockpile || {};
-        food += Math.round((st.food || 0) + (st.bread || 0));
-        wood += Math.round((st.wood || 0) + (st.plank || 0));
-        ore += Math.round((st.ore || 0) + (st.iron_ingot || 0));
-      }
-    }
-
+    const RAW_STOCK_KEYS = new Set(["food", "wood", "ore", "stone", "water"]);
+    const sBldgBonusMap = new Map();
     let completedBuildings = 0;
     let blueprints = 0;
     if (Array.isArray(this.buildings)) {
       for (const b of this.buildings) {
         if (!b || b.isRuined) continue;
-        if (b.complete) completedBuildings++;
-        else blueprints++;
+        if (b.complete) {
+          completedBuildings++;
+          if (b.settlementId != null) {
+            const cur = sBldgBonusMap.get(b.settlementId) || { count: 0, econ: 0 };
+            cur.count += 1;
+            const bt = b.buildingType || b.type;
+            if (bt === "bank") cur.econ += 40;
+            else if (bt === "factory") cur.econ += 35;
+            else if (bt === "market" || bt === "dock" || bt === "warehouse") cur.econ += 22;
+            else if (bt === "workshop" || bt === "granary" || bt === "windmill") cur.econ += 15;
+            else cur.econ += 10;
+            sBldgBonusMap.set(b.settlementId, cur);
+          }
+        } else {
+          blueprints++;
+        }
       }
     }
+
+    const activeWarsArr = this.diplomacySystem?.activeWars || [];
+    const atWarSet = new Set();
+    for (const w of activeWarsArr) {
+      if (!w) continue;
+      if (w.attackerId != null) atWarSet.add(w.attackerId);
+      if (w.defenderId != null) atWarSet.add(w.defenderId);
+    }
+
+    let activeSettlements = 0;
+    let food = 0;
+    let wood = 0;
+    let ore = 0;
+    let stone = 0;
+    let craftedGoods = 0;
+    let wealth = 0;
+    const kingdomRows = [];
+
+    if (this.settlementSystem?.settlements) {
+      for (const s of this.settlementSystem.settlements.values()) {
+        if (!s || s.ruined) continue;
+        activeSettlements++;
+        const st = s.stockpile || {};
+        const sFood = Math.round((st.food || 0) + (st.bread || 0));
+        const sWood = Math.round((st.wood || 0) + (st.plank || 0));
+        const sOre = Math.round((st.ore || 0) + (st.iron_ingot || 0));
+        const sStone = Math.round(st.stone || 0);
+        let sCrafted = 0;
+        for (const [k, val] of Object.entries(st)) {
+          if (!RAW_STOCK_KEYS.has(k) && typeof val === "number" && Number.isFinite(val) && val > 0) {
+            sCrafted += val;
+          }
+        }
+        sCrafted = Math.round(sCrafted);
+        const bMeta = sBldgBonusMap.get(s.id) || { count: 0, econ: 0 };
+        const sWealth = Math.round(
+          (st.food || 0) * 1 +
+          (st.wood || 0) * 1.2 +
+          (st.ore || 0) * 2 +
+          (st.stone || 0) * 1.5 +
+          sCrafted * 3 +
+          bMeta.econ
+        );
+        food += sFood;
+        wood += sWood;
+        ore += sOre;
+        stone += sStone;
+        craftedGoods += sCrafted;
+        wealth += sWealth;
+
+        const ledger = this.tradeSystem?.settlementLedger?.get?.(s.id);
+        kingdomRows.push({
+          id: s.id,
+          name: s.name,
+          color: s.bannerColor || "#38bdf8",
+          pop: s.population || s.agentIds?.size || 0,
+          wealth: sWealth,
+          food: sFood,
+          tradeCount: (ledger?.exports || 0) + (ledger?.imports || 0),
+          atWar: atWarSet.has(s.id),
+        });
+      }
+    }
+
+    kingdomRows.sort((a, b) => b.pop - a.pop || a.id - b.id);
 
     let soldiers = 0;
     let faithSum = 0;
@@ -1988,27 +2226,65 @@ export class Simulation {
       }
     }
 
+    const causes = this.mortalityStats?.causes || {};
+    const combatDeaths =
+      (causes.combat || 0) +
+      (causes.war || 0) +
+      (causes.naval || 0) +
+      (causes["naval bombardment"] || 0);
+
+    const tradeRoutesActive = Array.isArray(this.tradeSystem?.tradeRoutes)
+      ? this.tradeSystem.tradeRoutes.filter((r) => r && r.active !== false).length
+      : 0;
+    const tradeVolume =
+      (this.tradeSystem?.stats?.totalCargoMoved || 0) +
+      (this.navalSystem?.stats?.bargeCargoMoved || 0);
+
     const snap = {
       tick,
       year: this.clock?.getYear ? this.clock.getYear() : Math.floor(tick / 400) + 1,
+      seasonIndex: Math.floor((tick % 400) / 100),
       population: living,
       births: this.birthsThisSession || 0,
       deaths: this.deathsThisSession || 0,
+      combatDeaths,
       settlements: activeSettlements,
       food,
       wood,
       ore,
+      stone,
+      craftedGoods,
+      wealth,
+      tradeVolume: Math.round(tradeVolume),
+      tradeRoutes: tradeRoutesActive,
       buildings: completedBuildings,
       blueprints,
       soldiers,
-      activeWars: this.diplomacySystem?.activeWars ? this.diplomacySystem.activeWars.length : 0,
+      activeWars: activeWarsArr.length,
       warbands: this.warfareSystem?.warbands ? this.warfareSystem.warbands.size : 0,
       avgFaith: living > 0 ? Math.round((faithSum / living) * 10) / 10 : 0,
+      kingdoms: kingdomRows.slice(0, 8),
     };
 
     this.metricsHistory.push(snap);
-    if (this.metricsHistory.length > 120) {
-      this.metricsHistory.shift();
+    if (this.metricsHistory.length > 160) {
+      const shifted = this.metricsHistory.shift();
+      if (shifted) {
+        const lastArch = this.metricsArchive[this.metricsArchive.length - 1];
+        if (!lastArch || shifted.tick - lastArch.tick >= 60) {
+          this.metricsArchive.push(shifted);
+          if (this.metricsArchive.length > 240) {
+            const compacted = [];
+            const len = this.metricsArchive.length;
+            for (let i = 0; i < len; i++) {
+              if (i === 0 || i % 2 === 0 || i >= len - 24) {
+                compacted.push(this.metricsArchive[i]);
+              }
+            }
+            this.metricsArchive = compacted;
+          }
+        }
+      }
     }
     return snap;
   }
@@ -2135,24 +2411,105 @@ export class Simulation {
       { key: "elders", label: "Elders (58+y)", count: elders, color: "#c084fc" },
     ].filter((b) => b.count > 0);
 
+    const RAW_STOCK_KEYS = new Set(["food", "wood", "ore", "stone", "water"]);
+    const INGOT_STOCK_KEYS = new Set(["iron_ingot", "steel_ingot", "bronze_ingot", "rail_parts", "refined_fuel", "microchips", "fusion_core"]);
+    const GEAR_STOCK_KEYS = new Set(["weapon_sword", "weapon_bow", "weapon_musket", "weapon_rifle", "armor_shield", "pickaxe", "axe", "hammer", "hoe", "saw", "gunpowder"]);
+    const LUXURY_STOCK_KEYS = new Set(["jewel", "pottery"]);
+
     const settlements = [];
     let totalRefugeesMigrated = 0;
     let totalFestivalsHeld = 0;
     let activeGoldenAges = 0;
+
+    // Economic flow accumulators for filtered scope
+    const stockpileBreakdown = {
+      raw: { food: 0, wood: 0, ore: 0, stone: 0 },
+      crafted: { bread: 0, plank: 0, ingots: 0, gear: 0, luxury: 0, other: 0 },
+    };
+    const workshopBySettlement = new Map();
+    if (this.craftingSystem?.workshops) {
+      for (const w of this.craftingSystem.workshops.values()) {
+        if (!w || w.settlementId == null) continue;
+        const cur = workshopBySettlement.get(w.settlementId) || { count: 0, active: 0, workers: 0 };
+        cur.count += 1;
+        if (w.activeTask) cur.active += 1;
+        cur.workers += Array.isArray(w.assignedWorkers) ? w.assignedWorkers.length : 0;
+        workshopBySettlement.set(w.settlementId, cur);
+      }
+    }
+
+    const activeWars = this.diplomacySystem?.activeWars || [];
+    const routesList = this.tradeSystem?.tradeRoutes || [];
+    const settlementRouteCounts = new Map();
+    for (const r of routesList) {
+      if (!r || r.active === false) continue;
+      settlementRouteCounts.set(r.from, (settlementRouteCounts.get(r.from) || 0) + 1);
+      settlementRouteCounts.set(r.to, (settlementRouteCounts.get(r.to) || 0) + 1);
+    }
+
+    // Per-settlement agent & building counts
+    const agentJobBySettlement = new Map();
+    for (const a of (this.agents || [])) {
+      if (!a || !a.alive || a.settlementId == null) continue;
+      let rec = agentJobBySettlement.get(a.settlementId);
+      if (!rec) {
+        rec = { soldiers: 0, farmers: 0, gatherers: 0, hunters: 0, lumberjacks: 0, miners: 0, craftsmen: 0 };
+        agentJobBySettlement.set(a.settlementId, rec);
+      }
+      if (a.job === "soldier" || a.militaryDuty) rec.soldiers++;
+      if (a.job === "farmer") rec.farmers++;
+      else if (a.job === "gatherer") rec.gatherers++;
+      else if (a.job === "hunter") rec.hunters++;
+      else if (a.job === "lumberjack") rec.lumberjacks++;
+      else if (a.job === "miner") rec.miners++;
+      else if (a.job === "craftsman") rec.craftsmen++;
+    }
+
+    const bldgStatsBySettlement = new Map();
+    let scopeBlueprints = 0;
+    for (const b of (this.buildings || [])) {
+      if (!b || b.isRuined || b.settlementId == null) continue;
+      if (filterSid == null || b.settlementId === filterSid) {
+        if (!b.complete) scopeBlueprints++;
+      }
+      if (!b.complete) continue;
+      let rec = bldgStatsBySettlement.get(b.settlementId);
+      if (!rec) {
+        rec = { total: 0, farms: 0, windmills: 0, granaries: 0, factories: 0, markets: 0, banks: 0, econValue: 0 };
+        bldgStatsBySettlement.set(b.settlementId, rec);
+      }
+      rec.total++;
+      const bt = b.buildingType || b.type;
+      if (bt === "farm") rec.farms++;
+      else if (bt === "windmill") rec.windmills++;
+      else if (bt === "granary") rec.granaries++;
+      else if (bt === "factory") rec.factories++;
+      else if (bt === "market") rec.markets++;
+      else if (bt === "bank") rec.banks++;
+
+      if (bt === "bank") rec.econValue += 40;
+      else if (bt === "factory") rec.econValue += 35;
+      else if (bt === "market" || bt === "dock" || bt === "warehouse") rec.econValue += 22;
+      else if (bt === "workshop" || bt === "granary" || bt === "windmill") rec.econValue += 15;
+      else rec.econValue += 10;
+    }
+
+    const fishingBoatsBySettlement = new Map();
+    for (const v of (this.navalSystem?.vessels || [])) {
+      if (v && v.kind === "fishing" && v.settlementId != null) {
+        fishingBoatsBySettlement.set(v.settlementId, (fishingBoatsBySettlement.get(v.settlementId) || 0) + 1);
+      }
+    }
+
+    let scopeFoodProd = 0;
+    let scopeFoodCons = 0;
+    let scopeWoodProd = 0;
+    let scopeWoodCons = 0;
+    let scopeOreProd = 0;
+    let scopeOreCons = 0;
+    let scopeCraftedProd = 0;
+
     if (this.settlementSystem?.settlements) {
-      const soldierMap = new Map();
-      for (const a of (this.agents || [])) {
-        if (a && a.alive && a.settlementId != null && (a.job === "soldier" || a.militaryDuty)) {
-          soldierMap.set(a.settlementId, (soldierMap.get(a.settlementId) || 0) + 1);
-        }
-      }
-      const bldgMap = new Map();
-      for (const b of (this.buildings || [])) {
-        if (b && !b.isRuined && b.complete && b.settlementId != null) {
-          bldgMap.set(b.settlementId, (bldgMap.get(b.settlementId) || 0) + 1);
-        }
-      }
-      const activeWars = this.diplomacySystem?.activeWars || [];
       const nowTick = this.clock?.tick ?? 0;
       for (const s of this.settlementSystem.settlements.values()) {
         if (!s || s.ruined) continue;
@@ -2172,9 +2529,90 @@ export class Simulation {
         totalRefugeesMigrated += refugeesReceived;
         totalFestivalsHeld += festivalsHeld;
         if (goldenAgeActive) activeGoldenAges++;
+
+        const jobs = agentJobBySettlement.get(s.id) || { soldiers: 0, farmers: 0, gatherers: 0, hunters: 0, lumberjacks: 0, miners: 0, craftsmen: 0 };
+        const bRec = bldgStatsBySettlement.get(s.id) || { total: 0, farms: 0, windmills: 0, granaries: 0, factories: 0, markets: 0, banks: 0, econValue: 0 };
+        const wsRec = workshopBySettlement.get(s.id) || { count: 0, active: 0, workers: 0 };
+        const boats = fishingBoatsBySettlement.get(s.id) || 0;
+
+        const foodProducedPerYear = Math.round(
+          jobs.farmers * 18 +
+          jobs.gatherers * 12 +
+          jobs.hunters * 14 +
+          boats * 16 +
+          bRec.farms * 6 +
+          bRec.windmills * 8
+        );
+        const foodConsumedPerYear = Math.max(
+          1,
+          Math.round(pop * 1.4 + (pop >= 12 ? 4 : 0) - Math.min(pop * 0.35, bRec.granaries * 4))
+        );
+        const netFoodPerYear = foodProducedPerYear - foodConsumedPerYear;
+        const woodProducedPerYear = Math.round(jobs.lumberjacks * 16 + wsRec.count * 2);
+        const woodConsumedPerYear = Math.round((pop >= 6 ? 4 + Math.floor(pop / 18) * 4 : 1) + wsRec.active * 3);
+        const oreProducedPerYear = Math.round(jobs.miners * 12);
+        const oreConsumedPerYear = Math.round(bRec.factories * 4 + wsRec.active * 2);
+        const craftedPerYear = Math.round(wsRec.active * 14 + jobs.craftsmen * 6 + bRec.factories * 10);
+
+        if (filterSid == null || filterSid === s.id) {
+          scopeFoodProd += foodProducedPerYear;
+          scopeFoodCons += foodConsumedPerYear;
+          scopeWoodProd += woodProducedPerYear;
+          scopeWoodCons += woodConsumedPerYear;
+          scopeOreProd += oreProducedPerYear;
+          scopeOreCons += oreConsumedPerYear;
+          scopeCraftedProd += craftedPerYear;
+
+          stockpileBreakdown.raw.food += Math.round(st.food || 0);
+          stockpileBreakdown.raw.wood += Math.round(st.wood || 0);
+          stockpileBreakdown.raw.ore += Math.round(st.ore || 0);
+          stockpileBreakdown.raw.stone += Math.round(st.stone || 0);
+          stockpileBreakdown.crafted.bread += Math.round(st.bread || 0);
+          stockpileBreakdown.crafted.plank += Math.round(st.plank || 0);
+          for (const [k, v] of Object.entries(st)) {
+            if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) continue;
+            if (RAW_STOCK_KEYS.has(k) || k === "bread" || k === "plank") continue;
+            if (INGOT_STOCK_KEYS.has(k)) stockpileBreakdown.crafted.ingots += Math.round(v);
+            else if (GEAR_STOCK_KEYS.has(k)) stockpileBreakdown.crafted.gear += Math.round(v);
+            else if (LUXURY_STOCK_KEYS.has(k)) stockpileBreakdown.crafted.luxury += Math.round(v);
+            else stockpileBreakdown.crafted.other += Math.round(v);
+          }
+        }
+
+        let craftedStock = 0;
+        for (const [k, v] of Object.entries(st)) {
+          if (!RAW_STOCK_KEYS.has(k) && typeof v === "number" && Number.isFinite(v) && v > 0) {
+            craftedStock += v;
+          }
+        }
+        craftedStock = Math.round(craftedStock);
+        const wealth = Math.round(
+          (st.food || 0) * 1 +
+          (st.wood || 0) * 1.2 +
+          (st.ore || 0) * 2 +
+          (st.stone || 0) * 1.5 +
+          craftedStock * 3 +
+          bRec.econValue
+        );
+
+        const ledger = this.tradeSystem?.settlementLedger?.get?.(s.id) || { exports: 0, imports: 0, tradeTrips: 0 };
+        const tradeRoutesCount = settlementRouteCounts.get(s.id) || 0;
+        const tradeVolume = Math.round((ledger.exports || 0) + (ledger.imports || 0));
+
+        const dynId = this.dynastySystem?.settlementDynastyMap?.get?.(s.id) ?? null;
+        const dyn = dynId != null ? this.dynastySystem?.dynasties?.get?.(dynId) : null;
+        const monarchId = dyn?.monarchId ?? null;
+        const monarchName = dyn?.monarchName || s.leadership || null;
+
+        let economicStatus = "Balanced";
+        if (warCount > 0 && tradeRoutesCount === 0 && netFoodPerYear < 0) economicStatus = "Blockaded";
+        else if ((st.food || 0) + (st.bread || 0) < Math.max(6, pop * 0.5) || netFoodPerYear < -4) economicStatus = "Deficit";
+        else if (netFoodPerYear >= 10 && wealth >= 120) economicStatus = "Surplus";
+
         settlements.push({
           id: s.id,
           name: s.name,
+          bannerColor: s.bannerColor || "#38bdf8",
           tier: s.tier || "Village",
           tierIcon: s.tierIcon || "🏡",
           eraName: ageInfo?.ageName || ageInfo?.name || "Tribal",
@@ -2183,8 +2621,25 @@ export class Simulation {
           food: Math.round((st.food || 0) + (st.bread || 0)),
           wood: Math.round((st.wood || 0) + (st.plank || 0)),
           ore: Math.round((st.ore || 0) + (st.iron_ingot || 0)),
-          buildingsCount: bldgMap.get(s.id) || 0,
-          soldiersCount: soldierMap.get(s.id) || 0,
+          stone: Math.round(st.stone || 0),
+          craftedStock,
+          wealth,
+          foodProducedPerYear,
+          foodConsumedPerYear,
+          netFoodPerYear,
+          woodPerYear: woodProducedPerYear - woodConsumedPerYear,
+          workshopsCount: wsRec.count,
+          tradeRoutesCount,
+          exports: Math.round(ledger.exports || 0),
+          imports: Math.round(ledger.imports || 0),
+          tradeVolume,
+          economicStatus,
+          monarchId,
+          monarchName,
+          dynastyId: dyn?.id ?? null,
+          dynastyName: dyn?.name ?? null,
+          buildingsCount: bRec.total,
+          soldiersCount: jobs.soldiers,
           defenseMultiplier: fortInfo?.defenseMultiplier || 1,
           creedId,
           creedName: creedMeta?.name || "Folk",
@@ -2202,6 +2657,121 @@ export class Simulation {
       }
       settlements.sort((a, b) => b.population - a.population || a.id - b.id);
     }
+
+    // Combined dual-tier history
+    const combinedMap = new Map();
+    for (const pt of (this.metricsArchive || [])) {
+      if (pt && pt.tick != null) combinedMap.set(pt.tick, pt);
+    }
+    for (const pt of (this.metricsHistory || [])) {
+      if (pt && pt.tick != null) combinedMap.set(pt.tick, pt);
+    }
+    const combinedHistory = Array.from(combinedMap.values()).sort((a, b) => a.tick - b.tick);
+
+    // Chart milestone markers from Chronicle
+    const PIN_KINDS = new Set(["war", "peace", "era", "wonder", "plague", "famine", "founding", "dynasty", "politics", "ruin", "figure"]);
+    const rawPins = [];
+    const seenPinKey = new Set();
+    const collectPins = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const e of arr) {
+        if (!e || !PIN_KINDS.has(e.kind)) continue;
+        if (filterSid != null) {
+          const matchSid = e.settlementId === filterSid || e.attackerId === filterSid || e.defenderId === filterSid;
+          if (!matchSid) continue;
+        }
+        const dedup = `${e.tick}_${e.kind}_${e.text?.slice(0, 24) || ""}`;
+        if (seenPinKey.has(dedup)) continue;
+        seenPinKey.add(dedup);
+        rawPins.push({
+          id: e.id ?? dedup,
+          tick: e.tick ?? 0,
+          year: e.year ?? Math.floor((e.tick ?? 0) / 400) + 1,
+          kind: e.kind,
+          label: e.text || e.kind,
+          settlementId: e.settlementId ?? e.attackerId ?? null,
+          settlementName: e.settlementName ?? null,
+          warId: e.warId ?? null,
+          x: e.x ?? null,
+          y: e.y ?? null,
+        });
+      }
+    };
+    collectPins(this.chronicleSystem?.milestones);
+    collectPins(this.chronicleSystem?.entries);
+    rawPins.sort((a, b) => a.tick - b.tick);
+    const milestones = rawPins.length > 72
+      ? rawPins.filter((_, idx) => idx === 0 || idx === rawPins.length - 1 || idx % Math.ceil(rawPins.length / 72) === 0)
+      : rawPins;
+
+    // Trade routes matrix & workshop summary
+    const sMap = this.settlementSystem?.settlements;
+    const routes = [];
+    let landRoutes = 0;
+    let bargeRoutes = 0;
+    for (const r of routesList) {
+      if (!r) continue;
+      if (filterSid != null && r.from !== filterSid && r.to !== filterSid) continue;
+      const sFrom = sMap?.get?.(r.from);
+      const sTo = sMap?.get?.(r.to);
+      if (!sFrom || !sTo || sFrom.ruined || sTo.ruined) continue;
+      const mode = r.transportMode === "barge" ? "barge" : "land";
+      if (r.active !== false) {
+        if (mode === "barge") bargeRoutes++;
+        else landRoutes++;
+      }
+      const rel = this.diplomacySystem?.getRelation?.(r.from, r.to);
+      const sanctioned = (rel?.sanctionedUntil || 0) > (this.clock?.tick ?? 0);
+      const atWar = rel?.status === "war";
+      const status = !r.active ? "Paused" : atWar ? "Disrupted" : sanctioned ? "Sanctioned" : "Active";
+      routes.push({
+        id: r.id,
+        fromId: sFrom.id,
+        fromName: sFrom.name,
+        fromColor: sFrom.bannerColor || "#38bdf8",
+        toId: sTo.id,
+        toName: sTo.name,
+        toColor: sTo.bannerColor || "#38bdf8",
+        transportMode: mode,
+        distance: Math.round(r.distance || 0),
+        tripsCompleted: r.tripsCompleted || 0,
+        cargoMoved: Math.round(r.cargoMoved || 0),
+        lastResource: r.lastResource || null,
+        status,
+        sanctioned,
+        atWar,
+      });
+    }
+    routes.sort((a, b) => b.cargoMoved - a.cargoMoved || b.tripsCompleted - a.tripsCompleted || a.distance - b.distance);
+
+    const activeCaravans = (this.tradeSystem?.caravans || []).filter((c) => {
+      if (!c) return false;
+      if (filterSid == null) return true;
+      const route = routesList.find((r) => r.id === c.routeId);
+      return route && (route.from === filterSid || route.to === filterSid);
+    }).length;
+    const activeBarges = (this.navalSystem?.vessels || []).filter((v) => {
+      if (!v || v.kind !== "barge") return false;
+      if (filterSid == null) return true;
+      return v.settlementId === filterSid || v.targetSettlementId === filterSid;
+    }).length;
+
+    const goodsTraded = Object.entries(this.tradeSystem?.stats?.goodsTraded || {})
+      .map(([resource, amount]) => ({ resource, amount: Math.round(amount || 0) }))
+      .filter((g) => g.amount > 0)
+      .sort((a, b) => b.amount - a.amount || a.resource.localeCompare(b.resource));
+
+    const workshopSummary = this.craftingSystem?.getWorkshopSummary?.(filterSid) || {
+      totalWorkshops: 0,
+      activeWorkshops: 0,
+      assignedWorkers: 0,
+      queuedTasks: 0,
+      storedItems: 0,
+      totalCrafted: 0,
+      totalBatchesCompleted: 0,
+      bySubtype: {},
+      byItem: {},
+    };
 
     return {
       demographics: {
@@ -2227,7 +2797,38 @@ export class Simulation {
       religions,
       professions,
       settlements,
-      history: Array.isArray(this.metricsHistory) ? this.metricsHistory : [],
+      history: combinedHistory,
+      milestones,
+      economy: {
+        flows: {
+          foodProducedPerYear: scopeFoodProd,
+          foodConsumedPerYear: scopeFoodCons,
+          netFoodPerYear: scopeFoodProd - scopeFoodCons,
+          woodProducedPerYear: scopeWoodProd,
+          woodConsumedPerYear: scopeWoodCons + scopeBlueprints * 3,
+          netWoodPerYear: scopeWoodProd - (scopeWoodCons + scopeBlueprints * 3),
+          oreProducedPerYear: scopeOreProd,
+          oreConsumedPerYear: scopeOreCons,
+          netOrePerYear: scopeOreProd - scopeOreCons,
+          craftedPerYear: scopeCraftedProd,
+        },
+        stockpileBreakdown,
+        workshops: workshopSummary,
+        trade: {
+          totalRoutes: routes.length,
+          landRoutes,
+          bargeRoutes,
+          activeCaravans,
+          activeBarges,
+          totalTrades: this.tradeSystem?.stats?.totalTrades || 0,
+          totalCargoMoved: Math.round((this.tradeSystem?.stats?.totalCargoMoved || 0)),
+          fairExchanges: this.tradeSystem?.stats?.fairExchanges || 0,
+          fishCaught: Math.round(this.navalSystem?.stats?.fishCaught || 0),
+          bargeDeliveries: this.navalSystem?.stats?.bargeDeliveries || 0,
+          goodsTraded,
+          routes: routes.slice(0, 24),
+        },
+      },
     };
   }
 

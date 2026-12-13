@@ -13,6 +13,14 @@ export class InfrastructureSystem {
         this.roads = []; // Array of road segments
         this.irrigation = []; // Array of irrigation channels
         this.bridges = []; // Array of bridge structures
+        this.railConvoys = []; // Active deterministic steam/electric freight trains
+        this.nextRailConvoyId = 1;
+        this.railStats = {
+            dispatches: 0,
+            tripsCompleted: 0,
+            cargoDelivered: 0,
+            raided: 0,
+        };
         
         this.ROAD_BUILD_COST = { wood: 5, stone: 2 };
         this.IRRIGATION_BUILD_COST = { wood: 3, stone: 5 };
@@ -151,6 +159,7 @@ export class InfrastructureSystem {
 
     update() {
         const currentTick = this.sim.clock.tick;
+        this.updateRailConvoys(currentTick);
         
         if (currentTick - this.lastUpdate >= this.UPDATE_INTERVAL) {
             this.lastUpdate = currentTick;
@@ -161,6 +170,225 @@ export class InfrastructureSystem {
             }
             if (currentTick > 0 && currentTick % 200 === 0) {
                 this.planAutonomousBridges();
+            }
+        }
+    }
+
+    /**
+     * Deterministic Rail Freight Convoys between operational Rail Depots (Epoch 7+).
+     * Zero RNG calls; carries real cargo and can be disrupted by enemy warbands.
+     */
+    updateRailConvoys(tick) {
+        const sim = this.sim;
+        if (!sim || !Array.isArray(sim.buildings) || !sim.settlementSystem?.settlements) return;
+        const settlements = sim.settlementSystem.settlements;
+
+        // 1. Dispatch new rail convoys every 25 ticks from active rail_depot hubs
+        if (tick % 25 === 0 && this.railConvoys.length < 10) {
+            const depots = [];
+            for (let i = 0; i < sim.buildings.length; i++) {
+                const b = sim.buildings[i];
+                if (!b || b.buildingType !== 'rail_depot' || !b.complete || b.isRuined) continue;
+                if ((b.health !== undefined && b.health <= 0) || b.settlementId == null) continue;
+                const s = settlements.get(b.settlementId);
+                if (!s || s.ruined) continue;
+                depots.push({ b, s });
+            }
+            depots.sort((a, b) => (a.b.id - b.b.id));
+
+            for (let i = 0; i < depots.length; i++) {
+                if (this.railConvoys.length >= 10) break;
+                const { b: depot, s: origin } = depots[i];
+                const activeFromOrigin = this.railConvoys.filter(
+                    (c) => c && c.state !== 'wrecked' && c.originSettlementId === origin.id
+                ).length;
+                const cap = Math.min(2, depot.level || 1);
+                if (activeFromOrigin >= cap) continue;
+
+                // Pick deterministic peaceful partner depot or industrial neighbor
+                let targetSettlement = null;
+                let targetDepot = null;
+                let bestScore = -Infinity;
+                for (let j = 0; j < depots.length; j++) {
+                    if (i === j) continue;
+                    const cand = depots[j];
+                    const rel = sim.diplomacySystem?.getRelation?.(origin.id, cand.s.id);
+                    if (rel?.status === 'war') continue;
+                    const dist = Math.hypot(cand.b.x - depot.x, cand.b.y - depot.y);
+                    const score = 150 - dist + (cand.b.level || 1) * 10;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        targetSettlement = cand.s;
+                        targetDepot = cand.b;
+                    }
+                }
+                if (!targetSettlement) {
+                    const others = Array.from(settlements.values())
+                        .filter((s) => s && !s.ruined && s.id !== origin.id && s.center)
+                        .sort((a, b) => a.id - b.id);
+                    for (const s of others) {
+                        const rel = sim.diplomacySystem?.getRelation?.(origin.id, s.id);
+                        if (rel?.status === 'war') continue;
+                        const dist = Math.hypot(s.center.x - depot.x, s.center.y - depot.y);
+                        if (dist <= 95) {
+                            targetSettlement = s;
+                            break;
+                        }
+                    }
+                }
+
+                const destX = targetDepot ? targetDepot.x + 0.5 : (targetSettlement?.center ? Math.floor(targetSettlement.center.x) + 0.5 : Math.min((sim.world?.width || 160) - 4, depot.x + 12));
+                const destY = targetDepot ? targetDepot.y + 0.5 : (targetSettlement?.center ? Math.floor(targetSettlement.center.y) + 0.5 : depot.y + 0.5);
+                if (Math.hypot(destX - (depot.x + 0.5), destY - (depot.y + 0.5)) < 4) continue;
+
+                const eraId = sim.civilizationAgeSystem?.getSettlementAge?.(origin.id)?.ageId || 7;
+                const cargoCycle = ['ore', 'wood', 'food', 'crafted_goods'];
+                const convoyId = this.nextRailConvoyId++;
+                const cargoType = cargoCycle[(convoyId + origin.id) % cargoCycle.length];
+                const cargoAmount = 4 + Math.min(8, eraId - 5) + ((depot.level || 1) * 2);
+                const maxHp = 130 + (depot.level || 1) * 35;
+
+                this.railConvoys.push({
+                    id: convoyId,
+                    name: `${origin.name} Express #${convoyId}`,
+                    originSettlementId: origin.id,
+                    targetSettlementId: targetSettlement?.id ?? origin.id,
+                    originName: origin.name,
+                    targetName: targetSettlement?.name || `${origin.name} Foundry Loop`,
+                    factionColor: origin.bannerColor || '#f59e0b',
+                    eraId,
+                    cargoType,
+                    cargoAmount,
+                    state: 'outbound', // outbound -> returning -> wrecked
+                    x: depot.x + 0.5,
+                    y: depot.y + 0.5,
+                    originX: depot.x + 0.5,
+                    originY: depot.y + 0.5,
+                    targetX: destX,
+                    targetY: destY,
+                    vx: 0,
+                    vy: 0,
+                    hp: maxHp,
+                    maxHp,
+                    tripsCompleted: 0,
+                    dispatchedTick: tick,
+                });
+                this.railStats.dispatches++;
+            }
+        }
+
+        // 2. Advance each active rail convoy along its corridor & check wartime interdiction
+        const speedBase = 0.42;
+        for (let i = this.railConvoys.length - 1; i >= 0; i--) {
+            const c = this.railConvoys[i];
+            if (!c || c.state === 'wrecked') {
+                this.railConvoys.splice(i, 1);
+                continue;
+            }
+            const origin = settlements.get(c.originSettlementId);
+            const target = settlements.get(c.targetSettlementId);
+            if (!origin || origin.ruined) {
+                this.railConvoys.splice(i, 1);
+                continue;
+            }
+
+            const goalX = c.state === 'returning' ? c.originX : c.targetX;
+            const goalY = c.state === 'returning' ? c.originY : c.targetY;
+            const dx = goalX - c.x;
+            const dy = goalY - c.y;
+            const dist = Math.hypot(dx, dy);
+            const step = speedBase + Math.max(0, (c.eraId || 7) - 7) * 0.05;
+
+            if (dist <= step) {
+                c.x = goalX;
+                c.y = goalY;
+                if (c.state === 'outbound') {
+                    // Deliver freight to destination (or origin treasury on foundry loop)
+                    const receiver = (target && !target.ruined) ? target : origin;
+                    receiver.stockpile = receiver.stockpile || { food: 0, wood: 0, ore: 0 };
+                    if (c.cargoType === 'crafted_goods') {
+                        receiver.stockpile.ore = (receiver.stockpile.ore || 0) + Math.ceil(c.cargoAmount * 0.5);
+                        receiver.stockpile.wood = (receiver.stockpile.wood || 0) + Math.ceil(c.cargoAmount * 0.5);
+                    } else {
+                        receiver.stockpile[c.cargoType] = (receiver.stockpile[c.cargoType] || 0) + c.cargoAmount;
+                    }
+                    this.railStats.cargoDelivered += c.cargoAmount;
+                    if (sim.warfareSystem?.combatEffects && sim.warfareSystem.combatEffects.length < 44) {
+                        sim.warfareSystem.combatEffects.push({
+                            x: c.x,
+                            y: c.y,
+                            type: 'resource_gain',
+                            label: `🚂 +${c.cargoAmount} ${c.cargoType === 'crafted_goods' ? 'goods' : c.cargoType}`,
+                            color: '#fde68a',
+                            duration: 24,
+                        });
+                    }
+                    c.state = 'returning';
+                    c.cargoType = c.cargoType === 'ore' ? 'food' : 'ore';
+                } else {
+                    origin.stockpile = origin.stockpile || { food: 0, wood: 0, ore: 0 };
+                    origin.stockpile[c.cargoType] = (origin.stockpile[c.cargoType] || 0) + Math.ceil(c.cargoAmount * 0.75);
+                    this.railStats.tripsCompleted++;
+                    this.railStats.cargoDelivered += Math.ceil(c.cargoAmount * 0.75);
+                    c.tripsCompleted = (c.tripsCompleted || 0) + 1;
+                    // Retire after round trip so depots re-dispatch fresh convoys or rotate partners
+                    this.railConvoys.splice(i, 1);
+                    continue;
+                }
+            } else {
+                const vx = (dx / dist) * step;
+                const vy = (dy / dist) * step;
+                c.vx = vx;
+                c.vy = vy;
+                c.x += vx;
+                c.y += vy;
+            }
+
+            // Hostile raid check every 4 ticks
+            if (tick % 4 === 0 && sim.warfareSystem?.warbands) {
+                for (const wb of sim.warfareSystem.warbands.values()) {
+                    if (!wb || !wb.active || wb.settlementId === c.originSettlementId) continue;
+                    const rel = sim.diplomacySystem?.getRelation?.(wb.settlementId, c.originSettlementId);
+                    if (rel?.status !== 'war') continue;
+                    let hit = false;
+                    for (let sIdx = 0; sIdx < (wb.soldiers?.length || 0); sIdx++) {
+                        const ag = sim._agentById(wb.soldiers[sIdx]);
+                        if (ag && ag.alive && Math.hypot(ag.x - c.x, ag.y - c.y) <= 3.2) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (hit) {
+                        c.hp = Math.max(0, c.hp - 22);
+                        if (sim.warfareSystem.combatEffects && sim.warfareSystem.combatEffects.length < 44) {
+                            sim.warfareSystem.combatEffects.push({
+                                x: c.x,
+                                y: c.y,
+                                type: c.hp <= 0 ? 'explosion' : 'tracer_fire',
+                                fromX: c.x - 1,
+                                fromY: c.y - 1,
+                                toX: c.x,
+                                toY: c.y,
+                                duration: 16,
+                            });
+                        }
+                        if (c.hp <= 0) {
+                            c.state = 'wrecked';
+                            this.railStats.raided++;
+                            sim.eventBus?.emit('RAIL_CONVOY_RAIDED', {
+                                convoyId: c.id,
+                                name: c.name,
+                                originId: c.originSettlementId,
+                                originName: c.originName,
+                                raiderSettlementId: wb.settlementId,
+                                x: c.x,
+                                y: c.y,
+                                tick,
+                            });
+                        }
+                        break;
+                    }
+                }
             }
         }
     }
@@ -860,6 +1088,9 @@ export class InfrastructureSystem {
             roads: this.roads,
             irrigation: this.irrigation,
             bridges: this.bridges,
+            railConvoys: Array.isArray(this.railConvoys) ? this.railConvoys.map((c) => ({ ...c })) : [],
+            nextRailConvoyId: this.nextRailConvoyId || 1,
+            railStats: { ...this.railStats },
             lastUpdate: this.lastUpdate,
             bridgeSeq: this.bridgeSeq || 0,
             roadSeq: this.roadSeq || 0,
@@ -871,6 +1102,16 @@ export class InfrastructureSystem {
         if (data.roads) this.roads = data.roads;
         if (data.irrigation) this.irrigation = data.irrigation;
         if (data.bridges) this.bridges = data.bridges;
+        this.railConvoys = Array.isArray(data.railConvoys) ? data.railConvoys.map((c) => ({ ...c })) : [];
+        this.nextRailConvoyId = data.nextRailConvoyId ?? (this.railConvoys.length + 1);
+        if (data.railStats) {
+            this.railStats = {
+                dispatches: data.railStats.dispatches || 0,
+                tripsCompleted: data.railStats.tripsCompleted || 0,
+                cargoDelivered: data.railStats.cargoDelivered || 0,
+                raided: data.railStats.raided || 0,
+            };
+        }
         if (data.lastUpdate !== undefined) this.lastUpdate = data.lastUpdate;
         if (data.bridgeSeq !== undefined) this.bridgeSeq = data.bridgeSeq;
         if (data.roadSeq !== undefined) this.roadSeq = data.roadSeq;

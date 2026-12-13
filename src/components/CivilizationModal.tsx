@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import type { CivilizationFocusTarget, CivilizationModalTab } from '../types';
+export type { CivilizationModalTab };
 import { DynastiesTab } from './civilization/DynastiesTab';
 import { DiplomacyTab } from './civilization/DiplomacyTab';
 import { WarRoomTab } from './civilization/WarRoomTab';
@@ -10,24 +12,14 @@ import { GovernmentAndLawsTab } from './civilization/GovernmentAndLawsTab';
 import { CitiesHistoryTab } from './civilization/CitiesHistoryTab';
 import { TimelineAndRecordsTab } from './civilization/TimelineAndRecordsTab';
 
-export type CivilizationModalTab =
-  | 'timeline'
-  | 'dynasties'
-  | 'cities'
-  | 'epochs'
-  | 'governance'
-  | 'diplomacy'
-  | 'warroom'
-  | 'wonders'
-  | 'heroes'
-  | 'statistics';
-
 export interface CivilizationModalProps {
   isOpen: boolean;
   onClose: () => void;
   simulation: any;
   requestedTab?: CivilizationModalTab | null;
+  focusTarget?: CivilizationFocusTarget | null;
   onSelectAgent?: (id: number) => void;
+  onSelectSettlement?: (settlementId: number) => void;
   onSelectBuilding?: (buildingId: number) => void;
   onImposeSanctions?: (fromId: number, targetId: number) => void;
   onIssueUltimatum?: (fromId: number, targetId: number, demand?: string) => void;
@@ -67,7 +59,9 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
   onClose,
   simulation,
   requestedTab = null,
+  focusTarget = null,
   onSelectAgent,
+  onSelectSettlement,
   onSelectBuilding,
   onImposeSanctions,
   onIssueUltimatum,
@@ -87,17 +81,35 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
   onPanTo,
   onFollowAgent,
 }) => {
-  const [activeTab, setActiveTab] = useState<ModalTab>(requestedTab || 'dynasties');
-  const [lastSync, setLastSync] = useState<{ isOpen: boolean; requestedTab: ModalTab | null }>({
+  const [activeTab, setActiveTab] = useState<ModalTab>(focusTarget?.tab || requestedTab || 'dynasties');
+  const [localFocus, setLocalFocus] = useState<CivilizationFocusTarget | null>(focusTarget);
+  const [lastSync, setLastSync] = useState<{
+    isOpen: boolean;
+    requestedTab: ModalTab | null;
+    focusTarget: CivilizationFocusTarget | null;
+  }>({
     isOpen,
     requestedTab,
+    focusTarget,
   });
   const [, setUiRevision] = useState(0);
 
-  if (lastSync.isOpen !== isOpen || lastSync.requestedTab !== requestedTab) {
-    setLastSync({ isOpen, requestedTab });
-    if (isOpen && requestedTab) {
-      setActiveTab(requestedTab);
+  if (
+    lastSync.isOpen !== isOpen ||
+    lastSync.requestedTab !== requestedTab ||
+    lastSync.focusTarget !== focusTarget
+  ) {
+    setLastSync({ isOpen, requestedTab, focusTarget });
+    if (isOpen) {
+      if (focusTarget?.tab) {
+        setActiveTab(focusTarget.tab);
+        setLocalFocus(focusTarget);
+      } else if (requestedTab) {
+        setActiveTab(requestedTab);
+        setLocalFocus(null);
+      }
+    } else {
+      setLocalFocus(null);
     }
   }
 
@@ -115,6 +127,20 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
   const activeCivilWars = dynasties.filter((d) => d.civilWar?.active);
   const activeCrisesCount = sim.crisisSystem ? (sim.crisisSystem.getActiveCrises() || []).length : 0;
   const bumpUi = () => setUiRevision((n) => n + 1);
+
+  const handleOpenWarFromTab = (opts?: {
+    settlementId?: number | null;
+    warPair?: [number, number] | null;
+    warId?: string | number | null;
+  }) => {
+    setLocalFocus({
+      tab: 'warroom',
+      settlementId: opts?.settlementId ?? null,
+      warPair: opts?.warPair ?? null,
+      warId: opts?.warId ?? null,
+    });
+    setActiveTab('warroom');
+  };
 
   return (
     <div className="fixed inset-0 z-[100] bg-slate-950/95 backdrop-blur-xl flex flex-col text-slate-50">
@@ -296,7 +322,9 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             simulation={sim}
             settlements={settlements}
             onSelectAgent={onSelectAgent}
+            onSelectSettlement={onSelectSettlement}
             onSelectBuilding={onSelectBuilding}
+            onOpenWar={(opts) => handleOpenWarFromTab(opts)}
             onPanTo={onPanTo}
             onClose={onClose}
           />
@@ -307,9 +335,11 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             simulation={sim}
             dynasties={dynasties}
             settlements={settlements}
+            focusDynastyId={localFocus?.tab === 'dynasties' ? localFocus.dynastyId : null}
             onRenameSettlement={onRenameSettlement}
             onRenameAgent={onRenameAgent}
             onSelectAgent={onSelectAgent}
+            onSelectSettlement={onSelectSettlement}
             onPanTo={onPanTo}
             onClose={onClose}
             onRefresh={bumpUi}
@@ -320,7 +350,10 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
           <CitiesHistoryTab
             simulation={sim}
             settlements={settlements}
+            focusSettlementId={localFocus?.tab === 'cities' ? localFocus.settlementId : null}
             onRenameSettlement={onRenameSettlement}
+            onSelectSettlement={onSelectSettlement}
+            onSelectAgent={onSelectAgent}
             onPanTo={onPanTo}
             onClose={onClose}
           />
@@ -355,6 +388,8 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             simulation={sim}
             settlements={settlements}
             treaties={treaties}
+            onSelectSettlement={onSelectSettlement}
+            onOpenWar={(warPair) => handleOpenWarFromTab({ warPair })}
             onImposeSanctions={onImposeSanctions}
             onIssueUltimatum={onIssueUltimatum}
             onLaunchNuke={onLaunchNuke}
@@ -371,6 +406,11 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
             wars={wars}
             warHistory={warHistory}
             activeCivilWars={activeCivilWars}
+            focusWarPair={localFocus?.tab === 'warroom' ? localFocus.warPair : null}
+            focusSettlementId={localFocus?.tab === 'warroom' ? localFocus.settlementId : null}
+            focusWarId={localFocus?.tab === 'warroom' ? localFocus.warId : null}
+            onSelectSettlement={onSelectSettlement}
+            onSelectAgent={onSelectAgent}
             onPanTo={onPanTo}
             onClose={onClose}
             onRefresh={bumpUi}
@@ -413,6 +453,9 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
           <StatisticsTab
             simulation={sim}
             onRenameSettlement={onRenameSettlement}
+            onSelectSettlement={onSelectSettlement}
+            onSelectAgent={onSelectAgent}
+            onOpenWar={(sid) => handleOpenWarFromTab({ settlementId: sid })}
             onPanTo={onPanTo}
             onClose={onClose}
           />

@@ -242,6 +242,20 @@ export const Dock: React.FC<DockProps> = ({ currentTool, onSelectTool }) => {
           >
             🌋 Quake
           </button>
+          <button
+            className={getToolBtnClass('raise_terrain')}
+            onClick={() => onSelectTool('raise_terrain')}
+            title="Raise terrain elevation smoothly (reclaim sea into dry land)"
+          >
+            🏔️ Raise
+          </button>
+          <button
+            className={getToolBtnClass('lower_terrain')}
+            onClick={() => onSelectTool('lower_terrain')}
+            title="Lower terrain elevation smoothly (carve channels or lakes)"
+          >
+            🕳️ Lower
+          </button>
 
           <div className="w-px h-6 bg-white/12 mx-1 shrink-0" />
 
@@ -254,6 +268,13 @@ export const Dock: React.FC<DockProps> = ({ currentTool, onSelectTool }) => {
             title="Inspire faith & spread nearby settlement creed across citizens"
           >
             🙏 Inspire Faith
+          </button>
+          <button
+            className={getToolBtnClass('inspire_wonder')}
+            onClick={() => onSelectTool('inspire_wonder')}
+            title="Accelerate Great Wonder construction & scholar breakthroughs in nearest realm"
+          >
+            🏛️ Inspire Wonder
           </button>
           <button
             className={getToolBtnClass('nuke')}

@@ -2,6 +2,74 @@ import { Agent } from "../agent.js";
 import { Building } from "../building.js";
 import { getAgeConfigById } from "../../systems/civilizationAgeSystem.js";
 
+export const CURATED_SCENARIOS = [
+  {
+    id: "warring",
+    name: "Warring Kingdoms",
+    icon: "⚔️",
+    tagline: "Stone Age feuds across open continents",
+    worldConfig: {
+      terrainProfile: "continents",
+      resourceRichness: "balanced",
+      startingSettlements: 3,
+      startingEpoch: 1,
+      disastersEnabled: true,
+    },
+  },
+  {
+    id: "island_armada",
+    name: "Island Armada",
+    icon: "⛵",
+    tagline: "Archipelago fleets, coastal raids & sea trade",
+    worldConfig: {
+      terrainProfile: "archipelago",
+      resourceRichness: "balanced",
+      startingSettlements: 4,
+      startingEpoch: 4,
+      disastersEnabled: true,
+    },
+  },
+  {
+    id: "atomic_cold_war",
+    name: "Atomic Cold War",
+    icon: "☢️",
+    tagline: "Radar shields, nuclear deterrence & rail grids",
+    worldConfig: {
+      terrainProfile: "continents",
+      resourceRichness: "abundant",
+      startingSettlements: 4,
+      startingEpoch: 8,
+      disastersEnabled: true,
+    },
+  },
+  {
+    id: "golden_builders",
+    name: "Golden Renaissance",
+    icon: "🏛️",
+    tagline: "Rich guilds racing to raise Great Wonders",
+    worldConfig: {
+      terrainProfile: "continents",
+      resourceRichness: "abundant",
+      startingSettlements: 3,
+      startingEpoch: 5,
+      disastersEnabled: false,
+    },
+  },
+  {
+    id: "shattered_tribes",
+    name: "Shattered Tribes",
+    icon: "🔥",
+    tagline: "Six clans clashing over sparse highlands",
+    worldConfig: {
+      terrainProfile: "highlands",
+      resourceRichness: "sparse",
+      startingSettlements: 6,
+      startingEpoch: 1,
+      disastersEnabled: true,
+    },
+  },
+];
+
 // Step H: "Warring Kingdoms" starter scenario. Takes the towns founded at
 // world init and makes them hereditary rivals: warlike cultures (raised
 // belligerence, lowered cooperation) plus pre-seeded grievance feuds that
@@ -397,5 +465,112 @@ export function applyModernNuclearScenario(sim) {
         skipAllyCall: true,
       }
     );
+  }
+}
+
+/**
+ * Curated Start-Screen Scenarios: builds on applyEpochBookmarkScenario cleanly
+ * without breaking legacy 'warring' or 'modern_nuclear' determinism.
+ */
+export function applyCuratedScenario(sim, scenarioId) {
+  const settlements = [...(sim.settlementSystem?.settlements?.values?.() || [])]
+    .filter((s) => s && !s.ruined && s.center)
+    .sort((a, b) => a.id - b.id);
+  if (settlements.length === 0) return;
+
+  if (scenarioId === "island_armada") {
+    applyEpochBookmarkScenario(sim, sim.worldConfig?.startingEpoch ?? 4);
+    for (const s of settlements) {
+      if (s.culture?.values) {
+        s.culture.values.belligerence = 0.68;
+        s.culture.values.cooperation = 0.42;
+        s.culture.ethos = "Maritime Armada";
+      }
+      if (s.stockpile) {
+        s.stockpile.wood = (s.stockpile.wood || 0) + 55;
+        s.stockpile.ore = (s.stockpile.ore || 0) + 30;
+      }
+    }
+    if (sim.diplomacySystem && settlements.length >= 2) {
+      for (let i = 0; i + 1 < settlements.length; i++) {
+        sim.diplomacySystem.seedFeud(settlements[i].id, settlements[i + 1].id, 110);
+      }
+    }
+    return;
+  }
+
+  if (scenarioId === "atomic_cold_war") {
+    applyEpochBookmarkScenario(sim, Math.max(8, sim.worldConfig?.startingEpoch ?? 8));
+    for (let i = 0; i < settlements.length; i++) {
+      const s = settlements[i];
+      if (s.culture?.values) {
+        s.culture.values.belligerence = 0.72;
+        s.culture.values.cooperation = 0.34;
+        s.culture.ethos = i % 2 === 0 ? "Strategic Bloc" : "Atomic Republic";
+      }
+      const prog = sim.civilizationAgeSystem?.getNuclearProgram?.(s.id);
+      if (prog) {
+        prog.unlocked = true;
+        prog.warheads = Math.max(prog.warheads || 0, 2);
+        prog.doctrine = "deterrence";
+      }
+    }
+    if (sim.diplomacySystem && settlements.length >= 2) {
+      if (settlements.length >= 4) {
+        sim.diplomacySystem.formAlliance(settlements[0].id, settlements[2].id, 0);
+        sim.diplomacySystem.formAlliance(settlements[1].id, settlements[3].id, 0);
+      }
+      sim.diplomacySystem.imposeSanctions(
+        settlements[0].id,
+        settlements[1].id,
+        "Atomic non-proliferation & Cold War embargo",
+        0
+      );
+      sim.diplomacySystem.seedFeud(settlements[0].id, settlements[1].id, 130);
+    }
+    return;
+  }
+
+  if (scenarioId === "golden_builders") {
+    applyEpochBookmarkScenario(sim, Math.max(5, sim.worldConfig?.startingEpoch ?? 5));
+    for (const s of settlements) {
+      if (s.culture?.values) {
+        s.culture.values.industriousness = 0.88;
+        s.culture.values.cooperation = 0.82;
+        s.culture.values.belligerence = 0.22;
+        s.culture.ethos = "Renaissance Patron";
+        s.culture.culturalRenown = Math.max(s.culture.culturalRenown || 0, 32);
+      }
+      if (s.stockpile) {
+        s.stockpile.food = (s.stockpile.food || 0) + 60;
+        s.stockpile.wood = (s.stockpile.wood || 0) + 60;
+        s.stockpile.ore = (s.stockpile.ore || 0) + 45;
+      }
+      sim.civilizationAgeSystem?.commissionWonder?.(s.id, null, 0);
+      sim.civilizationAgeSystem?.advanceWonderProgress?.(s.id, 35, 0);
+    }
+    if (sim.diplomacySystem && settlements.length >= 2) {
+      sim.diplomacySystem.formAlliance(settlements[0].id, settlements[1].id, 0);
+    }
+    return;
+  }
+
+  if (scenarioId === "shattered_tribes") {
+    applyEpochBookmarkScenario(sim, Math.max(1, sim.worldConfig?.startingEpoch ?? 1));
+    for (const s of settlements) {
+      if (s.culture?.values) {
+        s.culture.values.belligerence = 0.85;
+        s.culture.values.cooperation = 0.2;
+        s.culture.ethos = "Highland Clan";
+      }
+    }
+    if (sim.diplomacySystem) {
+      for (let i = 0; i + 1 < settlements.length; i++) {
+        sim.diplomacySystem.seedFeud(settlements[i].id, settlements[i + 1].id, 140);
+      }
+      if (settlements.length >= 3) {
+        sim.diplomacySystem.seedFeud(settlements[0].id, settlements[settlements.length - 1].id, 140);
+      }
+    }
   }
 }
