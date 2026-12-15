@@ -1,5 +1,23 @@
 // 2.5D Moving Entities Pass: Wildlife, Naval Vessels, Agents, Tanks, Aircraft & Thought Bubbles.
 
+const ENT_LUT_STEPS = 16;
+function makeEntLut(rgb) {
+  const arr = new Array(ENT_LUT_STEPS);
+  for (let i = 0; i < ENT_LUT_STEPS; i++) {
+    arr[i] = `rgba(${rgb}, ${(i / (ENT_LUT_STEPS - 1)).toFixed(2)})`;
+  }
+  return arr;
+}
+function entLut(lut, alpha) {
+  const idx = alpha <= 0 ? 0 : alpha >= 1 ? ENT_LUT_STEPS - 1 : ((alpha * (ENT_LUT_STEPS - 1) + 0.5) | 0);
+  return lut[idx];
+}
+const LUT_WAKE = makeEntLut("186, 230, 253");
+const LUT_IRON_PUFF = makeEntLut("148, 163, 184");
+const LUT_PLASMA = makeEntLut("168, 85, 247");
+const LUT_JET_FLAME = makeEntLut("249, 115, 22");
+const LUT_STEAM_PUFF = makeEntLut("226, 232, 240");
+
 /**
  * 2.5D Wildlife Graphics: Stags, Boars, and Wolves.
  */
@@ -101,7 +119,7 @@ export function render25DVessel(r, v, screen, elev) {
 
   if (zoom >= 5.5) {
     const wakePulse = 0.28 + 0.14 * Math.sin(now * 0.008 + (v.id || 0));
-    ctx.strokeStyle = `rgba(186, 230, 253, ${wakePulse.toFixed(2)})`;
+    ctx.strokeStyle = entLut(LUT_WAKE, wakePulse);
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.ellipse(screen.x, screen.y + 1, s * 1.15, s * 0.48, 0, 0, Math.PI * 2);
@@ -165,7 +183,7 @@ export function render25DVessel(r, v, screen, elev) {
       ctx.fillStyle = "#0f172a";
       ctx.fillRect(screen.x - ws * 0.12, vy - ws * 1.05, ws * 0.22, ws * 0.58);
       const puff = ((now * 0.004 + (v.id || 0)) % 1);
-      ctx.fillStyle = `rgba(148, 163, 184, ${(0.5 * (1 - puff)).toFixed(2)})`;
+      ctx.fillStyle = entLut(LUT_IRON_PUFF, 0.5 * (1 - puff));
       ctx.beginPath();
       ctx.arc(screen.x - ws * (0.04 + puff * 0.55), vy - ws * (1.15 + puff * 0.55), ws * (0.16 + puff * 0.24), 0, Math.PI * 2);
       ctx.fill();
@@ -581,7 +599,7 @@ export function render25DAgent(r, agent, screen, elev) {
     } else if (weaponType === "orbital_striker") {
       // Orbital Aerospace Gunship
       const plasma = 0.7 + 0.3 * Math.sin(now * 0.05 + (agent.id || 0));
-      ctx.fillStyle = `rgba(168, 85, 247, ${(0.85 * plasma).toFixed(2)})`;
+      ctx.fillStyle = entLut(LUT_PLASMA, 0.85 * plasma);
       ctx.beginPath();
       ctx.moveTo(screen.x - ps * 0.75, airY - ps * 0.1);
       ctx.lineTo(screen.x - ps * 1.35, airY);
@@ -603,7 +621,7 @@ export function render25DAgent(r, agent, screen, elev) {
       ctx.fill();
     } else {
       const flame = 0.7 + 0.3 * Math.sin(now * 0.04 + (agent.id || 0));
-      ctx.fillStyle = `rgba(249, 115, 22, ${(0.8 * flame).toFixed(2)})`;
+      ctx.fillStyle = entLut(LUT_JET_FLAME, 0.8 * flame);
       ctx.beginPath();
       ctx.moveTo(screen.x - ps * 0.75, airY - ps * 0.08);
       ctx.lineTo(screen.x - ps * (1.2 + flame * 0.35), airY);
@@ -1077,7 +1095,7 @@ export function render25DTrain(r, c, screen, elev) {
     ctx.fillStyle = "#1e293b";
     ctx.fillRect(screen.x + s * 0.58, screen.y - s * 1.24 + chugBob, s * 0.18, s * 0.34);
     const puff = ((now * 0.004 + (c.id || 0) * 0.7) % 1);
-    ctx.fillStyle = `rgba(226, 232, 240, ${(0.55 * (1 - puff)).toFixed(2)})`;
+    ctx.fillStyle = entLut(LUT_STEAM_PUFF, 0.55 * (1 - puff));
     ctx.beginPath();
     ctx.arc(screen.x + s * 0.65 - puff * s * 0.85, screen.y - s * 1.32 - puff * s * 0.7, s * (0.16 + puff * 0.26), 0, Math.PI * 2);
     ctx.fill();

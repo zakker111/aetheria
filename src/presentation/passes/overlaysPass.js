@@ -8,6 +8,33 @@ import {
 
 const _rgbaCache = new Map();
 
+const ALPHA_STEPS = 16;
+function makeAlphaLut(rgb) {
+  const arr = new Array(ALPHA_STEPS);
+  for (let i = 0; i < ALPHA_STEPS; i++) {
+    arr[i] = `rgba(${rgb}, ${(i / (ALPHA_STEPS - 1)).toFixed(2)})`;
+  }
+  return arr;
+}
+function alphaLut(lut, alpha) {
+  const idx = alpha <= 0 ? 0 : alpha >= 1 ? ALPHA_STEPS - 1 : ((alpha * (ALPHA_STEPS - 1) + 0.5) | 0);
+  return lut[idx];
+}
+
+const LUT_RADAR_BEAM = makeAlphaLut("52, 211, 153");
+const LUT_RADAR_CORE = makeAlphaLut("110, 231, 183");
+const LUT_FUSION_GLOW = makeAlphaLut("34, 211, 238");
+const LUT_FUSION_CORE = makeAlphaLut("165, 243, 252");
+const LUT_IND_GLOW = makeAlphaLut("56, 189, 248");
+const LUT_IND_CORE = makeAlphaLut("125, 211, 252");
+const LUT_TUNGSTEN_GLOW = makeAlphaLut("254, 240, 138");
+const LUT_TUNGSTEN_CORE = makeAlphaLut("254, 249, 195");
+const LUT_GAS_GLOW = makeAlphaLut("251, 191, 36");
+const LUT_GAS_CORE = makeAlphaLut("253, 224, 71");
+const LUT_HEARTH_GLOW = makeAlphaLut("251, 146, 60");
+const LUT_HEARTH_CORE = makeAlphaLut("253, 186, 116");
+const LUT_TRAIN_ELEC = makeAlphaLut("103, 232, 249");
+
 export function hexToRgba(hex, alpha) {
   if (typeof hex !== "string" || !hex.startsWith("#")) return `rgba(239, 68, 68, ${alpha})`;
   const key = `${hex}_${alpha}`;
@@ -439,6 +466,7 @@ export function renderMapLensOverlay(r) {
 
     // Diplomatic network chords (war / alliance / tension)
     const relations = sim.diplomacySystem?.relations;
+    const screen2 = r._pTmp2 || (r._pTmp2 = { x: 0, y: 0 });
     if (relations && relations.size > 0) {
       ctx.font = "bold 10px sans-serif";
       ctx.textAlign = "center";
@@ -446,10 +474,10 @@ export function renderMapLensOverlay(r) {
         const s1 = settlements.get(rel.settlementA);
         const s2 = settlements.get(rel.settlementB);
         if (!s1?.center || !s2?.center || s1.ruined || s2.ruined) continue;
-        const p1 = r.worldToScreen(s1.center.x, s1.center.y);
-        const p2 = r.worldToScreen(s2.center.x, s2.center.y);
-        const midX = (p1.x + p2.x) * 0.5;
-        const midY = (p1.y + p2.y) * 0.5;
+        r.worldToScreenFast(s1.center.x, s1.center.y, null, screen);
+        r.worldToScreenFast(s2.center.x, s2.center.y, null, screen2);
+        const midX = (screen.x + screen2.x) * 0.5;
+        const midY = (screen.y + screen2.y) * 0.5;
 
         if (rel.status === "war") {
           ctx.strokeStyle = "rgba(239, 68, 68, 0.88)";
@@ -468,8 +496,8 @@ export function renderMapLensOverlay(r) {
         }
 
         ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
+        ctx.moveTo(screen.x, screen.y);
+        ctx.lineTo(screen2.x, screen2.y);
         ctx.stroke();
 
         ctx.setLineDash([]);
@@ -490,7 +518,7 @@ export function renderMapLensOverlay(r) {
         if (!s?.center || s.ruined) continue;
         const pol = polSys.getSettlementPolitics?.(s.id);
         if (!pol) continue;
-        const p = r.worldToScreen(s.center.x, s.center.y);
+        r.worldToScreenFast(s.center.x, s.center.y, null, screen);
         const rad = (s.radius || 8) * radScale;
         const rIcon = regimeIconMap[pol.regimeKind] || "🏛️";
         const vassalSuffix = pol.vassals?.length > 0
@@ -500,9 +528,9 @@ export function renderMapLensOverlay(r) {
             : "";
         const label = `${rIcon} ${pol.regimeLabel}${vassalSuffix}`;
         const tw = ctx.measureText(label).width + 12;
-        const boxY = p.y + Math.min(26, rad * 0.35);
+        const boxY = screen.y + Math.min(26, rad * 0.35);
         ctx.fillStyle = "rgba(15, 23, 42, 0.90)";
-        ctx.fillRect(p.x - tw * 0.5, boxY, tw, 17);
+        ctx.fillRect(screen.x - tw * 0.5, boxY, tw, 17);
         ctx.strokeStyle = pol.regimeKind === "dictatorship"
           ? "#fb7185"
           : pol.regimeKind === "democracy"
@@ -511,9 +539,9 @@ export function renderMapLensOverlay(r) {
               ? "#34d399"
               : "#fbbf24";
         ctx.lineWidth = 1.1;
-        ctx.strokeRect(p.x - tw * 0.5, boxY, tw, 17);
+        ctx.strokeRect(screen.x - tw * 0.5, boxY, tw, 17);
         ctx.fillStyle = "#f8fafc";
-        ctx.fillText(label, p.x, boxY + 12);
+        ctx.fillText(label, screen.x, boxY + 12);
       }
     }
   } else if (mode === "epochs") {
@@ -525,37 +553,38 @@ export function renderMapLensOverlay(r) {
       if (!s?.center || s.ruined) continue;
       const age = ageSys?.getSettlementAgeSummary?.(s.id) || ageSys?.getSettlementAge?.(s.id);
       const col = age?.color || "#fbbf24";
-      const p = r.worldToScreen(s.center.x, s.center.y);
+      r.worldToScreenFast(s.center.x, s.center.y, null, screen);
       const rad = (s.radius || 8) * radScale;
 
       ctx.fillStyle = hexToRgba(col, 0.18);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.strokeStyle = col;
       ctx.lineWidth = 2.2;
       ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.arc(screen.x, screen.y, rad, 0, Math.PI * 2);
       ctx.stroke();
 
       const eraLabel = age
         ? `${age.icon || "⏳"} Epoch ${age.id ?? age.ageId ?? 1} · ${age.name}${age.scholarFocus ? " 📚" : ""}`
         : "🪨 Epoch 1 · Stone Age";
       const tw = ctx.measureText(eraLabel).width + 14;
-      const boxY = p.y + Math.min(26, rad * 0.35);
+      const boxY = screen.y + Math.min(26, rad * 0.35);
       ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-      ctx.fillRect(p.x - tw * 0.5, boxY, tw, 18);
+      ctx.fillRect(screen.x - tw * 0.5, boxY, tw, 18);
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.2;
-      ctx.strokeRect(p.x - tw * 0.5, boxY, tw, 18);
+      ctx.strokeRect(screen.x - tw * 0.5, boxY, tw, 18);
       ctx.fillStyle = "#f8fafc";
-      ctx.fillText(eraLabel, p.x, boxY + 13);
+      ctx.fillText(eraLabel, screen.x, boxY + 13);
     }
   } else if (mode === "trade_naval") {
     // 1. Trade routes (land caravans in amber, river/sea barges in cyan)
     const routes = sim.tradeSystem?.tradeRoutes || [];
+    const screen2 = r._pTmp2 || (r._pTmp2 = { x: 0, y: 0 });
     ctx.font = "bold 9.5px sans-serif";
     ctx.textAlign = "center";
     for (let i = 0; i < routes.length; i++) {
@@ -564,20 +593,20 @@ export function renderMapLensOverlay(r) {
       const s1 = settlements.get(route.from);
       const s2 = settlements.get(route.to);
       if (!s1?.center || !s2?.center || s1.ruined || s2.ruined) continue;
-      const p1 = r.worldToScreen(s1.center.x, s1.center.y);
-      const p2 = r.worldToScreen(s2.center.x, s2.center.y);
+      r.worldToScreenFast(s1.center.x, s1.center.y, null, screen);
+      r.worldToScreenFast(s2.center.x, s2.center.y, null, screen2);
       const isSea = route.transportMode === "barge";
 
       ctx.strokeStyle = isSea ? "rgba(34, 211, 238, 0.85)" : "rgba(251, 191, 36, 0.78)";
       ctx.lineWidth = isSea ? 2.5 : 2.0;
       ctx.setLineDash(isSea ? [9, 5] : [4, 5]);
       ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
+      ctx.moveTo(screen.x, screen.y);
+      ctx.lineTo(screen2.x, screen2.y);
       ctx.stroke();
 
-      const midX = (p1.x + p2.x) * 0.5;
-      const midY = (p1.y + p2.y) * 0.5;
+      const midX = (screen.x + screen2.x) * 0.5;
+      const midY = (screen.y + screen2.y) * 0.5;
       ctx.setLineDash([]);
       ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
       ctx.fillRect(midX - 24, midY - 8, 48, 15);
@@ -587,15 +616,20 @@ export function renderMapLensOverlay(r) {
 
     // 2. Active docks halo
     const buildings = sim.buildings || [];
+    const minX = r._lastMinX ?? 0;
+    const maxX = r._lastMaxX ?? Infinity;
+    const minY = r._lastMinY ?? 0;
+    const maxY = r._lastMaxY ?? Infinity;
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
       if (!b || b.isRuined || b.buildingType !== "dock") continue;
-      const dp = r.worldToScreen(b.x, b.y);
+      if (b.x < minX - 2 || b.x > maxX + 2 || b.y < minY - 2 || b.y > maxY + 2) continue;
+      r.worldToScreenFast(b.x, b.y, null, screen);
       ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
       ctx.lineWidth = 2;
       ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.arc(dp.x, dp.y, Math.max(8, zoom * 0.75), 0, Math.PI * 2);
+      ctx.arc(screen.x, screen.y, Math.max(8, zoom * 0.75), 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -604,9 +638,9 @@ export function renderMapLensOverlay(r) {
     for (let i = 0; i < vessels.length; i++) {
       const v = vessels[i];
       if (!v) continue;
-      const vp = r.worldToScreen(v.x, v.y, 14);
+      r.worldToScreenFast(v.x, v.y, 14, screen);
       if (v.targetX != null && v.targetY != null) {
-        const tp = r.worldToScreen(v.targetX, v.targetY, 14);
+        r.worldToScreenFast(v.targetX, v.targetY, 14, screen2);
         ctx.strokeStyle = v.kind === "warship"
           ? (v.state === "engaging" ? "rgba(239, 68, 68, 0.85)" : "rgba(56, 189, 248, 0.55)")
           : v.kind === "raid"
@@ -615,8 +649,8 @@ export function renderMapLensOverlay(r) {
         ctx.lineWidth = v.kind === "warship" && v.state === "engaging" ? 2.0 : 1.2;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
-        ctx.moveTo(vp.x, vp.y);
-        ctx.lineTo(tp.x, tp.y);
+        ctx.moveTo(screen.x, screen.y);
+        ctx.lineTo(screen2.x, screen2.y);
         ctx.stroke();
       }
       if (v.kind === "warship" || (v.kind === "barge" && (v.cargo?.amount || 0) > 0)) {
@@ -626,9 +660,9 @@ export function renderMapLensOverlay(r) {
           : `📦 ${v.cargo.amount} ${v.cargo.resource}`;
         const tw = ctx.measureText(label).width + 10;
         ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
-        ctx.fillRect(vp.x - tw * 0.5, vp.y - 26, tw, 15);
+        ctx.fillRect(screen.x - tw * 0.5, screen.y - 26, tw, 15);
         ctx.fillStyle = v.kind === "warship" ? "#7dd3fc" : "#fde047";
-        ctx.fillText(label, vp.x, vp.y - 15);
+        ctx.fillText(label, screen.x, screen.y - 15);
       }
     }
   } else if (mode === "density" && cache) {
@@ -1587,11 +1621,26 @@ function renderNightCityLights(r, nightIntensity) {
   const buildings = sim.buildings;
   if (buildings && buildings.length > 0) {
     const radScale = Math.max(4, zoom * 0.78);
+    const minX = r._lastMinX ?? 0;
+    const maxX = r._lastMaxX ?? Infinity;
+    const minY = r._lastMinY ?? 0;
+    const maxY = r._lastMaxY ?? Infinity;
+    const sculptEpoch = r._terrainSculptEpoch || 0;
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
       if (!b || b.isRuined || !b.complete) continue;
       if (b.health !== undefined && b.health <= 0) continue;
-      const elev = r.getInterpolatedElevation(b.x, b.y);
+      if (b.x < minX - 2 || b.x > maxX + 2 || b.y < minY - 2 || b.y > maxY + 2) continue;
+      let elev;
+      if (b._elevEpoch === sculptEpoch && b._elevX === b.x && b._elevY === b.y) {
+        elev = b._elevVal;
+      } else {
+        elev = r.getInterpolatedElevation(b.x, b.y);
+        b._elevEpoch = sculptEpoch;
+        b._elevX = b.x;
+        b._elevY = b.y;
+        b._elevVal = elev;
+      }
       r.worldToScreenFast(b.x, b.y, elev, screen);
       if (screen.x < -36 || screen.y < -36 || screen.x > cw + 36 || screen.y > ch + 36) continue;
 
@@ -1603,13 +1652,13 @@ function renderNightCityLights(r, nightIntensity) {
         // Rotating emerald radar sweep line + beacon
         const sweepAngle = now * 0.0028 + (b.id || 0);
         const sweepR = Math.max(12, zoom * 1.45);
-        ctx.fillStyle = `rgba(52, 211, 153, ${(0.22 * baseGlow).toFixed(2)})`;
+        ctx.fillStyle = alphaLut(LUT_RADAR_BEAM, 0.22 * baseGlow);
         ctx.beginPath();
         ctx.arc(screen.x, ly, sweepR, sweepAngle, sweepAngle + 0.65);
         ctx.lineTo(screen.x, ly);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = `rgba(110, 231, 183, ${(0.85 * baseGlow).toFixed(2)})`;
+        ctx.fillStyle = alphaLut(LUT_RADAR_CORE, 0.85 * baseGlow);
         ctx.beginPath();
         ctx.arc(screen.x, ly, Math.max(2, radScale * 0.24), 0, Math.PI * 2);
         ctx.fill();
@@ -1618,11 +1667,11 @@ function renderNightCityLights(r, nightIntensity) {
 
       if (bt === "fusion_lab" || bt === "data_hub" || bt === "monument_quantum_nexus" || bt === "monument_orbital_ring") {
         const pulse = 0.8 + 0.2 * Math.sin(now * 0.004 + (b.id || 0));
-        ctx.fillStyle = `rgba(34, 211, 238, ${(0.24 * baseGlow * pulse).toFixed(2)})`;
+        ctx.fillStyle = alphaLut(LUT_FUSION_GLOW, 0.24 * baseGlow * pulse);
         ctx.beginPath();
         ctx.arc(screen.x, ly, radScale * 1.25, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(165, 243, 252, ${(0.72 * baseGlow).toFixed(2)})`;
+        ctx.fillStyle = alphaLut(LUT_FUSION_CORE, 0.72 * baseGlow);
         ctx.beginPath();
         ctx.arc(screen.x, ly, Math.max(2, radScale * 0.32), 0, Math.PI * 2);
         ctx.fill();
@@ -1633,35 +1682,35 @@ function renderNightCityLights(r, nightIntensity) {
         // Electric tungsten grids & neon factory beacons
         const isIndustrial = bt === "factory" || bt === "rail_depot" || bt === "nuclear_plant" || bt === "missile_silo";
         ctx.fillStyle = isIndustrial
-          ? `rgba(56, 189, 248, ${(0.22 * baseGlow).toFixed(2)})`
-          : `rgba(254, 240, 138, ${(0.25 * baseGlow).toFixed(2)})`;
+          ? alphaLut(LUT_IND_GLOW, 0.22 * baseGlow)
+          : alphaLut(LUT_TUNGSTEN_GLOW, 0.25 * baseGlow);
         ctx.beginPath();
         ctx.arc(screen.x, ly, radScale * 0.92, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = isIndustrial
-          ? `rgba(125, 211, 252, ${(0.68 * baseGlow).toFixed(2)})`
-          : `rgba(254, 249, 195, ${(0.74 * baseGlow).toFixed(2)})`;
+          ? alphaLut(LUT_IND_CORE, 0.68 * baseGlow)
+          : alphaLut(LUT_TUNGSTEN_CORE, 0.74 * baseGlow);
         ctx.fillRect(screen.x - radScale * 0.24, ly - radScale * 0.14, Math.max(2, radScale * 0.2), Math.max(2, radScale * 0.2));
         ctx.fillRect(screen.x + radScale * 0.06, ly - radScale * 0.14, Math.max(2, radScale * 0.2), Math.max(2, radScale * 0.2));
       } else if (eraId >= 5) {
         // Golden gaslamp / lantern corridor warmth
         const flicker = 0.88 + 0.12 * Math.sin(now * 0.006 + (b.id || 0));
-        ctx.fillStyle = `rgba(251, 191, 36, ${(0.24 * baseGlow * flicker).toFixed(2)})`;
+        ctx.fillStyle = alphaLut(LUT_GAS_GLOW, 0.24 * baseGlow * flicker);
         ctx.beginPath();
         ctx.arc(screen.x, ly, radScale * 0.88, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(253, 224, 71, ${(0.66 * baseGlow).toFixed(2)})`;
+        ctx.fillStyle = alphaLut(LUT_GAS_CORE, 0.66 * baseGlow);
         ctx.beginPath();
         ctx.arc(screen.x, ly, Math.max(1.8, radScale * 0.24), 0, Math.PI * 2);
         ctx.fill();
       } else {
         // Early-era flickering warm hearth ember
         const flicker = 0.72 + 0.28 * Math.sin(now * 0.011 + (b.id || i) * 2.1);
-        ctx.fillStyle = `rgba(251, 146, 60, ${(0.22 * baseGlow * flicker).toFixed(2)})`;
+        ctx.fillStyle = alphaLut(LUT_HEARTH_GLOW, 0.22 * baseGlow * flicker);
         ctx.beginPath();
         ctx.arc(screen.x, ly, radScale * 0.72, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(253, 186, 116, ${(0.58 * baseGlow * flicker).toFixed(2)})`;
+        ctx.fillStyle = alphaLut(LUT_HEARTH_CORE, 0.58 * baseGlow * flicker);
         ctx.beginPath();
         ctx.arc(screen.x, ly, Math.max(1.5, radScale * 0.19), 0, Math.PI * 2);
         ctx.fill();
@@ -1679,10 +1728,10 @@ function renderNightCityLights(r, nightIntensity) {
       if (screen.x < -50 || screen.y < -50 || screen.x > cw + 50 || screen.y > ch + 50) continue;
       const eraId = r.getSettlementAgeId(s.id);
       ctx.fillStyle = eraId >= 9
-        ? `rgba(56, 189, 248, ${(0.16 * baseGlow).toFixed(2)})`
+        ? alphaLut(LUT_IND_GLOW, 0.16 * baseGlow)
         : eraId >= 7
-          ? `rgba(254, 240, 138, ${(0.18 * baseGlow).toFixed(2)})`
-          : `rgba(251, 146, 60, ${(0.18 * baseGlow).toFixed(2)})`;
+          ? alphaLut(LUT_TUNGSTEN_GLOW, 0.18 * baseGlow)
+          : alphaLut(LUT_HEARTH_GLOW, 0.18 * baseGlow);
       ctx.beginPath();
       ctx.arc(screen.x, screen.y - zoom * 0.25, plazaR, 0, Math.PI * 2);
       ctx.fill();
@@ -1701,8 +1750,8 @@ function renderNightCityLights(r, nightIntensity) {
       if (screen.x < -40 || screen.y < -40 || screen.x > cw + 40 || screen.y > ch + 40) continue;
       const isElec = (c.eraId || 7) >= 9;
       ctx.fillStyle = isElec
-        ? `rgba(103, 232, 249, ${(0.35 * baseGlow).toFixed(2)})`
-        : `rgba(254, 240, 138, ${(0.36 * baseGlow).toFixed(2)})`;
+        ? alphaLut(LUT_TRAIN_ELEC, 0.35 * baseGlow)
+        : alphaLut(LUT_TUNGSTEN_GLOW, 0.36 * baseGlow);
       ctx.beginPath();
       ctx.arc(screen.x, screen.y - zoom * 0.22, Math.max(8, zoom * 1.15), 0, Math.PI * 2);
       ctx.fill();

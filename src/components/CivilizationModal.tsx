@@ -374,6 +374,7 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
           <GovernmentAndLawsTab
             simulation={sim}
             settlements={settlements}
+            focusSettlementId={localFocus?.tab === 'governance' ? localFocus.settlementId : null}
             onSetGovernment={onSetGovernment}
             onSetLaw={onSetLaw}
             onEnactCountermeasure={onEnactCountermeasure}

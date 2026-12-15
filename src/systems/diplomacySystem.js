@@ -2377,8 +2377,8 @@ export class DiplomacySystem {
       if (defeated.overlordId !== victor.id || defeated.status !== "annexed") {
         this.sim.warfareSystem?.annexSettlement?.(victor.id, defeated.id);
       }
-    } else if (terms === "Tributary Vassalage" && victor && defeated) {
-      if (victor.tributeTo === defeated.id) {
+    } else if (terms === "Tributary Vassalage" && victor && defeated && victor.id !== defeated.id && !victor.ruined && !defeated.ruined) {
+      if (victor.tributeTo === defeated.id || victor.overlordId === defeated.id) {
         victor.tributeTo = null;
         victor.overlordId = null;
         victor.tributeUntil = 0;

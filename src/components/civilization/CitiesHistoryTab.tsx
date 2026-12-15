@@ -182,7 +182,9 @@ export const CitiesHistoryTab: React.FC<CitiesHistoryTabProps> = ({
   const liveAgeSummary =
     selectedCity?.status === 'active' ? sim?.civilizationAgeSystem?.getSettlementAgeSummary?.(selectedCity.id) : null;
   const liveGov =
-    selectedCity?.status === 'active' ? sim?.governanceSystem?.getSettlementGovernance?.(selectedCity.id) : null;
+    selectedCity?.status === 'active'
+      ? sim?.governanceSystem?.getSettlementGovernance?.(selectedCity.id, { includeCatalog: false })
+      : null;
   const livePolitics =
     selectedCity?.status === 'active' ? sim?.politicsSystem?.getSettlementPolitics?.(selectedCity.id) : null;
   const liveNuclear = liveAgeSummary?.nuclearProgram || null;

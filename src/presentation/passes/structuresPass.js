@@ -1,5 +1,20 @@
 // 2.5D Structures, Fortifications, Resources, Ground Loot & Settlement Centers Pass.
 
+const STR_LUT_STEPS = 16;
+function makeStrLut(rgb) {
+  const arr = new Array(STR_LUT_STEPS);
+  for (let i = 0; i < STR_LUT_STEPS; i++) {
+    arr[i] = `rgba(${rgb}, ${(i / (STR_LUT_STEPS - 1)).toFixed(2)})`;
+  }
+  return arr;
+}
+function strLut(lut, alpha) {
+  const idx = alpha <= 0 ? 0 : alpha >= 1 ? STR_LUT_STEPS - 1 : ((alpha * (STR_LUT_STEPS - 1) + 0.5) | 0);
+  return lut[idx];
+}
+const LUT_BREACH_DUST = makeStrLut("148, 163, 184");
+const LUT_GATE_TORCH = makeStrLut("251, 191, 36");
+
 /**
  * 2.5D Isometric Curtain Walls, Timber Palisades, Gatehouses & Siege Breaches.
  */
@@ -39,7 +54,7 @@ export function render25DFortification(r, seg, screen) {
     ctx.fillRect(screen.x + bs * 0.05, screen.y + bs * 0.02, bs * 0.14, bs * 0.1);
 
     const dustPhase = (now * 0.002 + (seg.id || 0) * 0.37) % 1;
-    ctx.fillStyle = `rgba(148, 163, 184, ${(Math.round(0.35 * (1 - dustPhase) * 20) * 0.05).toFixed(2)})`;
+    ctx.fillStyle = strLut(LUT_BREACH_DUST, 0.35 * (1 - dustPhase));
     ctx.beginPath();
     ctx.arc(screen.x, screen.y - bs * 0.25 - dustPhase * 8, 2 + dustPhase * 3.5, 0, Math.PI * 2);
     ctx.fill();
@@ -66,7 +81,7 @@ export function render25DFortification(r, seg, screen) {
     ctx.fillRect(screen.x - bs * 0.5, screen.y - pH - bs * 0.14, bs * 1.0, bs * 0.18);
 
     const pulse = 0.75 + 0.25 * Math.sin(now * 0.012 + (seg.id || 0));
-    ctx.fillStyle = `rgba(251, 191, 36, ${pulse.toFixed(2)})`;
+    ctx.fillStyle = strLut(LUT_GATE_TORCH, pulse);
     ctx.beginPath();
     ctx.arc(screen.x - bs * 0.26, screen.y - pH * 0.52, Math.max(1.5, bs * 0.09), 0, Math.PI * 2);
     ctx.arc(screen.x + bs * 0.26, screen.y - pH * 0.52, Math.max(1.5, bs * 0.09), 0, Math.PI * 2);

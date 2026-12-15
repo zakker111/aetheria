@@ -117,6 +117,7 @@ function seedBookmarkBuilding(sim, settlement, bx, by, type, { builtInEra = null
   sim.world.entityRegistry?.set(b.id, b);
   if (!settlement.buildings) settlement.buildings = [];
   settlement.buildings.push(b);
+  sim._invalidateBuildingCache?.();
   if (b.isHeritage || String(b.buildingType || "").startsWith("monument_")) {
     sim.civilizationAgeSystem?.registerHeritageMonument?.(settlement.id, b, b.builtInEra, null, 0);
   }

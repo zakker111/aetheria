@@ -76,9 +76,13 @@ export class ChronicleSystem {
       if (eraId != null && (m.eraId ?? 1) !== eraId) return false;
       if (category && category !== 'all') {
         if (category === 'war') {
-          if (m.kind !== 'war' && m.kind !== 'peace') return false;
+          if (m.kind !== 'war' && m.kind !== 'peace' && m.kind !== 'CONQUEST' && m.kind !== 'TRIBUTARY_VASSALAGE') return false;
         } else if (category === 'politics') {
-          if (m.kind !== 'politics' && m.kind !== 'dynasty') return false;
+          const isPolWar =
+            m.kind === 'CONQUEST' ||
+            m.kind === 'TRIBUTARY_VASSALAGE' ||
+            (m.kind === 'war' && Boolean(m.text?.includes('VASSAL REBELLION')));
+          if (m.kind !== 'politics' && m.kind !== 'dynasty' && !isPolWar) return false;
         } else if (category === 'crisis') {
           if (m.kind !== 'plague' && m.kind !== 'famine' && m.kind !== 'ruin' && m.kind !== 'fire') return false;
         } else if (category === 'culture') {
@@ -102,16 +106,43 @@ export class ChronicleSystem {
   }
 
   getByEra(eraId = null) {
+    const cacheKey = eraId == null ? -1 : eraId;
+    const tick = this.sim?.clock?.tick ?? 0;
+    if (this._eraCache && this._eraCacheNextId === this._nextEntryId && this._eraCacheKey === cacheKey) {
+      if (this._eraCacheWarTick !== tick && (this.sim?.diplomacySystem?.activeWars?.length || 0) > 0) {
+        this._eraCacheWarTick = tick;
+        this._refreshFrontLines(this._eraCache);
+      }
+      return this._eraCache;
+    }
     const filtered = eraId == null
       ? this.entries
       : this.entries.filter(e => (e.eraId ?? 1) === eraId);
     const list = filtered.slice().reverse();
     this._refreshFrontLines(list);
+    this._eraCache = list;
+    this._eraCacheNextId = this._nextEntryId;
+    this._eraCacheKey = cacheKey;
+    this._eraCacheWarTick = tick;
     return list;
   }
 
   getHighlights(limit = 60, eraId = null) {
-    return this.getByEra(eraId).slice(0, limit);
+    const cacheKey = `${limit}_${eraId == null ? -1 : eraId}`;
+    const tick = this.sim?.clock?.tick ?? 0;
+    if (this._hlCache && this._hlCacheNextId === this._nextEntryId && this._hlCacheKey === cacheKey) {
+      if (this._hlCacheWarTick !== tick && (this.sim?.diplomacySystem?.activeWars?.length || 0) > 0) {
+        this._hlCacheWarTick = tick;
+        this._refreshFrontLines(this._hlCache);
+      }
+      return this._hlCache;
+    }
+    const list = this.getByEra(eraId).slice(0, limit);
+    this._hlCache = list;
+    this._hlCacheNextId = this._nextEntryId;
+    this._hlCacheKey = cacheKey;
+    this._hlCacheWarTick = tick;
+    return list;
   }
 
   recent(limit = 30) {
@@ -569,6 +600,26 @@ export class ChronicleSystem {
         icon: '🎭',
         title: d.title,
         detail: d.detail,
+        tick: d.tick,
+      });
+    });
+    bus.on('COUNCIL_SESSION', (d) => {
+      if (!d) return;
+      const tally = `${d.ayes ?? 0}-${d.nays ?? 0}`;
+      const outcome = d.passed ? `passed ${d.decreeTitle}` : `rejected ${d.decreeTitle}`;
+      const isSpecial = d.kind === 'no_confidence' || (d.reason && d.reason !== 'Regular Council Session');
+      this.add('politics', `${d.councilIcon || '⚖️'} ${d.settlementName} ${d.councilName || 'Council'} (${tally}): ${outcome} — ${d.summary || ''}`.trim(), {
+        icon: d.icon || d.councilIcon || '⚖️',
+        milestone: Boolean(isSpecial && d.passed),
+        settlementId: d.settlementId,
+        x: d.x,
+        y: d.y,
+      });
+      this._cityHistory(d.settlementId, {
+        category: d.kind === 'military' ? 'war' : 'civic',
+        icon: d.icon || d.councilIcon || '⚖️',
+        title: `${d.councilName || 'Council'}: ${d.decreeTitle} (${tally})`,
+        detail: d.summary || (d.passed ? 'Decree enacted.' : 'Motion defeated.'),
         tick: d.tick,
       });
     });

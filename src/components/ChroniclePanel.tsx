@@ -50,7 +50,9 @@ const ChroniclePanelComponent: React.FC<ChroniclePanelProps> = ({
     structuredEntries.length > 0
       ? structuredEntries.filter((e) => {
           if (eraFilter != null && (e.eraId ?? 1) !== eraFilter) return false;
-          if (categoryFilter === 'politics') return e.kind === 'politics' || e.kind === 'dynasty';
+          if (categoryFilter === 'politics') {
+            return e.kind === 'politics' || e.kind === 'dynasty' || (e.kind === 'war' && Boolean(e.text?.includes('VASSAL REBELLION')));
+          }
           if (categoryFilter === 'war') return e.kind === 'war' || e.kind === 'peace';
           if (categoryFilter === 'era') return e.kind === 'era' || e.kind === 'founding' || e.kind === 'wonder';
           return true;

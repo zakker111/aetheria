@@ -75,7 +75,7 @@ export function updateCityEvents(sim) {
     const hasApothecary = hasIntactBuilding(sim, s, "apothecary") || hasIntactBuilding(sim, s, "fusion_lab");
     const hasBarracksOrCastle = hasIntactBuilding(sim, s, "barracks") || hasIntactBuilding(sim, s, "castle");
     const activeWonder = sim.civilizationAgeSystem?.getWonderState?.(s.id);
-    const govData = sim.governanceSystem?.getSettlementGovernance?.(s.id);
+    const govData = sim.governanceSystem?.getSettlementGovernance?.(s.id, { includeCatalog: false });
     const unrest = govData?.unrest || 0;
     const globalCap = sim.maxAgents ?? 420;
 

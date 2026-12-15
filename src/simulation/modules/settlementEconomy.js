@@ -614,6 +614,7 @@ export function updateSettlements(sim) {
                 pending++;
                 if (!settlement.buildings) settlement.buildings = [];
                 settlement.buildings.push(building);
+                sim._invalidateBuildingCache?.();
                 sim.eventBus.emit("BLUEPRINT_PLACED", {
                   type: neededType,
                   settlementName: settlement.name,
@@ -1447,11 +1448,10 @@ export function getSettlementBuildingBonus(sim, settlementId, buildingType) {
     return ZERO_BUILDING_BONUS;
   }
   const inTick = Boolean(sim?._inSimTick);
-  const tick = sim.clock?.tick ?? -1;
   const seq = sim._bldgDirtySeq ?? 0;
   const len = sim.buildings.length;
   let index = sim._bldgBonusIndex;
-  if (!inTick || !index || sim._bldgIdxTick !== tick || sim._bldgIdxSeq !== seq || sim._bldgIdxLen !== len) {
+  if (!inTick || !index || sim._bldgIdxSeq !== seq || sim._bldgIdxLen !== len) {
     if (!index) {
       index = new Map();
       sim._bldgBonusIndex = index;
@@ -1480,7 +1480,6 @@ export function getSettlementBuildingBonus(sim, settlementId, buildingType) {
         ? b.getLevelMultiplier()
         : (1 + Math.max(0, lvl - 1) * 0.45);
     }
-    sim._bldgIdxTick = tick;
     sim._bldgIdxSeq = seq;
     sim._bldgIdxLen = len;
   }

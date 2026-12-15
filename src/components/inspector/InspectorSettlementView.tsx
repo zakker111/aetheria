@@ -113,6 +113,21 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
             )}
           </div>
 
+          <div className="flex items-center justify-between gap-1.5 text-slate-300 font-mono-tabular mt-0.5">
+            <span className="truncate">
+              {e.politics.councilIcon || '⚖️'} {e.politics.councilName || 'Ruling Council'}
+            </span>
+            <span className="shrink-0">
+              Unity {e.politics.councilUnity ?? 65}%
+            </span>
+          </div>
+
+          {e.politics.activeDecree && (
+            <div className="text-indigo-200 font-mono-tabular mt-0.5 truncate">
+              {e.politics.activeDecree.icon} Decree: {e.politics.activeDecree.title} ({e.politics.activeDecree.ticksRemaining ?? 0}t)
+            </div>
+          )}
+
           {e.politics.sovereignAmbition && (
             <div className="text-amber-300 font-mono-tabular mt-1">
               {e.politics.sovereignAmbition.icon} Ruler Ambition: {e.politics.sovereignAmbition.label} ({e.politics.sovereignAmbition.progress}%)
@@ -136,9 +151,11 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
 
           {Array.isArray(e.politics.courtLords) && e.politics.courtLords.length > 0 && (
             <div className="mt-1.5 pt-1.5 border-t border-white/8 flex flex-col gap-0.5">
-              <div className="text-slate-400 font-semibold">Court Lords</div>
+              <div className="text-slate-400 font-semibold">
+                {e.politics.councilName || 'Court Lords & Council'}
+              </div>
               {e.politics.courtLords.slice(0, 4).map((lord: any) => (
-                <div key={`insp_cl_${lord.agentId}`} className="flex items-center justify-between gap-1.5">
+                <div key={`insp_cl_${lord.agentId}_${lord.officeKey}`} className="flex items-center justify-between gap-1.5">
                   <span className="text-slate-300 truncate">
                     {lord.officeTitle}{' '}
                     {onSelectAgent ? (
@@ -152,10 +169,13 @@ export const InspectorSettlementView: React.FC<InspectorSettlementViewProps> = (
                     ) : (
                       lord.agentName
                     )}
+                    {lord.policyOffice ? (
+                      <span className="text-sky-300/85"> · {lord.policyOffice}</span>
+                    ) : null}
                     <span className="text-slate-400"> · {lord.ambitionIcon} {lord.ambitionLabel}</span>
                   </span>
                   <span className="font-mono-tabular text-slate-300 shrink-0">
-                    {lord.loyalty}%
+                    {lord.loyalty}%{lord.lastVote ? ` · ${lord.lastVote}` : ''}
                   </span>
                 </div>
               ))}

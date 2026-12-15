@@ -361,14 +361,12 @@ export class CivilizationAgeSystem {
 
   _ensureBuildingMetaIndex() {
     const inTick = Boolean(this.sim?._inSimTick);
-    const tick = this.sim?.clock?.tick ?? 0;
     const bSeq = this.sim?._bldgDirtySeq ?? 0;
     const allBuildings = Array.isArray(this.sim?.buildings) ? this.sim.buildings : [];
     const bLen = allBuildings.length;
-    if (inTick && this._bldgMetaTick === tick && this._bldgMetaSeq === bSeq && this._bldgMetaLen === bLen) {
+    if (inTick && this._bldgMetaSeq === bSeq && this._bldgMetaLen === bLen) {
       return;
     }
-    this._bldgMetaTick = tick;
     this._bldgMetaSeq = bSeq;
     this._bldgMetaLen = bLen;
 
@@ -575,12 +573,11 @@ export class CivilizationAgeSystem {
 
   getWonderBuffs(settlementId) {
     const inTick = Boolean(this.sim?._inSimTick);
-    const tick = this.sim?.clock?.tick ?? 0;
     const bSeq = this.sim?._bldgDirtySeq ?? 0;
     const bLen = Array.isArray(this.sim?.buildings) ? this.sim.buildings.length : 0;
     const wSeq = this._wonderDirtySeq;
     const cached = this._wonderBuffCache.get(settlementId);
-    if (inTick && cached && cached.tick === tick && cached.bSeq === bSeq && cached.bLen === bLen && cached.wSeq === wSeq) {
+    if (inTick && cached && cached.bSeq === bSeq && cached.bLen === bLen && cached.wSeq === wSeq) {
       return cached.value;
     }
 
@@ -616,7 +613,7 @@ export class CivilizationAgeSystem {
       orbitalShieldBonus: keys.has('orbital_ring') ? 0.5 : 0,
       completedKeys: Array.from(keys),
     };
-    this._wonderBuffCache.set(settlementId, { tick, bSeq, bLen, wSeq, value });
+    this._wonderBuffCache.set(settlementId, { bSeq, bLen, wSeq, value });
     return value;
   }
 
@@ -1241,9 +1238,10 @@ export class CivilizationAgeSystem {
     const wSeq = this._wonderDirtySeq;
     const prog = this.getNuclearProgram(settlementId);
     const disruptedUntil = prog.deterrenceDisruptedUntil || 0;
+    const isDisrupted = disruptedUntil > tickNow;
     const cached = this._nuclearInfraCache.get(settlementId);
-    if (inTick && cached && cached.tick === tickNow && cached.bSeq === bSeq && cached.bLen === bLen &&
-        cached.wSeq === wSeq && cached.disruptedUntil === disruptedUntil) {
+    if (inTick && cached && cached.bSeq === bSeq && cached.bLen === bLen &&
+        cached.wSeq === wSeq && cached.disruptedUntil === disruptedUntil && cached.isDisrupted === isDisrupted) {
       return cached.value;
     }
 
@@ -1286,7 +1284,7 @@ export class CivilizationAgeSystem {
       canEnrich,
       canLaunch,
     };
-    this._nuclearInfraCache.set(settlementId, { tick: tickNow, bSeq, bLen, wSeq, disruptedUntil, value });
+    this._nuclearInfraCache.set(settlementId, { bSeq, bLen, wSeq, disruptedUntil, isDisrupted: deterrenceDisrupted, value });
     return value;
   }
 
@@ -1497,6 +1495,7 @@ export class CivilizationAgeSystem {
               mb.complete = true;
               mb.isComplete = true;
               mb.constructionProgress = 100;
+              this._invalidateCache();
             }
           }
         }

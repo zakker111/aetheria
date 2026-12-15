@@ -139,6 +139,7 @@ export class PoliticsSystem {
     this.agentProfiles = new Map();
     this.lastUpdateTick = -60;
     this.lastIntrigueTick = -120;
+    this._councilDirtySeq = 0;
   }
 
   _hashRatio(a, b = 0, c = 0) {
@@ -147,7 +148,7 @@ export class PoliticsSystem {
   }
 
   _regimeKindFor(settlementId) {
-    const govData = this.sim?.governanceSystem?.getSettlementGovernance?.(settlementId);
+    const govData = this.sim?.governanceSystem?.getSettlementGovernance?.(settlementId, { includeCatalog: false });
     if (govData?.regimeKind) return govData.regimeKind;
     if (govData?.governmentId) return getRegimeKindForGovernment(govData.governmentId);
     return "tribal";
@@ -209,6 +210,11 @@ export class PoliticsSystem {
         courtLords: [],
         vassalState: null,
         lastPlotTick: 0,
+        councilUnity: 68,
+        activeDecree: null,
+        lastCouncilSession: null,
+        lastCouncilTick: -120,
+        councilHistory: [],
       });
     }
     return this.settlementPolitics.get(settlementId);
@@ -288,7 +294,12 @@ export class PoliticsSystem {
   _ensureAgentProfile(agent, roleKind, regimeKind, settlement, officeKey = null, officeTitle = null) {
     if (!agent || agent.id == null) return null;
     let profile = this.agentProfiles.get(agent.id);
-    const desiredAmbition = (!profile || !AMBITIONS_CATALOG[profile.ambitionId])
+    const staleAmbition =
+      !profile ||
+      !AMBITIONS_CATALOG[profile.ambitionId] ||
+      (roleKind !== "vassal" && profile.ambitionId === "vassal_independence") ||
+      (roleKind === "sovereign" && profile.ambitionId === "seize_throne");
+    const desiredAmbition = staleAmbition
       ? this._rollAmbition(agent, roleKind, regimeKind, settlement)
       : profile.ambitionId;
 
@@ -311,6 +322,7 @@ export class PoliticsSystem {
     } else {
       profile.settlementId = settlement?.id ?? agent.settlementId ?? profile.settlementId;
       profile.roleKind = roleKind;
+      profile.ambitionId = desiredAmbition;
       if (officeKey !== undefined) profile.officeKey = officeKey;
       if (officeTitle !== undefined) profile.officeTitle = officeTitle;
     }
@@ -349,13 +361,13 @@ export class PoliticsSystem {
     const dyn = dynId != null ? this.sim?.dynastySystem?.dynasties?.get(dynId) : null;
 
     let sovereign = state.sovereignId != null ? this.sim._agentById(state.sovereignId) : null;
-    if (!sovereign || !sovereign.alive || sovereign.settlementId !== settlement.id) {
+    if (!sovereign || !sovereign.alive || sovereign.captive || sovereign.isExternalRaider || sovereign.settlementId !== settlement.id) {
       sovereign = null;
     }
 
     if (!sovereign && dyn?.monarchId != null) {
       const m = this.sim._agentById(dyn.monarchId);
-      if (m && m.alive && m.settlementId === settlement.id) sovereign = m;
+      if (m && m.alive && !m.captive && !m.isExternalRaider && m.settlementId === settlement.id) sovereign = m;
     }
 
     if (!sovereign) {
@@ -397,12 +409,20 @@ export class PoliticsSystem {
 
   _assignCourtLords(settlement, state, sovereign) {
     const regimeKind = state.regimeKind || this._regimeKindFor(settlement.id);
+    const govInfo = this.sim?.governanceSystem?.getSettlementGovernance?.(settlement.id, { includeCatalog: false });
     const exclude = new Set();
     if (sovereign?.id != null) exclude.add(sovereign.id);
     const pool = this._pickLivingCitizens(settlement, exclude);
     const tick = this.sim?.clock?.tick ?? 0;
 
-    // Preserve currently valid office holders first
+    // Bind each Council seat to its corresponding Social Law pillar
+    const seatPillarMap = {
+      chancellor: "civic",
+      steward: "economic",
+      marshal: "military",
+    };
+
+    // Preserve currently valid office holders first (keep 2-4 seats)
     const nextCourt = [];
     const usedIds = new Set(exclude);
     const maxSeats = pool.length >= 10 ? 4 : pool.length >= 5 ? 3 : Math.min(2, pool.length);
@@ -441,10 +461,22 @@ export class PoliticsSystem {
 
       if (!holder) break;
       usedIds.add(holder.id);
+
+      const pillar = seatPillarMap[slot.key] || "oversight";
+      const lawDef = pillar !== "oversight" ? govInfo?.laws?.[pillar] : null;
+      const policyOffice = lawDef?.officeTitle || (slot.key === "tribune" ? (govInfo?.tribuneTitle || officeTitle) : officeTitle);
+      const lawId = lawDef?.id || null;
+      const lawName = lawDef?.name || (slot.key === "tribune" ? (govInfo?.governmentName || "State Charter") : null);
+
       const profile = this._ensureAgentProfile(holder, slot.key, regimeKind, settlement, slot.key, officeTitle);
+      holder.policyCommission = policyOffice;
       nextCourt.push({
         officeKey: slot.key,
         officeTitle,
+        policyOffice,
+        lawId,
+        lawName,
+        pillar,
         agentId: holder.id,
         agentName: holder.name,
         ambitionId: profile.ambitionId,
@@ -452,11 +484,17 @@ export class PoliticsSystem {
         ambitionIcon: AMBITIONS_CATALOG[profile.ambitionId]?.icon || "⚖️",
         loyalty: Math.round(profile.loyalty),
         progress: Math.round(profile.progress),
+        lastVote: existing?.agentId === holder.id ? (existing.lastVote || null) : null,
         sinceTick: existing?.agentId === holder.id ? (existing.sinceTick ?? tick) : tick,
       });
     }
 
     state.courtLords = nextCourt;
+    if (nextCourt.length > 0) {
+      let sumLoyalty = 0;
+      for (let i = 0; i < nextCourt.length; i++) sumLoyalty += nextCourt[i].loyalty ?? 60;
+      state.councilUnity = Math.max(10, Math.min(100, Math.round(sumLoyalty / nextCourt.length)));
+    }
     return nextCourt;
   }
 
@@ -490,13 +528,41 @@ export class PoliticsSystem {
     const regimeKind = state.regimeKind || this._regimeKindFor(settlement.id);
     const vassalTitle = this._vassalTitleFor(settlement, regimeKind);
 
+    const overlordSovId = this.settlementPolitics.get(overlordId)?.sovereignId ?? null;
+    const overlordDynId = this.sim?.dynastySystem?.settlementDynastyMap?.get(overlordId);
+    const overlordMonarchId = overlordDynId != null ? this.sim?.dynastySystem?.dynasties?.get(overlordDynId)?.monarchId : null;
+
     let governor = settlement.governorId != null ? this.sim._agentById(settlement.governorId) : null;
-    if (!governor || !governor.alive) {
+    if (
+      !governor ||
+      !governor.alive ||
+      governor.captive ||
+      governor.isExternalRaider ||
+      (governor.age ?? 20) < 16 ||
+      governor.id === overlordSovId ||
+      governor.id === overlordMonarchId
+    ) {
       const sovereign = state.sovereignId != null ? this.sim._agentById(state.sovereignId) : null;
-      governor = sovereign || this._pickLivingCitizens(settlement)[0] || null;
+      const validSov =
+        sovereign &&
+        sovereign.alive &&
+        !sovereign.captive &&
+        !sovereign.isExternalRaider &&
+        (sovereign.age ?? 20) >= 16 &&
+        sovereign.id !== overlordSovId &&
+        sovereign.id !== overlordMonarchId
+          ? sovereign
+          : null;
+      governor =
+        validSov ||
+        this._pickLivingCitizens(settlement, new Set([overlordSovId, overlordMonarchId].filter((id) => id != null)))[0] ||
+        null;
       if (governor) {
         settlement.governorId = governor.id;
         settlement.governorName = governor.name;
+      } else {
+        settlement.governorId = null;
+        settlement.governorName = null;
       }
     }
 
@@ -529,7 +595,7 @@ export class PoliticsSystem {
     }
 
     // Fealty drift from overlord power, unrest, and vassal ambition
-    const overlordGov = this.sim?.governanceSystem?.getSettlementGovernance?.(overlord.id);
+    const overlordGov = this.sim?.governanceSystem?.getSettlementGovernance?.(overlord.id, { includeCatalog: false });
     const overlordUnrest = overlordGov?.unrest || 0;
     const vassalPop = settlement.population || settlement.agentIds?.size || 1;
     const overlordPop = Math.max(1, overlord.population || overlord.agentIds?.size || 1);
@@ -638,7 +704,7 @@ export class PoliticsSystem {
     if (regimeKind !== "republic" && regimeKind !== "democracy") return null;
 
     const sovereign = state.sovereignId != null ? this.sim._agentById(state.sovereignId) : null;
-    const gov = this.sim?.governanceSystem?.getSettlementGovernance?.(settlement.id);
+    const gov = this.sim?.governanceSystem?.getSettlementGovernance?.(settlement.id, { includeCatalog: false });
     const unrest = gov?.unrest || 0;
     const atWar = (this.sim?.diplomacySystem?.activeWars || []).some(
       (w) => w.attackerId === settlement.id || w.defenderId === settlement.id
@@ -1095,10 +1161,14 @@ export class PoliticsSystem {
 
   _processPlotsAndRegimeShifts(settlement, state, sovereign, tick) {
     const regimeKind = state.regimeKind || this._regimeKindFor(settlement.id);
-    const gov = this.sim?.governanceSystem?.getSettlementGovernance?.(settlement.id);
+    const gov = this.sim?.governanceSystem?.getSettlementGovernance?.(settlement.id, { includeCatalog: false });
     const policy = this.sim?.governanceSystem?._ensurePolicy?.(settlement.id);
     const unrest = gov?.unrest || 0;
     const pop = settlement.population || settlement.agentIds?.size || 1;
+    if (state.activeDecree && (state.activeDecree.expiresAtTick || 0) <= tick) {
+      state.activeDecree = null;
+      this._councilDirtySeq = (this._councilDirtySeq + 1) | 0;
+    }
     const atWar = (this.sim?.diplomacySystem?.activeWars || []).some(
       (w) => w.attackerId === settlement.id || w.defenderId === settlement.id
     );
@@ -1243,7 +1313,12 @@ export class PoliticsSystem {
       }
     }
 
-    // D. Smaller ongoing Court Intrigue / Ambition Deeds
+    // D. Periodic Ruling Council Sessions & Policy Decrees
+    if (pop >= 4 && (state.courtLords?.length || 0) >= 2 && tick - (state.lastCouncilTick ?? -120) >= 240) {
+      this.conveneCouncil(settlement.id, "Regular Council Session");
+    }
+
+    // E. Smaller ongoing Court Intrigue / Ambition Deeds
     if (tick - (this.lastIntrigueTick || 0) >= 120) {
       for (const item of actors) {
         const prof = this.agentProfiles.get(item.agent.id);
@@ -1256,6 +1331,15 @@ export class PoliticsSystem {
     }
   }
 
+  onLawChanged(settlementId, _slotKey = null, _lawId = null, _tick = 0) {
+    const settlement = this.sim?.settlementSystem?.settlements?.get(settlementId);
+    if (!settlement || settlement.ruined) return;
+    const state = this._ensureSettlementState(settlementId);
+    const sov = this._syncSovereign(settlement, state);
+    this._assignCourtLords(settlement, state, sov);
+    this._councilDirtySeq = (this._councilDirtySeq + 1) | 0;
+  }
+
   onGovernmentChanged(settlementId, governmentId, tick = 0, meta = {}) {
     const settlement = this.sim?.settlementSystem?.settlements?.get(settlementId);
     if (!settlement || settlement.ruined) return;
@@ -1266,7 +1350,13 @@ export class PoliticsSystem {
     if ((nextKind === "republic" || nextKind === "democracy") && prevKind !== nextKind && !meta.organicRegime) {
       state.electionInterval = nextKind === "democracy" ? 360 : 480;
       state.nextElectionTick = tick + 180;
-      if (!state.rulingParty) {
+      if (
+        !state.rulingParty ||
+        state.rulingParty === "Royal Court" ||
+        state.rulingParty === "Royal Restoration" ||
+        state.rulingParty === "Directorate" ||
+        state.rulingParty === "Military Directorate"
+      ) {
         state.rulingParty = nextKind === "democracy" ? "Civic Reformists" : "Civic Senate";
       }
     }
@@ -1275,8 +1365,12 @@ export class PoliticsSystem {
       state.undergroundOpposition = 12;
       state.rulingParty = "Directorate";
     }
+    if ((nextKind === "monarchy" || nextKind === "tribal") && prevKind !== nextKind && !meta.organicRegime) {
+      state.rulingParty = "Royal Court";
+    }
     const sov = this._syncSovereign(settlement, state);
     this._assignCourtLords(settlement, state, sov);
+    this._councilDirtySeq = (this._councilDirtySeq + 1) | 0;
   }
 
   onAgentDied(agent, cause = "natural") {
@@ -1374,6 +1468,211 @@ export class PoliticsSystem {
     return state;
   }
 
+  conveneCouncil(settlementId, reason = "Council Session") {
+    const s = this.sim?.settlementSystem?.settlements?.get(settlementId);
+    if (!s || s.ruined) return null;
+    const state = this._ensureSettlementState(settlementId);
+    const sov = this._syncSovereign(s, state);
+    this._assignCourtLords(s, state, sov);
+    const tick = this.sim?.clock?.tick ?? 0;
+    const govInfo = this.sim?.governanceSystem?.getSettlementGovernance?.(settlementId, { includeCatalog: false });
+    const regimeKind = state.regimeKind || govInfo?.regimeKind || "tribal";
+    const councilName = govInfo?.councilName || "Ruling Council";
+    const councilIcon = govInfo?.councilIcon || "⚖️";
+    const unrest = govInfo?.unrest || 0;
+    const pop = Math.max(1, s.population || s.agentIds?.size || 1);
+    const foodPerCap = ((s.stockpile?.food || 0) + (s.stockpile?.bread || 0)) / pop;
+    const atWar = (this.sim?.diplomacySystem?.activeWars || []).some(
+      (w) => w.attackerId === s.id || w.defenderId === s.id
+    );
+    const activeWonder = this.sim?.civilizationAgeSystem?.getWonderState?.(s.id);
+    const hasActiveWonder = Boolean(activeWonder && !activeWonder.complete);
+    const councilors = state.courtLords || [];
+
+    // Pick policy motion from realm condition
+    let motion;
+    if (
+      (regimeKind === "republic" || regimeKind === "democracy") &&
+      unrest >= 45 &&
+      (state.councilUnity ?? 65) <= 42 &&
+      councilors.length >= 2 &&
+      tick - (state.lastPlotTick || 0) >= 120
+    ) {
+      motion = {
+        id: "vote_of_no_confidence",
+        title: "Vote of No Confidence",
+        icon: "🗳️",
+        kind: "no_confidence",
+        summary: `Called snap elections after ${councilName} withdrew confidence in sitting leadership.`,
+        modifiers: null,
+      };
+    } else if (atWar) {
+      motion = {
+        id: "war_mobilization",
+        title: "War Mobilization Decree",
+        icon: "⚔️",
+        kind: "military",
+        summary: "Expanded warband levies and +12% combat readiness for 220 ticks.",
+        modifiers: { combatDamageMult: 1.12, squadBonus: 1 },
+      };
+    } else if (foodPerCap < 1.35 || unrest >= 30) {
+      motion = {
+        id: "granary_relief",
+        title: "Granary & Civic Relief Act",
+        icon: "🌾",
+        kind: "civic",
+        summary: "+14% food distribution and calming civic grain rationing for 220 ticks.",
+        modifiers: { foodMult: 1.14, unrestDelta: -3 },
+      };
+    } else if (hasActiveWonder) {
+      motion = {
+        id: "wonder_endowment",
+        title: "Monument Endowment Decree",
+        icon: "🏛️",
+        kind: "wonder",
+        summary: "+22% Wonder construction speed and +8% research output for 220 ticks.",
+        modifiers: { wonderMult: 1.22, knowledgeMult: 1.08 },
+      };
+    } else if (regimeKind === "dictatorship") {
+      motion = {
+        id: "emergency_security",
+        title: "Emergency Security Edict",
+        icon: "🦅",
+        kind: "security",
+        summary: "Directed state workshops (+10% craft, +10% martial force) under junta mandate.",
+        modifiers: { combatDamageMult: 1.1, craftMult: 1.1, unrestDelta: 1 },
+      };
+    } else {
+      motion = {
+        id: "guild_charter",
+        title: "Guild & Charter Stimulus",
+        icon: "⚖️",
+        kind: "economic",
+        summary: "+14% workshop craft, +16% trade revenue, and +8% scholarship for 220 ticks.",
+        modifiers: { craftMult: 1.14, tradeMult: 1.16, knowledgeMult: 1.08 },
+      };
+    }
+
+    let ayes = 0;
+    let nays = 0;
+    const votes = [];
+    for (let i = 0; i < councilors.length; i++) {
+      const seat = councilors[i];
+      const loyalty = seat.loyalty ?? 60;
+      const ambId = seat.ambitionId;
+      let score = (loyalty - 45) * 0.8 + (this._hashRatio(seat.agentId, tick, 173) - 0.5) * 28;
+      if (motion.kind === "no_confidence") {
+        score = (52 - loyalty) * 1.1 + (ambId === "champion_democracy" || ambId === "forge_republic" ? 14 : 0) + (this._hashRatio(seat.agentId, tick, 179) - 0.5) * 18;
+      } else if (motion.kind === "military") {
+        if (seat.officeKey === "marshal" || ambId === "conquer_rivals" || ambId === "defend_realm") score += 22;
+        if (ambId === "steward_prosperity" && loyalty < 58) score -= 14;
+      } else if (motion.kind === "civic" || motion.kind === "economic" || motion.kind === "wonder") {
+        if (seat.officeKey === "chancellor" || seat.officeKey === "steward" || ambId === "steward_prosperity" || ambId === "patron_wonders") {
+          score += 20;
+        }
+      }
+      if (ambId === "seize_throne" || ambId === "emergency_dictatorship") score -= 12;
+
+      const vote = score >= 0 ? "Aye" : "Nay";
+      if (vote === "Aye") ayes++;
+      else nays++;
+      seat.lastVote = vote;
+      votes.push({
+        agentId: seat.agentId,
+        agentName: seat.agentName,
+        officeTitle: seat.officeTitle,
+        policyOffice: seat.policyOffice || seat.officeTitle,
+        vote,
+      });
+    }
+
+    // Sovereign decides ties (or enforces junta decree unless council mutinies near-unanimously)
+    let passed = ayes > nays;
+    if (motion.kind !== "no_confidence" && ayes === nays) {
+      passed = true;
+    }
+    if (regimeKind === "dictatorship" && motion.kind === "emergency_security" && ayes + 1 >= nays) {
+      passed = true;
+    }
+
+    state.lastCouncilTick = tick;
+    const totalCast = ayes + nays;
+    const consensusPct = totalCast > 0 ? Math.round(((passed ? ayes : nays) / totalCast) * 100) : 75;
+    state.councilUnity = Math.max(10, Math.min(100, Math.round((state.councilUnity ?? 68) * 0.55 + consensusPct * 0.45)));
+
+    const sessionRecord = {
+      tick,
+      councilName,
+      councilIcon,
+      decreeId: motion.id,
+      decreeTitle: motion.title,
+      icon: motion.icon,
+      kind: motion.kind,
+      passed,
+      ayes,
+      nays,
+      reason,
+      summary: passed
+        ? motion.summary
+        : `Motion "${motion.title}" was voted down (${ayes}-${nays}) by ${councilName}.`,
+      votes,
+    };
+    state.lastCouncilSession = sessionRecord;
+    if (!Array.isArray(state.councilHistory)) state.councilHistory = [];
+    state.councilHistory.unshift(sessionRecord);
+    if (state.councilHistory.length > 12) state.councilHistory.length = 12;
+
+    if (passed) {
+      if (motion.kind === "no_confidence") {
+        state.activeDecree = null;
+        this._runElection(s, state, tick, { reason: "Council Vote of No Confidence" });
+      } else {
+        state.activeDecree = {
+          id: motion.id,
+          title: motion.title,
+          icon: motion.icon,
+          kind: motion.kind,
+          passed: true,
+          ayes,
+          nays,
+          issuedTick: tick,
+          expiresAtTick: tick + 220,
+          summary: motion.summary,
+          modifiers: motion.modifiers ? { ...motion.modifiers } : null,
+        };
+        if (motion.id === "granary_relief") {
+          const policy = this.sim?.governanceSystem?._ensurePolicy?.(s.id);
+          if (policy) policy.unrest = Math.max(0, (policy.unrest || 0) - 8);
+        }
+      }
+    }
+
+    this._councilDirtySeq = (this._councilDirtySeq + 1) | 0;
+
+    this.sim?.eventBus?.emit("COUNCIL_SESSION", {
+      settlementId: s.id,
+      settlementName: s.name,
+      councilName,
+      councilIcon,
+      decreeId: motion.id,
+      decreeTitle: motion.title,
+      icon: motion.icon,
+      kind: motion.kind,
+      passed,
+      ayes,
+      nays,
+      reason,
+      summary: sessionRecord.summary,
+      councilUnity: state.councilUnity,
+      votes,
+      x: s.center?.x ?? null,
+      y: s.center?.y ?? null,
+      tick,
+    });
+
+    return sessionRecord;
+  }
+
   getSettlementPolitics(settlementId) {
     const s = this.sim?.settlementSystem?.settlements?.get(settlementId);
     if (!s || s.ruined) return null;
@@ -1402,7 +1701,7 @@ export class PoliticsSystem {
       };
     });
 
-    const govInfo = this.sim?.governanceSystem?.getSettlementGovernance?.(settlementId);
+    const govInfo = this.sim?.governanceSystem?.getSettlementGovernance?.(settlementId, { includeCatalog: false });
     const regimeKind = state.regimeKind || govInfo?.regimeKind || "tribal";
     const regimeLabelMap = {
       tribal: "Tribal Council",
@@ -1413,11 +1712,26 @@ export class PoliticsSystem {
     };
     const tick = this.sim?.clock?.tick ?? 0;
     const sovAmb = sovProf ? (AMBITIONS_CATALOG[sovProf.ambitionId] || AMBITIONS_CATALOG.steward_prosperity) : null;
+    const activeDecree =
+      state.activeDecree && (state.activeDecree.expiresAtTick || 0) > tick
+        ? {
+            ...state.activeDecree,
+            ticksRemaining: Math.max(0, (state.activeDecree.expiresAtTick || 0) - tick),
+          }
+        : null;
+
     return {
       settlementId,
       settlementName: s.name,
       regimeKind,
       regimeLabel: govInfo?.regimeLabel || regimeLabelMap[regimeKind] || "Realm",
+      councilName: govInfo?.councilName || "Ruling Council",
+      councilIcon: govInfo?.councilIcon || "⚖️",
+      councilStyle: govInfo?.councilStyle || "Advisory Council",
+      tribuneTitle: govInfo?.tribuneTitle || "Tribune of the Realm",
+      councilUnity: Math.round(state.councilUnity ?? 68),
+      activeDecree,
+      lastCouncilSession: state.lastCouncilSession ? { ...state.lastCouncilSession } : null,
       sovereignId: state.sovereignId,
       sovereignName: sovereign?.name || s.leadership || "Council",
       sovereignTitle: state.sovereignTitle || s.leadershipTitle || "Leader",
@@ -1433,7 +1747,15 @@ export class PoliticsSystem {
       nextElectionTick: state.nextElectionTick,
       ticksUntilElection: Math.max(0, (state.nextElectionTick || 0) - tick),
       termCount: state.termCount || 0,
-      rulingParty: state.rulingParty || "Royal Court",
+      rulingParty:
+        state.rulingParty ||
+        (regimeKind === "democracy"
+          ? "Civic Reformists"
+          : regimeKind === "republic"
+            ? "Civic Senate"
+            : regimeKind === "dictatorship"
+              ? "Directorate"
+              : "Royal Court"),
       lastElection: state.lastElection ? { ...state.lastElection } : null,
       regimeGrip: Math.round(state.regimeGrip ?? 70),
       undergroundOpposition: Math.round(state.undergroundOpposition || 0),
@@ -1469,6 +1791,26 @@ export class PoliticsSystem {
         {
           ...st,
           lastElection: st.lastElection ? { ...st.lastElection } : null,
+          activeDecree: st.activeDecree
+            ? {
+                ...st.activeDecree,
+                modifiers: st.activeDecree.modifiers ? { ...st.activeDecree.modifiers } : null,
+              }
+            : null,
+          lastCouncilSession: st.lastCouncilSession
+            ? {
+                ...st.lastCouncilSession,
+                votes: Array.isArray(st.lastCouncilSession.votes)
+                  ? st.lastCouncilSession.votes.map((v) => ({ ...v }))
+                  : [],
+              }
+            : null,
+          councilHistory: Array.isArray(st.councilHistory)
+            ? st.councilHistory.map((h) => ({
+                ...h,
+                votes: Array.isArray(h.votes) ? h.votes.map((v) => ({ ...v })) : [],
+              }))
+            : [],
           courtLords: Array.isArray(st.courtLords) ? st.courtLords.map((c) => ({ ...c })) : [],
           vassalState: st.vassalState ? { ...st.vassalState } : null,
         },
@@ -1488,7 +1830,29 @@ export class PoliticsSystem {
           sid,
           {
             ...st,
+            councilUnity: st?.councilUnity ?? 68,
+            lastCouncilTick: st?.lastCouncilTick ?? -120,
             lastElection: st?.lastElection ? { ...st.lastElection } : null,
+            activeDecree: st?.activeDecree
+              ? {
+                  ...st.activeDecree,
+                  modifiers: st.activeDecree.modifiers ? { ...st.activeDecree.modifiers } : null,
+                }
+              : null,
+            lastCouncilSession: st?.lastCouncilSession
+              ? {
+                  ...st.lastCouncilSession,
+                  votes: Array.isArray(st.lastCouncilSession.votes)
+                    ? st.lastCouncilSession.votes.map((v) => ({ ...v }))
+                    : [],
+                }
+              : null,
+            councilHistory: Array.isArray(st?.councilHistory)
+              ? st.councilHistory.map((h) => ({
+                  ...h,
+                  votes: Array.isArray(h.votes) ? h.votes.map((v) => ({ ...v })) : [],
+                }))
+              : [],
             courtLords: Array.isArray(st?.courtLords) ? st.courtLords.map((c) => ({ ...c })) : [],
             vassalState: st?.vassalState ? { ...st.vassalState } : null,
           },

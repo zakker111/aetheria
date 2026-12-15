@@ -302,6 +302,7 @@ export class FortificationSystem {
       settlement.buildings.push(b);
     }
     this.sim._occStamp = -1;
+    this.sim._invalidateBuildingCache?.();
     return b;
   }
 

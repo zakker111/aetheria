@@ -320,11 +320,53 @@ export interface CourtLordSummary {
   agentName: string;
   officeKey: string;
   officeTitle: string;
+  policyOffice?: string;
+  lawId?: string | null;
+  lawName?: string | null;
+  pillar?: string;
+  lastVote?: 'Aye' | 'Nay' | string | null;
   ambitionId: string;
   ambitionLabel: string;
   ambitionIcon: string;
   loyalty: number;
   progress: number;
+}
+
+export interface CouncilDecreeSummary {
+  id: string;
+  title: string;
+  icon: string;
+  kind: string;
+  passed: boolean;
+  ayes: number;
+  nays: number;
+  issuedTick: number;
+  expiresAtTick: number;
+  ticksRemaining?: number;
+  summary: string;
+  modifiers?: Record<string, number> | null;
+}
+
+export interface CouncilSessionSummary {
+  tick: number;
+  councilName: string;
+  councilIcon: string;
+  decreeId: string;
+  decreeTitle: string;
+  icon: string;
+  kind: string;
+  passed: boolean;
+  ayes: number;
+  nays: number;
+  reason?: string;
+  summary: string;
+  votes?: Array<{
+    agentId: number;
+    agentName: string;
+    officeTitle: string;
+    policyOffice?: string;
+    vote: string;
+  }>;
 }
 
 export interface VassalSummary {
@@ -343,6 +385,13 @@ export interface PoliticsSummary {
   settlementId: number;
   regimeKind: 'tribal' | 'monarchy' | 'republic' | 'democracy' | 'dictatorship' | string;
   regimeLabel: string;
+  councilName?: string;
+  councilIcon?: string;
+  councilStyle?: string;
+  tribuneTitle?: string;
+  councilUnity?: number;
+  activeDecree?: CouncilDecreeSummary | null;
+  lastCouncilSession?: CouncilSessionSummary | null;
   sovereignId: number | null;
   sovereignName: string;
   sovereignTitle: string;
@@ -388,12 +437,16 @@ export interface GovernanceSummary {
   governmentDescription: string;
   regimeKind?: string;
   regimeLabel?: string;
+  councilName?: string;
+  councilIcon?: string;
+  councilStyle?: string;
+  tribuneTitle?: string;
   regimeSinceTick?: number;
   regimeChangeReason?: string | null;
   epochId: number;
   unrest: number;
   playerLocked: boolean;
-  laws: Record<string, { id: string; slot: string; slotLabel: string; name: string; icon: string; minEra: number; description: string }>;
+  laws: Record<string, { id: string; slot: string; slotLabel: string; name: string; officeTitle?: string; icon: string; minEra: number; description: string }>;
   modifiers: {
     knowledgeMult: number;
     foodMult: number;
@@ -412,6 +465,8 @@ export interface GovernanceSummary {
     minEra: number;
     regimeKind?: string;
     regimeLabel?: string;
+    councilName?: string;
+    councilIcon?: string;
     unlocked: boolean;
     description: string;
   }>;
@@ -419,8 +474,9 @@ export interface GovernanceSummary {
     key: string;
     label: string;
     icon: string;
+    seatKey?: string;
     selectedId: string;
-    options: Array<{ id: string; name: string; minEra: number; unlocked: boolean; description: string }>;
+    options: Array<{ id: string; name: string; officeTitle?: string; minEra: number; unlocked: boolean; description: string }>;
   }>;
 }
 

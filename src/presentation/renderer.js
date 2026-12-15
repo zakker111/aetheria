@@ -1262,6 +1262,10 @@ export class CanvasRenderer {
     const maxX = Math.min(world.width - 1, Math.ceil(Math.max(minScreen.x, maxScreen.x, cornerTR.x, cornerBL.x) + margin));
     const minY = Math.max(0, Math.floor(Math.min(minScreen.y, maxScreen.y, cornerTR.y, cornerBL.y) - margin));
     const maxY = Math.min(world.height - 1, Math.ceil(Math.max(minScreen.y, maxScreen.y, cornerTR.y, cornerBL.y) + margin));
+    this._lastMinX = minX;
+    this._lastMaxX = maxX;
+    this._lastMinY = minY;
+    this._lastMaxY = maxY;
 
     if (this.simulation) {
       if (typeof this.simulation.setViewportBounds === "function") {
@@ -1460,9 +1464,25 @@ export class CanvasRenderer {
     const padTop = Math.max(64, zoom * 4.5);
     const padBtm = Math.max(96, zoom * 6.5);
     const screen = this._renderScreenBuf || (this._renderScreenBuf = { x: 0, y: 0 });
+    const sculptEpoch = this._terrainSculptEpoch || 0;
     for (let i = 0; i < len; i++) {
       const item = list[i];
-      const elev = this.getInterpolatedElevation(item.x, item.y);
+      const kind = item.kind;
+      let elev;
+      if (kind === "building" || kind === "resource") {
+        const ent = item.entity;
+        if (ent._elevEpoch === sculptEpoch && ent._elevX === item.x && ent._elevY === item.y) {
+          elev = ent._elevVal;
+        } else {
+          elev = this.getInterpolatedElevation(item.x, item.y);
+          ent._elevEpoch = sculptEpoch;
+          ent._elevX = item.x;
+          ent._elevY = item.y;
+          ent._elevVal = elev;
+        }
+      } else {
+        elev = this.getInterpolatedElevation(item.x, item.y);
+      }
       this.worldToScreenFast(item.x, item.y, elev, screen);
       if (screen.x < -padX || screen.x > cw + padX || screen.y < -padTop || screen.y > ch + padBtm) {
         continue;

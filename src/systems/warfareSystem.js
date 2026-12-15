@@ -3357,22 +3357,15 @@ export class WarfareSystem {
       return;
     }
 
-    if (warband.retreatStartedAtTick == null) {
-      warband.retreatStartedAtTick = this.sim.clock?.tick ?? 0;
-    } else if (((this.sim.clock?.tick ?? 0) - warband.retreatStartedAtTick) > 320 && !warband.embarked) {
-      // Stranded across impassable terrain/water for too long: stand down cleanly instead of starving on the shore
-      this.demobilizeSettlement(warband.settlementId);
-      return;
-    }
-
     commander.moveToward(home.center, this.sim.world);
     this.keepSquadInFormation(warband, commander);
   }
 
   annexSettlement(victorId, defeatedId) {
+    if (victorId == null || defeatedId == null || victorId === defeatedId) return;
     const victor = this.sim.settlementSystem?.settlements.get(victorId);
     const defeated = this.sim.settlementSystem?.settlements.get(defeatedId);
-    if (!victor || !defeated) return;
+    if (!victor || !defeated || victor.ruined || defeated.ruined) return;
 
     if (victor.tributeTo === defeatedId || victor.overlordId === defeatedId) {
       victor.tributeTo = null;
@@ -3380,17 +3373,53 @@ export class WarfareSystem {
       victor.tributeUntil = 0;
     }
 
+    // Reassign any vassals of the defeated realm directly to the new victor (prevent vassal loops)
+    const settlements = this.sim.settlementSystem?.settlements;
+    if (settlements) {
+      for (const s of settlements.values()) {
+        if (!s || s.ruined || s.id === victorId || s.id === defeatedId) continue;
+        if (s.overlordId === defeatedId || s.tributeTo === defeatedId) {
+          if (s.overlordId === defeatedId) s.overlordId = victorId;
+          if (s.vassalOf === defeatedId) s.vassalOf = victorId;
+          if (s.tributeTo === defeatedId) s.tributeTo = victorId;
+          this.sim.politicsSystem?.syncSettlement?.(s.id);
+        }
+      }
+    }
+
     defeated.overlordId = victorId;
     defeated.vassalOf = victorId;
     defeated.status = "annexed";
     defeated.bannerColor = victor.bannerColor || "#ef4444";
 
-    // Appoint governor from victor settlement
-    const firstAgentId = victor.agentIds ? victor.agentIds.values().next().value : null;
-    const commander = this.sim._agentById(firstAgentId);
-    if (commander) {
-      defeated.governorId = commander.id;
-      defeated.governorName = commander.name;
+    // Appoint adult non-sovereign governor from victor (or local defeated notable)
+    const victorSovId = this.sim.politicsSystem?.settlementPolitics?.get(victorId)?.sovereignId ?? null;
+    const victorDynId = this.sim.dynastySystem?.settlementDynastyMap?.get(victorId);
+    const victorMonarchId = victorDynId != null ? this.sim.dynastySystem?.dynasties?.get(victorDynId)?.monarchId : null;
+    let appointedGov = null;
+    if (victor.agentIds) {
+      for (const aid of victor.agentIds) {
+        if (aid === victorSovId || aid === victorMonarchId) continue;
+        const cand = this.sim._agentById(aid);
+        if (!cand || !cand.alive || cand.captive || cand.isExternalRaider || (cand.age ?? 20) < 16) continue;
+        if (!appointedGov || (cand.job === "soldier" && appointedGov.job !== "soldier")) {
+          appointedGov = cand;
+          if (cand.job === "soldier") break;
+        }
+      }
+    }
+    if (!appointedGov && defeated.agentIds) {
+      for (const aid of defeated.agentIds) {
+        const cand = this.sim._agentById(aid);
+        if (cand && cand.alive && !cand.captive && !cand.isExternalRaider && (cand.age ?? 20) >= 16) {
+          appointedGov = cand;
+          break;
+        }
+      }
+    }
+    if (appointedGov) {
+      defeated.governorId = appointedGov.id;
+      defeated.governorName = appointedGov.name;
     }
 
     // Citizens remember conquest
@@ -3406,7 +3435,17 @@ export class WarfareSystem {
     if (this.sim.chronicleSystem?.addEntry) {
       this.sim.chronicleSystem.addEntry(
         "CONQUEST",
-        `🏛️ ${defeated.name} has been captured and annexed into the sovereign realm of ${victor.name}! Governor ${defeated.governorName || 'appointed magistrate'} has taken administration.`
+        `🏛️ ${defeated.name} has been captured and annexed into the sovereign realm of ${victor.name}! Governor ${defeated.governorName || 'appointed magistrate'} has taken administration.`,
+        {
+          milestone: true,
+          settlementId: defeated.id,
+          settlementIds: [victorId, defeatedId],
+          attackerId: victorId,
+          defenderId: defeatedId,
+          agentId: defeated.governorId ?? null,
+          x: defeated.center?.x ?? null,
+          y: defeated.center?.y ?? null,
+        }
       );
     }
 
@@ -3446,9 +3485,10 @@ export class WarfareSystem {
   }
 
   makeTributary(victorId, defeatedId) {
+    if (victorId == null || defeatedId == null || victorId === defeatedId) return;
     const victor = this.sim.settlementSystem?.settlements.get(victorId);
     const defeated = this.sim.settlementSystem?.settlements.get(defeatedId);
-    if (!victor || !defeated) return;
+    if (!victor || !defeated || victor.ruined || defeated.ruined) return;
 
     if (victor.tributeTo === defeatedId || victor.overlordId === defeatedId) {
       victor.tributeTo = null;
@@ -3468,7 +3508,16 @@ export class WarfareSystem {
     if (this.sim.chronicleSystem?.addEntry) {
       this.sim.chronicleSystem.addEntry(
         "TRIBUTARY_VASSALAGE",
-        `📜 ${defeated.name} sued for peace and pledged 15% seasonal tribute to ${victor.name}.`
+        `📜 ${defeated.name} sued for peace and pledged 15% seasonal tribute to ${victor.name}.`,
+        {
+          milestone: true,
+          settlementId: defeated.id,
+          settlementIds: [victorId, defeatedId],
+          attackerId: victorId,
+          defenderId: defeatedId,
+          x: defeated.center?.x ?? null,
+          y: defeated.center?.y ?? null,
+        }
       );
     }
 

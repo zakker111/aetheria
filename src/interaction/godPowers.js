@@ -371,6 +371,7 @@ export class Interaction {
           this.simulation.world.addToSpatialIndex(tx, ty, b);
           this.simulation.world.entityRegistry?.set(b.id, b);
           this.simulation._occStamp = -1;
+          this.simulation._invalidateBuildingCache?.();
           if (nearestS) {
             if (!nearestS.buildings) nearestS.buildings = [];
             nearestS.buildings.push(b);

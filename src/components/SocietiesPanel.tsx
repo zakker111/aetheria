@@ -36,6 +36,16 @@ const SocietiesPanelComponent: React.FC<SocietiesPanelProps> = ({
             const leader = s.leadership
               ? `${s.leadershipTitle || 'Leader'}: ${s.leadership}`
               : 'Tribal Council';
+            const regimeTag = s.politics?.councilName
+              ? ` • ${s.politics.councilIcon || '⚖️'} ${s.politics.councilName}`
+              : s.governance?.governmentName
+                ? ` • ${s.governance.governmentIcon || '🏛️'} ${s.governance.governmentName}`
+                : '';
+            const vassalTag = s.politics?.vassals?.length
+              ? ` (${s.politics.vassals.length}v)`
+              : s.politics?.overlord
+                ? ' (Vassal)'
+                : '';
             const cultureTag = s.culture?.ethos
               ? ` • ${s.culture.symbol || '⭐'} ${s.culture.ethos}`
               : '';
@@ -58,7 +68,7 @@ const SocietiesPanelComponent: React.FC<SocietiesPanelProps> = ({
                 </div>
                 <div className="text-slate-400 text-[11px] mt-0.5 flex justify-between items-center gap-2">
                   <span className="truncate">
-                    {leader} • {s.buildingsCount} structures{cultureTag}
+                    {leader}{regimeTag}{vassalTag} • {s.buildingsCount} structures{cultureTag}
                   </span>
                   {s.age && (
                     <span

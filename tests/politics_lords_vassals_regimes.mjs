@@ -253,8 +253,130 @@ console.log('--- Testing Kings, Court Lords, Vassals, Ambitions & Dynamic Regime
   }
 }
 
+// 7. Edge-case Guards: Captive Sovereign, Ambition Coherency, Party Reset & Vassal Loop Prevention
+{
+  const sim = new Simulation(20266, 128, 128, { scenario: 'warring' });
+  sim.updateDynasties();
+  sim.updatePolitics();
+
+  const active = [...sim.settlementSystem.settlements.values()].filter((s) => s && !s.ruined);
+  const s1 = active[0];
+  const pol1 = sim.politicsSystem.getSettlementPolitics(s1.id);
+  const origSov = sim._agentById(pol1.sovereignId);
+  if (origSov) {
+    origSov.captive = true;
+    sim.politicsSystem.syncSettlement(s1.id);
+    const polAfterCaptive = sim.politicsSystem.getSettlementPolitics(s1.id);
+    check('captive sovereign is replaced by non-captive acting ruler', polAfterCaptive.sovereignId !== origSov.id);
+    origSov.captive = false;
+  }
+
+  // Ambition coherency: former vassal governor promoted to sovereign clears vassal_independence
+  const freeCitizen = [...s1.agentIds].map((id) => sim._agentById(id)).find((a) => a && a.alive && !a.captive);
+  if (freeCitizen) {
+    sim.politicsSystem._ensureAgentProfile(freeCitizen, 'vassal', 'monarchy', s1, 'vassal', 'Vassal Duke');
+    const vProf = sim.politicsSystem.agentProfiles.get(freeCitizen.id);
+    vProf.ambitionId = 'vassal_independence';
+    sim.politicsSystem._ensureAgentProfile(freeCitizen, 'sovereign', 'monarchy', s1, 'sovereign', 'King');
+    check('promoted sovereign clears obsolete vassal_independence ambition', vProf.ambitionId !== 'vassal_independence');
+  }
+
+  // Ruling party resets cleanly on Monarchy -> Democracy reform
+  const ageState = sim.civilizationAgeSystem.getSettlementAge(s1.id);
+  if (ageState) ageState.ageId = 4;
+  sim.governanceSystem.setSettlementGovernment(s1.id, 'feudal_monarchy', { byPlayer: true, tick: 20 });
+  sim.governanceSystem.setSettlementGovernment(s1.id, 'citizen_democracy', { byPlayer: true, tick: 30 });
+  const demPol = sim.politicsSystem.getSettlementPolitics(s1.id);
+  check('rulingParty updates away from Royal Court upon democracy reform', demPol.rulingParty === 'Civic Reformists');
+
+  // Non-circular vassal transfer when an Overlord realm is annexed by a third realm
+  if (active.length >= 3) {
+    const conqueror = active[0];
+    const midOverlord = active[1];
+    const subVassal = active[2];
+    subVassal.overlordId = midOverlord.id;
+    subVassal.tributeTo = midOverlord.id;
+    sim.warfareSystem.annexSettlement(conqueror.id, midOverlord.id);
+    check('sub-vassal transfers to conquering overlord without vassal loops', subVassal.overlordId === conqueror.id);
+  }
+}
+
+// 8. Rulers' Councils, Policy-Linked Ministerial Commissions, Roll-Call Decrees & Determinism
+{
+  const sim = new Simulation(20268, 128, 128, { scenario: 'warring' });
+  sim.updateDynasties();
+  sim.updatePolitics();
+
+  const active = [...sim.settlementSystem.settlements.values()].filter((s) => s && !s.ruined);
+  const s1 = active[0];
+  const ageState = sim.civilizationAgeSystem.getSettlementAge(s1.id);
+  if (ageState) ageState.ageId = 7;
+
+  const expectedCouncils = [
+    ['feudal_monarchy', 'Royal Privy Council'],
+    ['civic_republic', 'The Grand Senate'],
+    ['citizen_democracy', "People's Assembly Cabinet"],
+    ['autocratic_dictatorship', 'Supreme Military Junta'],
+  ];
+  for (const [govId, expectedName] of expectedCouncils) {
+    sim.setSettlementGovernment(s1.id, govId);
+    const pol = sim.politicsSystem.getSettlementPolitics(s1.id);
+    check(`councilName resolves for ${govId}`, pol.councilName === expectedName);
+    check(`tribuneTitle exists for ${govId}`, Boolean(pol.tribuneTitle));
+  }
+
+  // Enacting laws binds policyOffice and lawName onto council seats
+  sim.setSettlementLaw(s1.id, 'civic', 'universal_literacy');
+  sim.setSettlementLaw(s1.id, 'economic', 'industrial_patents');
+  sim.setSettlementLaw(s1.id, 'military', 'standing_regiments');
+  const polWithLaws = sim.politicsSystem.getSettlementPolitics(s1.id);
+  check('council maintains 2-4 seats', polWithLaws.courtLords.length >= 2 && polWithLaws.courtLords.length <= 4);
+  const guildSeat = polWithLaws.courtLords.find((l) => l.pillar === 'economic');
+  const warSeat = polWithLaws.courtLords.find((l) => l.pillar === 'military');
+  check('economic law binds ministerial office to steward seat', guildSeat?.lawId === 'industrial_patents' && guildSeat?.policyOffice === 'Minister of Industry & Patents');
+  check('military law binds ministerial office to marshal seat', warSeat?.lawId === 'standing_regiments' && warSeat?.policyOffice === 'Marshal of Standing Regiments');
+
+  // Convene council session, verify roll-call votes, decree modifiers, and Chronicle log
+  for (const seat of sim.politicsSystem._ensureSettlementState(s1.id).courtLords) {
+    const prof = sim.politicsSystem.agentProfiles.get(seat.agentId);
+    if (prof) prof.loyalty = 82;
+  }
+  const modsBefore = { ...sim.governanceSystem.getSettlementModifiers(s1.id) };
+  const sessionRes = sim.conveneSettlementCouncil(s1.id, 'Unit Test Council Motion');
+  const session = sessionRes?.session;
+  check('conveneSettlementCouncil returns session with votes', Boolean(sessionRes?.ok && session && Array.isArray(session.votes) && session.votes.length >= 2));
+  const polAfterSession = sim.politicsSystem.getSettlementPolitics(s1.id);
+  check('lastVote populated on councilors after session', polAfterSession.courtLords.some((l) => l.lastVote === 'Aye' || l.lastVote === 'Nay'));
+  check('chronicleSystem logged council session entry', sim.chronicleSystem.entries.some((e) => e.kind === 'politics' && String(e.text).includes(s1.name)));
+
+  if (session?.passed && polAfterSession.activeDecree?.modifiers) {
+    const modsDuring = sim.governanceSystem.getSettlementModifiers(s1.id);
+    const changed = Object.keys(modsDuring).some((k) => modsDuring[k] !== modsBefore[k]);
+    check('passed council activeDecree updates getSettlementModifiers', changed);
+  }
+
+  // Overlord exclusion when annexing another settlement
+  if (active.length >= 2) {
+    const s2 = active[1];
+    const sov1 = sim.politicsSystem.getSettlementPolitics(s1.id).sovereignId;
+    sim.warfareSystem.annexSettlement(s1.id, s2.id);
+    check('annexed vassal governor is distinct from overlord sovereign', s2.governorId !== sov1);
+  }
+
+  // Save/load parity with active council state
+  const saved = JSON.parse(JSON.stringify(sim.serialize()));
+  const simReloaded = Simulation.deserialize(saved);
+  for (let t = 0; t < 120; t++) {
+    sim.tick();
+    simReloaded.tick();
+  }
+  const polA = sim.politicsSystem.getSettlementPolitics(s1.id);
+  const polB = simReloaded.politicsSystem.getSettlementPolitics(s1.id);
+  check('council state and decrees match bit-for-bit across save/load', JSON.stringify(polA) === JSON.stringify(polB));
+}
+
 if (failures > 0) {
   console.error(`\nTotal politics suite failures: ${failures}`);
   process.exit(1);
 }
-console.log('\nAll politics, lords, vassals, ambitions & regimes checks passed!');
+console.log('\nAll politics, lords, vassals, ambitions, councils & regimes checks passed!');

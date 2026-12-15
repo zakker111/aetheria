@@ -106,7 +106,7 @@ export function generateGoals(agent, simulation, perception = null) {
       const mySid = agent.settlementId ||
         (simulation.settlementSystem ? simulation.settlementSystem.agentSettlementMap.get(agent.id) : null);
       const tickNow = simulation && simulation.clock ? simulation.clock.tick : 0;
-      if (agent._warThreatTick === undefined || tickNow - agent._warThreatTick >= 4) {
+      if (agent._warThreatTick == null || tickNow - agent._warThreatTick >= 4) {
         agent._warThreatTick = tickNow;
         agent._warThreatActive = false;
         const hostiles = mySid != null ? simulation.diplomacySystem.getEnemies(mySid) : null;

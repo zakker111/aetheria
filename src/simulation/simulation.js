@@ -884,9 +884,15 @@ export class Simulation {
       return 2; // All off-camera and distant settlements run simplified macro simulation
     }
     // Headless with high population (> 150 agents):
-    const firstSettlement = this.settlementSystem?.settlements?.values()?.next()?.value;
-    const focalCenter = firstSettlement?.center || { x: this.world.width / 2, y: this.world.height / 2 };
-    const dx = agent.x - focalCenter.x, dy = agent.y - focalCenter.y;
+    const tickNow = this.clock?.tick ?? 0;
+    if (this._headlessFocalTick !== tickNow) {
+      this._headlessFocalTick = tickNow;
+      const firstSettlement = this.settlementSystem?.settlements?.values()?.next()?.value;
+      const center = firstSettlement?.center;
+      this._headlessFocalX = center ? center.x : this.world.width * 0.5;
+      this._headlessFocalY = center ? center.y : this.world.height * 0.5;
+    }
+    const dx = agent.x - this._headlessFocalX, dy = agent.y - this._headlessFocalY;
     const distSq = dx * dx + dy * dy;
     if (distSq <= 400) return 0;   // radius 20
     if (distSq <= 1600) return 1;  // radius 40
@@ -903,7 +909,6 @@ export class Simulation {
     this._inSimTick = true;
     try {
       this.clock.advance();
-      this._bldgDirtySeq = (this._bldgDirtySeq + 1) | 0;
       
       // Update environment
       this.updateEnvironment();
@@ -1131,13 +1136,17 @@ export class Simulation {
     if (this.clock.tick % 30 === 0) {
       this.craftingSystem.workshops.forEach((workshop, workshopId) => {
         // Find unemployed agents with crafting skills in or near this settlement
-        let settlement = null;
-        if (workshop.assignedWorkers.length > 0) {
+        let settlement = workshop.settlementId != null
+          ? this.settlementSystem.settlements.get(workshop.settlementId)
+          : null;
+        if (!settlement && workshop.assignedWorkers.length > 0) {
           settlement = this.settlementSystem.getAgentSettlement(workshop.assignedWorkers[0]);
         }
         if (!settlement) {
           for (const s of this.settlementSystem.settlements.values()) {
-            if (Math.hypot(s.center.x - workshop.x, s.center.y - workshop.y) < 25) {
+            const dx = s.center.x - workshop.x;
+            const dy = s.center.y - workshop.y;
+            if (dx * dx + dy * dy < 625) {
               settlement = s;
               break;
             }
@@ -1998,6 +2007,14 @@ export class Simulation {
       : { ok: false, reason: "Unable to spark revolution in this settlement" };
   }
 
+  conveneSettlementCouncil(settlementId, reason = "Special Council Session") {
+    if (!this.politicsSystem) return { ok: false, reason: "Politics system unavailable" };
+    const session = this.politicsSystem.conveneCouncil(Number(settlementId), reason);
+    return session
+      ? { ok: true, session }
+      : { ok: false, reason: "Unable to convene council in this settlement" };
+  }
+
   sculptTerrainAt(x, y, delta = 18) {
     const protectedCenters = [];
     if (this.settlementSystem?.settlements) {
@@ -2068,6 +2085,7 @@ export class Simulation {
           if (b.constructionProgress >= 100) {
             b.complete = true;
             b.isComplete = true;
+            this._invalidateBuildingCache();
           }
           boostedBuilding = b;
           break;

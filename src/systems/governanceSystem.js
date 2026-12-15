@@ -9,6 +9,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 1,
     regimeKind: "tribal",
     regimeLabel: "Tribal Council",
+    councilName: "Council of Hearth Elders",
+    councilIcon: "🔥",
+    councilStyle: "Elder Consensus",
+    tribuneTitle: "Clan Speaker & Hearth Keeper",
     description: "Elders and hearth-keepers coordinate foraging bands and shared shelter.",
     modifiers: {
       knowledgeMult: 1.0,
@@ -29,6 +33,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 1,
     regimeKind: "dictatorship",
     regimeLabel: "Dictatorship",
+    councilName: "Supreme Military Junta",
+    councilIcon: "🦅",
+    councilStyle: "Command Directorate",
+    tribuneTitle: "State Security Commissar",
     description: "A strongman supreme commander rules by emergency decree, martial discipline, and state purges.",
     modifiers: {
       knowledgeMult: 0.92,
@@ -49,6 +57,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 2,
     regimeKind: "monarchy",
     regimeLabel: "Monarchy",
+    councilName: "Sacred Monolith Conclave",
+    councilIcon: "🗿",
+    councilStyle: "Totemic Circle",
+    tribuneTitle: "Monolith Rite Watcher",
     description: "Hereditary chieftains bind river villages around seasonal monolith rites.",
     modifiers: {
       knowledgeMult: 1.08,
@@ -69,6 +81,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 2,
     regimeKind: "democracy",
     regimeLabel: "Democracy",
+    councilName: "People's Assembly Cabinet",
+    councilIcon: "🗳️",
+    councilStyle: "Citizen Assembly",
+    tribuneTitle: "Civic Ombudsman",
     description: "Free citizen assemblies elect term-limited leaders by majority ballot and civic charter.",
     modifiers: {
       knowledgeMult: 1.2,
@@ -89,6 +105,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 3,
     regimeKind: "monarchy",
     regimeLabel: "Monarchy",
+    councilName: "Temple-Palace Privy Synod",
+    councilIcon: "🔺",
+    councilStyle: "Sacred Synod",
+    tribuneTitle: "High Censor of Temples",
     description: "Temple-palace scribes oversee bronze granaries, corvee labor, and monumental tombs.",
     modifiers: {
       knowledgeMult: 1.12,
@@ -109,6 +129,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 4,
     regimeKind: "republic",
     regimeLabel: "Republic",
+    councilName: "The Grand Senate",
+    councilIcon: "🏛️",
+    councilStyle: "Senatorial Chamber",
+    tribuneTitle: "Tribune of the Plebs",
     description: "Elected magistrates, noble senators, and codified civic courts balance ambition.",
     modifiers: {
       knowledgeMult: 1.18,
@@ -129,6 +153,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 5,
     regimeKind: "monarchy",
     regimeLabel: "Monarchy",
+    councilName: "Royal Privy Council",
+    councilIcon: "👑",
+    councilStyle: "Crown Council",
+    tribuneTitle: "Warden of the Marches",
     description: "Sworn vassals muster armored knights and fortify stone keeps along marches.",
     modifiers: {
       knowledgeMult: 1.1,
@@ -149,6 +177,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 6,
     regimeKind: "republic",
     regimeLabel: "Republic",
+    councilName: "Admiralty & Guild Syndicate",
+    councilIcon: "⛵",
+    councilStyle: "Syndicate Board",
+    tribuneTitle: "Syndic of Guild Charters",
     description: "Chartered guilds, academies, and maritime banks finance oceanic enterprise.",
     modifiers: {
       knowledgeMult: 1.22,
@@ -169,6 +201,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 7,
     regimeKind: "democracy",
     regimeLabel: "Democracy",
+    councilName: "Parliamentary Cabinet",
+    councilIcon: "⚙️",
+    councilStyle: "Cabinet Ministry",
+    tribuneTitle: "Leader of the Opposition",
     description: "Industrial ministries, rail charters, and elected parliaments scale factory output.",
     modifiers: {
       knowledgeMult: 1.24,
@@ -189,6 +225,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 8,
     regimeKind: "democracy",
     regimeLabel: "Democracy",
+    councilName: "Federal Cabinet & Security Council",
+    councilIcon: "☢️",
+    councilStyle: "Federal Executive",
+    tribuneTitle: "Constitutional Advocate",
     description: "National laboratories, civil defense bureaus, and motorized doctrines guard the homeland.",
     modifiers: {
       knowledgeMult: 1.3,
@@ -209,6 +249,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 9,
     regimeKind: "democracy",
     regimeLabel: "Democracy",
+    councilName: "Cybernetic Directorate & Parliament",
+    councilIcon: "🛰️",
+    councilStyle: "Network Parliament",
+    tribuneTitle: "Civic Protocol Auditor",
     description: "Automated logistics networks and distributed compute accelerate every civic pillar.",
     modifiers: {
       knowledgeMult: 1.4,
@@ -229,6 +273,10 @@ export const GOVERNMENT_CATALOG = {
     minEra: 10,
     regimeKind: "democracy",
     regimeLabel: "Democracy",
+    councilName: "Planetary High Council",
+    councilIcon: "🪐",
+    councilStyle: "Planetary Chamber",
+    tribuneTitle: "Planetary Charter Guardian",
     description: "Orbital habitats, fusion grids, and planetary charters unify civilization beyond Earth.",
     modifiers: {
       knowledgeMult: 1.5,
@@ -268,11 +316,13 @@ export const LAW_SLOTS = {
     key: "civic",
     label: "Civic & Learning",
     icon: "📜",
+    seatKey: "chancellor",
     laws: {
       oral_tradition: {
         id: "oral_tradition",
         slot: "civic",
         name: "Oral Tradition",
+        officeTitle: "Elder Keeper of Lore",
         minEra: 1,
         description: "Evening hearth stories preserve survival craft and calm clan rivalries.",
         modifiers: { knowledgeMult: 1.06, unrestDelta: -1 },
@@ -281,6 +331,7 @@ export const LAW_SLOTS = {
         id: "public_granaries",
         slot: "civic",
         name: "Public Granaries",
+        officeTitle: "Minister of Public Granaries",
         minEra: 2,
         description: "Emergency grain rationing stabilizes harvests during flood or frost.",
         modifiers: { foodMult: 1.14, unrestDelta: -2 },
@@ -289,6 +340,7 @@ export const LAW_SLOTS = {
         id: "scribal_charters",
         slot: "civic",
         name: "Scribal Charters",
+        officeTitle: "Arch-Scribe & Censor",
         minEra: 3,
         description: "Standardized weights and temple archives multiply scholar output.",
         modifiers: { knowledgeMult: 1.18, wonderMult: 1.1 },
@@ -297,6 +349,7 @@ export const LAW_SLOTS = {
         id: "universal_literacy",
         slot: "civic",
         name: "Universal Literacy",
+        officeTitle: "Minister of Public Academies",
         minEra: 6,
         description: "Printed primers and civic academies elevate artisans and researchers alike.",
         modifiers: { knowledgeMult: 1.3, craftMult: 1.08, unrestDelta: -1 },
@@ -305,6 +358,7 @@ export const LAW_SLOTS = {
         id: "open_data_accord",
         slot: "civic",
         name: "Open Data Accord",
+        officeTitle: "Director of Open Telemetry",
         minEra: 9,
         description: "Shared telemetry and orbital relays maximize research and hazard warning.",
         modifiers: { knowledgeMult: 1.42, airDefenseBonus: 0.12, unrestDelta: -2 },
@@ -315,11 +369,13 @@ export const LAW_SLOTS = {
     key: "economic",
     label: "Economy & Guilds",
     icon: "⚖️",
+    seatKey: "steward",
     laws: {
       communal_foraging: {
         id: "communal_foraging",
         slot: "economic",
         name: "Communal Foraging",
+        officeTitle: "Hearth & Harvest Reeve",
         minEra: 1,
         description: "Shared harvest quotas keep nascent bands fed year-round.",
         modifiers: { foodMult: 1.12 },
@@ -328,6 +384,7 @@ export const LAW_SLOTS = {
         id: "corvee_guilds",
         slot: "economic",
         name: "Guild Corvee",
+        officeTitle: "Master of Works & Guilds",
         minEra: 3,
         description: "Organized mason and smith guilds speed workshops and monument stone-work.",
         modifiers: { craftMult: 1.18, wonderMult: 1.14 },
@@ -336,6 +393,7 @@ export const LAW_SLOTS = {
         id: "maritime_charters",
         slot: "economic",
         name: "Maritime Charters",
+        officeTitle: "Admiralty & Trade Commissioner",
         minEra: 5,
         description: "Licensed merchant convoys expand caravan profits and dockyard supply.",
         modifiers: { tradeMult: 1.25, craftMult: 1.1 },
@@ -344,6 +402,7 @@ export const LAW_SLOTS = {
         id: "industrial_patents",
         slot: "economic",
         name: "Industrial Patents",
+        officeTitle: "Minister of Industry & Patents",
         minEra: 7,
         description: "Protected engineering designs accelerate factories and rail logistics.",
         modifiers: { craftMult: 1.3, knowledgeMult: 1.15 },
@@ -352,6 +411,7 @@ export const LAW_SLOTS = {
         id: "orbital_logistics",
         slot: "economic",
         name: "Orbital Logistics",
+        officeTitle: "Director of Orbital Logistics",
         minEra: 10,
         description: "Automated zero-g fabrication and orbital cargo rings multiply total output.",
         modifiers: { craftMult: 1.35, tradeMult: 1.3, foodMult: 1.15 },
@@ -362,11 +422,13 @@ export const LAW_SLOTS = {
     key: "military",
     label: "Defense & Doctrine",
     icon: "🛡️",
+    seatKey: "marshal",
     laws: {
       hearth_militia: {
         id: "hearth_militia",
         slot: "military",
         name: "Hearth Militia",
+        officeTitle: "Captain of the Hearth Watch",
         minEra: 1,
         description: "Able hunters rally rapidly with spears and slings when raiders appear.",
         modifiers: { combatDamageMult: 1.08 },
@@ -375,6 +437,7 @@ export const LAW_SLOTS = {
         id: "shield_levy",
         slot: "military",
         name: "Shield Levy",
+        officeTitle: "Commander of the Phalanx",
         minEra: 3,
         description: "Drilled phalanx ranks expand settlement warband capacity.",
         modifiers: { combatDamageMult: 1.14, squadBonus: 1 },
@@ -383,6 +446,7 @@ export const LAW_SLOTS = {
         id: "standing_regiments",
         slot: "military",
         name: "Standing Regiments",
+        officeTitle: "Marshal of Standing Regiments",
         minEra: 6,
         description: "Salaried pike, shot, and artillery corps maintain constant readiness.",
         modifiers: { combatDamageMult: 1.2, squadBonus: 2 },
@@ -391,6 +455,7 @@ export const LAW_SLOTS = {
         id: "civil_defense_corps",
         slot: "military",
         name: "Civil Defense Corps",
+        officeTitle: "Chief of Civil Defense",
         minEra: 8,
         description: "Radar shelters, fallout drills, and air batteries harden cities against strikes.",
         modifiers: { combatDamageMult: 1.15, airDefenseBonus: 0.16, unrestDelta: -2 },
@@ -399,12 +464,19 @@ export const LAW_SLOTS = {
         id: "orbital_shield_command",
         slot: "military",
         name: "Orbital Shield Command",
+        officeTitle: "Commander of Orbital Defense",
         minEra: 10,
         description: "Point-defense satellites and exo-trooper wings dominate every theater.",
         modifiers: { combatDamageMult: 1.25, airDefenseBonus: 0.28, squadBonus: 3 },
       },
     },
   },
+};
+
+export const PILLAR_COUNCIL_SEAT = {
+  civic: "chancellor",
+  economic: "steward",
+  military: "marshal",
 };
 
 export function getDefaultLawsForEpoch(epochId = 1) {
@@ -453,8 +525,20 @@ export class GovernanceSystem {
     const tick = this.sim?.clock?.tick ?? 0;
     const seq = this._policyDirtySeq;
     const crisisTick = this.sim?.crisisSystem?.lastUpdateTick ?? -1;
+    const councilSeq = this.sim?.politicsSystem?._councilDirtySeq ?? 0;
+    const rawDecree = this.sim?.politicsSystem?.settlementPolitics?.get(settlementId)?.activeDecree;
+    const activeDecree = rawDecree && rawDecree.passed !== false && (rawDecree.expiresAtTick || 0) > tick ? rawDecree : null;
+    const decreeKey = activeDecree ? `${activeDecree.id}:${activeDecree.issuedTick}` : null;
     const cached = this._modsCache.get(settlementId);
-    if (inTick && cached && cached.tick === tick && cached.seq === seq && cached.crisisTick === crisisTick) {
+    if (
+      inTick &&
+      cached &&
+      cached.tick === tick &&
+      cached.seq === seq &&
+      cached.crisisTick === crisisTick &&
+      cached.councilSeq === councilSeq &&
+      cached.decreeKey === decreeKey
+    ) {
       return cached.value;
     }
     const policy = this._ensurePolicy(settlementId);
@@ -485,6 +569,20 @@ export class GovernanceSystem {
       if (law.modifiers.airDefenseBonus) mods.airDefenseBonus += law.modifiers.airDefenseBonus;
     }
 
+    // Active council decrees temporarily steer policy outcomes
+    if (activeDecree?.modifiers) {
+      const dm = activeDecree.modifiers;
+      if (dm.knowledgeMult) mods.knowledgeMult *= dm.knowledgeMult;
+      if (dm.foodMult) mods.foodMult *= dm.foodMult;
+      if (dm.craftMult) mods.craftMult *= dm.craftMult;
+      if (dm.tradeMult) mods.tradeMult *= dm.tradeMult;
+      if (dm.combatDamageMult) mods.combatDamageMult *= dm.combatDamageMult;
+      if (dm.wonderMult) mods.wonderMult *= dm.wonderMult;
+      if (dm.unrestDelta) mods.unrestDelta += dm.unrestDelta;
+      if (dm.squadBonus) mods.squadBonus += dm.squadBonus;
+      if (dm.airDefenseBonus) mods.airDefenseBonus += dm.airDefenseBonus;
+    }
+
     // Active crises can temporarily reduce stability or tax modifiers
     const activeCrises = this.sim?.crisisSystem?.getSettlementCrisisEffects?.(settlementId);
     if (activeCrises) {
@@ -505,11 +603,11 @@ export class GovernanceSystem {
       squadBonus: Math.max(0, Math.round(mods.squadBonus)),
       airDefenseBonus: Math.min(0.65, Number(mods.airDefenseBonus.toFixed(2))),
     };
-    this._modsCache.set(settlementId, { tick, seq: this._policyDirtySeq, crisisTick, value });
+    this._modsCache.set(settlementId, { tick, seq: this._policyDirtySeq, crisisTick, councilSeq, decreeKey, value });
     return value;
   }
 
-  getSettlementGovernance(settlementId) {
+  getSettlementGovernance(settlementId, { includeCatalog = true } = {}) {
     const policy = this._ensurePolicy(settlementId);
     const epochId = this.sim?.civilizationAgeSystem?.getSettlementAge?.(settlementId)?.ageId || 1;
     const gov = GOVERNMENT_CATALOG[policy.governmentId] || GOVERNMENT_CATALOG.tribal_council;
@@ -524,19 +622,24 @@ export class GovernanceSystem {
         slot: slotKey,
         slotLabel: slotCfg.label,
         name: def.name,
+        officeTitle: def.officeTitle || slotCfg.label,
         icon: slotCfg.icon,
         minEra: def.minEra,
         description: def.description,
       };
     }
 
-    return {
+    const result = {
       governmentId: gov.id,
       governmentName: gov.name,
       governmentIcon: gov.icon,
       governmentDescription: gov.description,
       regimeKind: gov.regimeKind || "republic",
       regimeLabel: gov.regimeLabel || "Republic",
+      councilName: gov.councilName || "Ruling Council",
+      councilIcon: gov.councilIcon || "⚖️",
+      councilStyle: gov.councilStyle || "Advisory Council",
+      tribuneTitle: gov.tribuneTitle || "Tribune of the Realm",
       regimeSinceTick: policy.adoptedAtTick || 0,
       regimeChangeReason: policy.regimeChangeReason || null,
       epochId,
@@ -544,30 +647,39 @@ export class GovernanceSystem {
       playerLocked: Boolean(policy.playerLocked),
       laws: activeLaws,
       modifiers,
-      availableGovernments: GOVERNMENT_LIST.map((g) => ({
+    };
+
+    if (includeCatalog) {
+      result.availableGovernments = GOVERNMENT_LIST.map((g) => ({
         id: g.id,
         name: g.name,
         icon: g.icon,
         minEra: g.minEra,
         regimeKind: g.regimeKind || "republic",
         regimeLabel: g.regimeLabel || "Republic",
+        councilName: g.councilName || "Ruling Council",
+        councilIcon: g.councilIcon || "⚖️",
         unlocked: g.minEra <= epochId,
         description: g.description,
-      })),
-      availableLawSlots: Object.entries(LAW_SLOTS).map(([slotKey, slotCfg]) => ({
+      }));
+      result.availableLawSlots = Object.entries(LAW_SLOTS).map(([slotKey, slotCfg]) => ({
         key: slotKey,
         label: slotCfg.label,
         icon: slotCfg.icon,
+        seatKey: slotCfg.seatKey,
         selectedId: activeLaws[slotKey]?.id,
         options: Object.values(slotCfg.laws).map((l) => ({
           id: l.id,
           name: l.name,
+          officeTitle: l.officeTitle || l.name,
           minEra: l.minEra,
           unlocked: l.minEra <= epochId,
           description: l.description,
         })),
-      })),
-    };
+      }));
+    }
+
+    return result;
   }
 
   setSettlementGovernment(settlementId, governmentId, { byPlayer = false, organicRegime = false, reason = null, lockTicks = 0, tick = null } = {}) {
@@ -659,11 +771,13 @@ export class GovernanceSystem {
         slotKey,
         lawId: law.id,
         lawName: law.name,
+        officeTitle: law.officeTitle || law.name,
         byPlayer,
         tick: now,
       });
+      this.sim?.politicsSystem?.onLawChanged?.(settlementId, slotKey, law.id, now);
     }
-    return { ok: true, slotKey, lawId: law.id, lawName: law.name };
+    return { ok: true, slotKey, lawId: law.id, lawName: law.name, officeTitle: law.officeTitle || law.name };
   }
 
   adoptDefaultForEpoch(settlementId, epochId, tick = 0) {

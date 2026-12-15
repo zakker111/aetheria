@@ -160,6 +160,7 @@ export const WorldSummaryModal: React.FC<WorldSummaryModalProps> = ({
       const sum = ageSys?.getSettlementAgeSummary?.(s.id);
       const pop = s.population ?? s.agentIds?.size ?? 0;
       const nukes = ageSys?.getNuclearProgram?.(s.id)?.warheads || 0;
+      const pol = simulation.politicsSystem?.getSettlementPolitics?.(s.id) || null;
       return {
         id: s.id,
         name: s.name,
@@ -171,6 +172,10 @@ export const WorldSummaryModal: React.FC<WorldSummaryModalProps> = ({
         pop,
         renown: s.culture?.culturalRenown || 10,
         nukes,
+        regimeLabel: pol?.regimeLabel || null,
+        sovereignLabel: pol?.sovereignName ? `${pol.sovereignTitle || 'Leader'} ${pol.sovereignName}` : null,
+        overlordName: pol?.overlord?.overlordName || null,
+        vassalCount: pol?.vassals?.length || 0,
       };
     })
     .sort((a, b) => (b.eraId - a.eraId) || (b.pop - a.pop) || (b.renown - a.renown));
@@ -349,11 +354,29 @@ export const WorldSummaryModal: React.FC<WorldSummaryModalProps> = ({
                       <div className="min-w-0">
                         <div className="text-[13px] font-semibold text-slate-100 truncate">
                           {r.tierIcon} {r.name}
+                          {r.overlordName && (
+                            <span className="text-[11px] font-normal text-amber-300"> · Vassal of {r.overlordName}</span>
+                          )}
+                          {!r.overlordName && r.vassalCount > 0 && (
+                            <span className="text-[11px] font-normal text-amber-300"> · {r.vassalCount} Vassal{r.vassalCount > 1 ? 's' : ''}</span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-400 font-mono-tabular mt-0.5 flex flex-wrap gap-x-1.5">
                           <span style={{ color: r.eraColor }}>
                             {r.eraIcon} Epoch {r.eraId} · {r.eraName}
                           </span>
+                          {r.regimeLabel && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-slate-300">{r.regimeLabel}</span>
+                            </>
+                          )}
+                          {r.sovereignLabel && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{r.sovereignLabel}</span>
+                            </>
+                          )}
                           <span aria-hidden="true">·</span>
                           <span>Pop {r.pop}</span>
                           {r.nukes > 0 && (

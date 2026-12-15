@@ -4,6 +4,7 @@ import { CRISIS_LIST } from '../../systems/crisisSystem.js';
 interface GovernmentAndLawsTabProps {
   simulation: any;
   settlements: any[];
+  focusSettlementId?: number | null;
   onSetGovernment?: (settlementId: number, governmentId: string) => void;
   onSetLaw?: (settlementId: number, slotKey: string, lawId: string) => void;
   onEnactCountermeasure?: (instanceId: number, settlementId?: number) => void;
@@ -15,6 +16,7 @@ interface GovernmentAndLawsTabProps {
 export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
   simulation,
   settlements: rawSettlements,
+  focusSettlementId = null,
   onSetGovernment,
   onSetLaw,
   onEnactCountermeasure,
@@ -24,9 +26,18 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
 }) => {
   const settlements = Array.isArray(rawSettlements) ? rawSettlements : [];
   const [selectedSettlementId, setSelectedSettlementId] = useState<number | null>(
-    settlements[0]?.id ?? null
+    focusSettlementId ?? settlements[0]?.id ?? null
   );
+  const [lastFocusId, setLastFocusId] = useState<number | null>(focusSettlementId);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  if (lastFocusId !== focusSettlementId) {
+    setLastFocusId(focusSettlementId);
+    if (focusSettlementId != null) {
+      setSelectedSettlementId(focusSettlementId);
+      setStatusMessage(null);
+    }
+  }
 
   const activeSettlement =
     settlements.find((s) => s.id === selectedSettlementId) || settlements[0] || null;
@@ -119,6 +130,20 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
       setStatusMessage(`${activeSettlement.name} placed under emergency dictatorial command.`);
     } else if (res?.reason) {
       setStatusMessage(res.reason);
+    }
+    onRefresh();
+  };
+
+  const handleConveneCouncil = () => {
+    if (!activeSettlement) return;
+    const res = simulation?.conveneSettlementCouncil?.(activeSettlement.id, 'Special Council Session');
+    const session = res?.session ?? (res?.councilName ? res : null);
+    if ((res?.ok ?? Boolean(session)) && session) {
+      setStatusMessage(
+        `${session.icon || '⚖️'} ${session.councilName}: ${session.decreeTitle} ${session.passed ? 'Passed' : 'Rejected'} (${session.ayes}-${session.nays}). ${session.summary}`
+      );
+    } else {
+      setStatusMessage(res?.reason || 'Unable to convene a ruling council right now.');
     }
     onRefresh();
   };
@@ -297,6 +322,92 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {/* Ruling Council Chamber & Policy Commissions */}
+                  <div className="mt-1 pt-3 border-t border-white/8 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-slate-100">
+                          {polState.councilIcon || govState.councilIcon || '⚖️'} {polState.councilName || govState.councilName || 'Ruling Council'}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {polState.councilStyle || govState.councilStyle} · Watchdog: {polState.tribuneTitle || govState.tribuneTitle}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-mono-tabular text-slate-300">
+                          Unity <span className={
+                            (polState.councilUnity ?? 65) >= 65
+                              ? 'text-emerald-300 font-semibold'
+                              : (polState.councilUnity ?? 65) >= 40
+                                ? 'text-amber-300 font-semibold'
+                                : 'text-rose-300 font-semibold'
+                          }>{polState.councilUnity ?? 65}%</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleConveneCouncil}
+                          className="min-h-[32px] px-2.5 py-1 rounded-md bg-indigo-500/18 border border-indigo-400/45 hover:bg-indigo-500/28 text-indigo-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          ⚖️ Convene Council Session
+                        </button>
+                      </div>
+                    </div>
+
+                    {polState.activeDecree ? (
+                      <div className="px-3 py-2 rounded-lg bg-indigo-500/10 border border-indigo-400/30 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-indigo-100 font-semibold">
+                          {polState.activeDecree.icon} Active Decree: {polState.activeDecree.title}
+                        </span>
+                        <span className="text-slate-300 font-mono-tabular">
+                          {polState.activeDecree.summary} · {polState.activeDecree.ticksRemaining ?? 0}t left
+                        </span>
+                      </div>
+                    ) : polState.lastCouncilSession ? (
+                      <div className="px-3 py-1.5 rounded-lg bg-slate-900/50 border border-white/6 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          Last Motion: {polState.lastCouncilSession.icon} {polState.lastCouncilSession.decreeTitle} (
+                          {polState.lastCouncilSession.passed ? 'Passed' : 'Rejected'} {polState.lastCouncilSession.ayes}-
+                          {polState.lastCouncilSession.nays})
+                        </span>
+                        <span className="font-mono-tabular text-slate-400">T{polState.lastCouncilSession.tick}</span>
+                      </div>
+                    ) : null}
+
+                    {Array.isArray(polState.courtLords) && polState.courtLords.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {polState.courtLords.map((lord: any) => (
+                          <div
+                            key={`gov_cl_${lord.agentId}_${lord.officeKey}`}
+                            className="px-2.5 py-2 rounded-lg bg-slate-900/65 border border-white/8 flex items-start justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-100 truncate">
+                                {lord.officeTitle}: {lord.agentName}
+                              </div>
+                              <div className="text-[10.5px] text-sky-300 truncate">
+                                {lord.policyOffice || 'Realm Commission'}
+                                {lord.lawName ? ` · ${lord.lawName}` : ''}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                                {lord.ambitionIcon} {lord.ambitionLabel} ({lord.progress}%)
+                              </div>
+                            </div>
+                            <div className="text-right font-mono-tabular shrink-0">
+                              <div className={lord.loyalty < 40 ? 'text-rose-300 font-semibold' : 'text-emerald-300 font-semibold'}>
+                                {lord.loyalty}%
+                              </div>
+                              {lord.lastVote && (
+                                <div className={`text-[10px] ${lord.lastVote === 'Aye' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                  {lord.lastVote}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -374,6 +485,11 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
                           <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
                             {law.description}
                           </div>
+                          {law.officeTitle && (
+                            <div className="text-[10px] text-sky-300/90 mt-1 font-mono-tabular">
+                              Seat: {law.officeTitle}
+                            </div>
+                          )}
                         </button>
                       );
                     })}

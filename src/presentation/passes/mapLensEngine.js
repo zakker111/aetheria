@@ -359,7 +359,7 @@ export function updateMapLensCache(r, forceGrid = false) {
       const nextReq = age?.nextRequirements;
       const epochReady = Boolean(nextReq?.civicReady && nextReq?.knowledgeReady && !nextReq?.isMaxEpoch);
 
-      const gov = govSys?.getSettlementGovernance?.(s.id);
+      const gov = govSys?.getSettlementGovernance?.(s.id, { includeCatalog: false });
       const unrest = gov?.unrest ?? 0;
       const fort = fortSys?.getSettlementFortificationSummary?.(s.id);
       const hasBreach = Boolean((fort?.breaches || 0) > 0 && warSids.has(s.id));

@@ -54,6 +54,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 - **Epoch 1–10 Dwell Pacing, Strategic Infrastructure, MAD Balance & World Summary (Phase 27 · v1.27.0)**: Enforced `EPOCH_MIN_DWELL_TICKS` per-epoch pacing and 35% knowledge carryover caps (`civilizationAgeSystem.js`) plus Stage 2+ Wonder protection; prioritized first-of-type Epoch 7–10 strategic infrastructure (`settlementEconomy.js`) ahead of duplicate housing sprawl; rotated sabotage targeting (`espionageSystem.js`) and refined `nuclear_stand_down` brinkmanship (`diplomacySystem.js`) so MAD deterrence remains tense without permanent tick locks; shipped queued **Epoch & Wonder Celebration Banners** (`EpochCelebrationBanner.tsx`), the **`🌌 Summary` World Summary Modal** (`WorldSummaryModal.tsx`), inspector MAD & Epoch dwell telemetry, and zoomed-out plaque/badge screen-space collision culling (`overlaysPass.js`).
 - **Smooth Keyboard Camera Navigation & Inspectable/Followable Fleets, Warbands & Wildlife (Phase 28 · v1.27.0)**: Added smooth dt-scaled `Arrow Keys` (+ `Shift` sprint) panning across 2.5D isometric and 2D top-down camera projections (`renderer.js`), dedicated `+ / -` keyboard zoom (`zoomBy`) alongside `[ / ]` simulation speed (`App.tsx`), click-to-inspect & live **Follow Camera** tracking for naval vessels, warbands, and wildlife (`godPowers.js`, `worldSnapshot.ts`, `InspectorVesselView.tsx`, `InspectorWarbandView.tsx`, `InspectorAnimalView.tsx`), wildlife hover tooltips, and themed 60fps live selection reticles (`hudPass.js`).
 - **Tactical Rail Convoys, SAM Radar Defense, Night Cityscapes, Ambient Audio & Curated Scenarios (Phase 29 · v1.28.0)**: Added Epoch 7–10 `railConvoys` logistics & wartime raiding (`infrastructureSystem.js`), active `radar_station` SAM air/missile interception (`fortificationSystem.js`, `nuclearAndEvents.js`), clickable/followable Trains & Air/Orbital telemetry (`InspectorTrainView.tsx`, `InspectorAgentView.tsx`, `InspectorBuildingView.tsx`), era-evolving night city lights & orbital/SAM beams (`entitiesPass.js`, `overlaysPass.js`, `topDownPass.js`), subtle toggleable `SoundManager` ambient soundscapes (`audio.ts`, `ControlsHeader.tsx`), `🏔️ Raise / 🕳️ Lower` terrain sculpting & `🏛️ Inspire Wonder` (`worldState.js`, `simulation.js`, `godPowers.js`, `Dock.tsx`), and 5 Curated Start Screen Scenarios (`scenarios.js`, `StartScreen.tsx`).
+- **Kings, Court Lords, Ruling Councils, Vassals, Personal Ambitions & Dynamic Regimes (Phase 30 · v1.29.0)**: Added `politicsSystem.js` governing Sovereign rulers, 2–4 titled **Court Lords** seated on regime-themed **Ruling Councils** (*Royal Privy Council*, *Grand Senate*, *People's Assembly*, *Military Junta*, *Clan Elders*) with **Policy-Linked Ministerial Offices** and **Roll-Call Decrees** (`conveneSettlementCouncil`), **Vassal Dukes**, deterministic **Personal Ambitions**, autonomous overlord defense & loyal/disloyal vassal levies, **Wars of Independence**, scheduled & snap elections in **Republics** and **Democracies**, wartime coups into **Dictatorships**, civic revolutions & monarchist restorations, rich political telemetry across `chronicleSystem.js`, `overlaysPass.js`, `DiplomacyTab.tsx`, `GovernmentAndLawsTab.tsx`, `CitiesHistoryTab.tsx`, `HeroesAndArchivesTab.tsx`, and `InspectorSettlementView.tsx`, plus a v1.29.0 simulation/render performance & stability pass.
 
 ### 6. High-Agent Spatial LOD Architecture
 - **Tier 0 (Focus)**: Full 60Hz cognitive steering and animation.
@@ -63,7 +64,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 
 ---
 
-## 🧪 Automated Test Suites (40/40)
+## 🧪 Automated Test Suites (41/41)
 
 1. `tests/soak.mjs` — 1,000+ tick longevity benchmark ensuring 0 crashes and demographic balance.
 2. `tests/determinism.mjs` — Bit-exact RNG and state progression across identical seeds and save/load resumes.
@@ -105,6 +106,7 @@ Aetheria is an emergent 2.5D isometric civilization and history simulation game 
 38. `tests/phase25_naval_overlays.mjs` — Era 1–10 warship blueprints, naval fleet combat, amphibious raid & trade barge interception, shore bombardment, Chronicle entries, and mid-battle save/load determinism.
 39. `tests/phase28_camera_and_inspectables.mjs` — Inspect payloads, live refresh/death/sink/disband cleanup, and click hit-testing across naval vessels, warbands, and wildlife.
 40. `tests/phase29_tactical_world_v128.mjs` — Rail convoys & wartime raiding, Radar SAM warhead interception & save/load parity, Terrain sculpting & Wonder boost, and all 5 Curated Scenarios.
+41. `tests/politics_lords_vassals_regimes.mjs` — Sovereign/court lord/vassal offices & ambitions, ruling councils & policy-linked ministerial seats, roll-call decrees, overlord defense & vassal levies/rebellions, Republic/Democracy elections, military coups, civic revolutions, Chronicle logs & save/load parity.
 
 ---
 

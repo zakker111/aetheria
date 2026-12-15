@@ -224,21 +224,93 @@ export const App: React.FC = () => {
       a.total === b.total
   );
   const societiesCount = useWorldHudSelector((s) => s.societiesCount);
-  const societies = useWorldHudSelector((s) => s.societies);
-  const wars = useWorldHudSelector((s) => s.wars);
-  const treaties = useWorldHudSelector((s) => s.treaties);
-  const relations = useWorldHudSelector((s) => s.relations);
-  const diplomaticHistory = useWorldHudSelector((s) => s.diplomaticHistory);
+  const societies = useWorldHudSelector(
+    (s) => s.societies,
+    (a, b) => {
+      if (a === b) return true;
+      if (!a || !b || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        const x = a[i], y = b[i];
+        if (
+          x.id !== y.id ||
+          x.population !== y.population ||
+          x.buildingsCount !== y.buildingsCount ||
+          x.leadership !== y.leadership ||
+          x.stockpile?.food !== y.stockpile?.food ||
+          x.stockpile?.wood !== y.stockpile?.wood ||
+          x.age?.id !== y.age?.id ||
+          x.politics?.regimeKind !== y.politics?.regimeKind ||
+          x.politics?.councilUnity !== y.politics?.councilUnity
+        ) return false;
+      }
+      return true;
+    }
+  );
+  const wars = useWorldHudSelector(
+    (s) => s.wars,
+    (a, b) => {
+      if (a === b) return true;
+      if (!a || !b || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (
+          a[i].attackerId !== b[i].attackerId ||
+          a[i].defenderId !== b[i].defenderId ||
+          a[i].warScore !== b[i].warScore ||
+          a[i].totalWar !== b[i].totalWar
+        ) return false;
+      }
+      return true;
+    }
+  );
+  const treaties = useWorldHudSelector(
+    (s) => s.treaties,
+    (a, b) => a === b || (Boolean(a && b) && a.length === b.length && a[0]?.title === b[0]?.title)
+  );
+  const relations = useWorldHudSelector(
+    (s) => s.relations,
+    (a, b) => {
+      if (a === b) return true;
+      if (!a || !b || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (
+          a[i].s1Id !== b[i].s1Id ||
+          a[i].s2Id !== b[i].s2Id ||
+          a[i].status !== b[i].status ||
+          a[i].score !== b[i].score ||
+          a[i].sanctioned !== b[i].sanctioned ||
+          a[i].s1Warheads !== b[i].s1Warheads ||
+          a[i].s2Warheads !== b[i].s2Warheads
+        ) return false;
+      }
+      return true;
+    }
+  );
+  const diplomaticHistory = useWorldHudSelector(
+    (s) => s.diplomaticHistory,
+    (a, b) =>
+      a === b ||
+      (Boolean(a && b) &&
+        a.length === b.length &&
+        a[0]?.tick === b[0]?.tick &&
+        a[0]?.title === b[0]?.title)
+  );
   const chronicleEntries = useWorldHudSelector(
     (s) => s.chronicleEntries,
     (a, b) =>
-      a.length === b.length &&
-      a[0]?.id === b[0]?.id &&
-      a[0]?.tick === b[0]?.tick
+      a === b ||
+      (Boolean(a && b) &&
+        a.length === b.length &&
+        a[0]?.id === b[0]?.id &&
+        a[0]?.tick === b[0]?.tick)
   );
   const activeCrises = useWorldHudSelector(
     (s) => s.activeCrises,
-    (a, b) => a.length === b.length && a[0]?.instanceId === b[0]?.instanceId && a[0]?.countermeasured === b[0]?.countermeasured
+    (a, b) =>
+      a === b ||
+      (Boolean(a && b) &&
+        a.length === b.length &&
+        a[0]?.instanceId === b[0]?.instanceId &&
+        a[0]?.countermeasured === b[0]?.countermeasured)
   );
 
   const notificationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -694,6 +766,37 @@ export const App: React.FC = () => {
         }
       };
 
+      const handleCouncilSession = (e: any) => {
+        const outcome = e.passed ? `${e.ayes}-${e.nays} Aye` : `${e.ayes}-${e.nays} Nay`;
+        addChronicleEntry(
+          `${e.icon || e.councilIcon || '⚖️'} ${e.settlementName}: ${e.councilName || 'Council'} voted on ${e.decreeTitle} (${outcome}).`
+        );
+        if (e.passed && e.kind === 'vote_of_no_confidence') {
+          showNotification(`⚠️ Vote of No Confidence passed in ${e.settlementName}!`);
+        }
+      };
+
+      const handleRegimeCoup = (e: any) => {
+        addChronicleEntry(
+          `🦅 Coup in ${e.settlementName}: ${e.title || 'Marshal'} ${e.coupLeaderName} seized power (${e.newGovernmentName || 'Dictatorship'}).`
+        );
+        showNotification(`🦅 Regime Coup in ${e.settlementName}!`);
+      };
+
+      const handleRevolutionOccurred = (e: any) => {
+        addChronicleEntry(
+          `🔥 Revolution in ${e.settlementName}: ${e.leaderName} proclaimed ${e.newGovernmentName || e.kind}!`
+        );
+        showNotification(`🔥 ${e.settlementName} proclaimed ${e.newGovernmentName || e.kind}!`);
+      };
+
+      const handleVassalRebellion = (e: any) => {
+        addChronicleEntry(
+          `🚩 Vassal Rebellion: ${e.vassalName} rose up against overlord ${e.overlordName}!`
+        );
+        showNotification(`🚩 ${e.vassalName} rebelled against ${e.overlordName}!`);
+      };
+
       const bindings: Array<[string, (e: any) => void]> = [
         ['AGENT_CREATED', handleAgentCreated],
         ['AGENT_DIED', handleAgentDied],
@@ -746,6 +849,10 @@ export const App: React.FC = () => {
         ['DYNASTY_FOUNDED', handleDynastyFounded],
         ['CORONATION', handleCoronation],
         ['GREAT_FIGURE_EMERGED', handleGreatFigureEmerged],
+        ['COUNCIL_SESSION', handleCouncilSession],
+        ['REGIME_COUP', handleRegimeCoup],
+        ['REVOLUTION_OCCURRED', handleRevolutionOccurred],
+        ['VASSAL_REBELLION', handleVassalRebellion],
       ];
 
       for (const [evName, fn] of bindings) {
@@ -919,6 +1026,10 @@ export const App: React.FC = () => {
     let lastTime = 0;
     let accumulator = 0;
     let lastUiUpdate = 0;
+    let lastUiTick = -1;
+    let lastUiSpeed = -1;
+    let lastUiPanelsKey = '';
+    let lastUiInspectKey = '';
     let animationFrameId: number;
     const TICK_RATE = 350; // ms per tick at 1x speed
 
@@ -955,9 +1066,31 @@ export const App: React.FC = () => {
       renderer.setFrameTiming(tickAlpha, isPlaying ? frameDt : 0, currentSpeed);
       renderer.render();
 
-      // Publish typed HUD snapshot ~4x/sec at 1x-2x and slightly spaced at 4x/8x to keep fast-forward smooth
-      const uiIntervalMs = currentSpeed >= 8 ? 420 : currentSpeed >= 4 ? 320 : 250;
+      // Publish typed HUD snapshot ~4x/sec while running; skip heavy rebuilds when paused unless UI/tick changed
+      const tickNow = activeSim.clock?.tick ?? 0;
+      const panelsKey = `${societiesOpenRef.current ? 1 : 0}_${diplomacyOpenRef.current ? 1 : 0}`;
+      const curInspect = inspectedEntityRef.current;
+      const inspectKey = curInspect ? `${curInspect.kind}:${curInspect.entity?.id ?? ''}` : '';
+      const hudChangedWhilePaused =
+        tickNow !== lastUiTick ||
+        currentSpeed !== lastUiSpeed ||
+        panelsKey !== lastUiPanelsKey ||
+        inspectKey !== lastUiInspectKey;
+      const uiIntervalMs =
+        currentSpeed <= 0
+          ? (hudChangedWhilePaused ? 60 : 900)
+          : currentSpeed >= 8
+            ? 420
+            : currentSpeed >= 4
+              ? 320
+              : 250;
+
       if (isPlaying && currentTime - lastUiUpdate > uiIntervalMs) {
+        lastUiTick = tickNow;
+        lastUiSpeed = currentSpeed;
+        lastUiPanelsKey = panelsKey;
+        lastUiInspectKey = inspectKey;
+
         const snap = buildWorldHudSnapshot(
           activeSim,
           societiesOpenRef.current,
@@ -976,7 +1109,7 @@ export const App: React.FC = () => {
           });
         }
 
-        if (inspectedEntityRef.current !== null) {
+        if (curInspect !== null) {
           setInspectedEntity((currentInspect) =>
             currentInspect ? buildInspectedEntityPayload(activeSim, currentInspect) : currentInspect
           );
