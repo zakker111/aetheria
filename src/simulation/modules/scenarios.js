@@ -98,9 +98,28 @@ export function applyWarringScenario(sim) {
 }
 
 function seedBookmarkBuilding(sim, settlement, bx, by, type, { builtInEra = null, customName = null, upgradeTo = 1 } = {}) {
-  if (bx < 3 || by < 3 || bx >= sim.world.width - 3 || by >= sim.world.height - 3) return null;
-  if (!sim.world.isWalkable(bx, by)) return null;
-  if (sim.buildings.some((b) => b && !b.isRuined && Math.floor(b.x) === bx && Math.floor(b.y) === by)) return null;
+  const world = sim.world;
+  const isDry = (tx, ty) =>
+    tx >= 3 && ty >= 3 && tx < world.width - 3 && ty < world.height - 3 &&
+    (typeof world.isBuildableLand === "function" ? world.isBuildableLand(tx, ty) : world.isWalkable(tx, ty)) &&
+    !sim.buildings.some((b) => b && !b.isRuined && Math.floor(b.x) === tx && Math.floor(b.y) === ty);
+
+  if (!isDry(bx, by)) {
+    let found = false;
+    for (let r = 1; r <= 4 && !found; r++) {
+      for (let dy = -r; dy <= r && !found; dy++) {
+        for (let dx = -r; dx <= r && !found; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          if (isDry(bx + dx, by + dy)) {
+            bx += dx;
+            by += dy;
+            found = true;
+          }
+        }
+      }
+    }
+    if (!found) return null;
+  }
   const b = new Building(bx, by, type, sim.idGen, settlement.id, settlement.factionId ?? null);
   b.complete = true;
   b.isComplete = true;

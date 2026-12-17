@@ -14,7 +14,18 @@ import {
   getCrowdBucketFromAgent
 } from "./entitiesPass.js";
 import { fillScratchAgentFromPacked, SPECIES_ENUM } from "../../worker/frameBuffer";
-import { renderSkullMonuments, renderWarbandMarkers, renderCombatEffects, renderSettlementTerritories, renderDiplomacyLines, renderMapLensOverlay, renderKingdomActionBadges, renderSpectralSpirits } from "./overlaysPass.js";
+import {
+  renderSkullMonuments,
+  renderWarbandMarkers,
+  renderCombatEffects,
+  renderBattleClashBeacons,
+  renderCombatSpeechBubbles,
+  renderSettlementTerritories,
+  renderDiplomacyLines,
+  renderMapLensOverlay,
+  renderKingdomActionBadges,
+  renderSpectralSpirits
+} from "./overlaysPass.js";
 
 const HAZARD_STEPS = 16;
 const TD_SCORCH_FILLS = Array.from({ length: HAZARD_STEPS }, (_, i) => {
@@ -470,5 +481,7 @@ export function render2DScene(r) {
   renderSkullMonuments(r, startX, endX, startY, endY);
   renderWarbandMarkers(r);
   renderCombatEffects(r);
+  renderBattleClashBeacons(r);
+  renderCombatSpeechBubbles(r);
   renderKingdomActionBadges(r);
 }

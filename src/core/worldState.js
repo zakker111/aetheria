@@ -979,6 +979,63 @@ export class WorldState {
     return !(this.waterLevel[idx] > 0.3);
   }
 
+  isWaterTile(x, y) {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    if (tx < 0 || tx >= this.width || ty < 0 || ty >= this.height) return false;
+    const idx = ty * this.width + tx;
+    const b = this.biome[idx];
+    if (b === 'water' || b === 'deep_water' || b === 'ocean' || b === 'lake' || b === 'river') return true;
+    if (this.waterLevel[idx] > 0.3) return true;
+    if (this.lakeTiles && this.lakeTiles[idx] > 0) return true;
+    if (this.riverFlow && this.riverFlow[idx] > 0.05) return true;
+    return false;
+  }
+
+  isBuildableLand(x, y) {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    if (tx < 0 || tx >= this.width || ty < 0 || ty >= this.height) return false;
+    const idx = ty * this.width + tx;
+    if (this._bridgeActive && this.bridgeTiles && this.bridgeTiles[idx] === 1) return false;
+    const b = this.biome[idx];
+    if (b === undefined || b === 'mountain') return false;
+    return !this.isWaterTile(tx, ty);
+  }
+
+  countDryNeighbors(tx, ty, radius = 1) {
+    let dry = 0;
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = tx + dx;
+        const ny = ty + dy;
+        if (nx < 1 || ny < 1 || nx >= this.width - 1 || ny >= this.height - 1) continue;
+        if (this.isBuildableLand(nx, ny)) dry++;
+      }
+    }
+    return dry;
+  }
+
+  findNearestDryLand(cx, cy, maxRadius = 16, { minDryNeighbors = 0, margin = 2 } = {}) {
+    const baseTx = Math.max(margin, Math.min(this.width - 1 - margin, Math.floor(cx)));
+    const baseTy = Math.max(margin, Math.min(this.height - 1 - margin, Math.floor(cy)));
+    for (let r = 0; r <= maxRadius; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (r > 0 && Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const tx = baseTx + dx;
+          const ty = baseTy + dy;
+          if (tx < margin || ty < margin || tx >= this.width - margin || ty >= this.height - margin) continue;
+          if (!this.isBuildableLand(tx, ty)) continue;
+          if (minDryNeighbors > 0 && this.countDryNeighbors(tx, ty, 1) < minDryNeighbors) continue;
+          return { tx, ty, x: tx + 0.5, y: ty + 0.5 };
+        }
+      }
+    }
+    return null;
+  }
+
   isTilePassableForAgent(x, y, agent = null) {
     if (agent && (agent.combatRole === 'plane' || agent.combat?.isFlying)) {
       return x >= 1 && y >= 1 && x < this.width - 1 && y < this.height - 1;
@@ -1754,32 +1811,63 @@ export class WorldState {
     }
   }
 
+  reconcileSpatialEntitiesSlice(agents, sliceIdx, sliceCount = 8) {
+    if (!agents || agents.length === 0) return;
+    this._suppressInvalidate = true;
+    let changed = false;
+    try {
+      for (let i = sliceIdx; i < agents.length; i += sliceCount) {
+        const e = agents[i];
+        if (!e || e.alive === false) continue;
+        const nx = Math.floor(e.x);
+        const ny = Math.floor(e.y);
+        if (e._sx === nx && e._sy === ny) continue;
+        changed = true;
+        if (e._sx !== undefined) {
+          this.removeFromSpatialIndex(e._sx, e._sy, e);
+        }
+        this.addToSpatialIndex(nx, ny, e);
+      }
+    } finally {
+      this._suppressInvalidate = false;
+      if (changed) this.invalidateScanCache();
+    }
+  }
+
   // Periodically rebuild the spatial index from authoritative entity lists.
   // Agents move every tick without re-registering, so the index drifts;
   // this corrects stale cells and prunes dead/removed entities.
   rebuildSpatialIndex(agents, resources, buildings, animals = []) {
-    this.spatialIndex.clear();
-    this.spatialGrid.fill(undefined);
-    this._blockCounts.fill(0);
-    this._agentBlockCounts.fill(0);
-    this._resBlockCounts.fill(0);
-    this._animalBlockCounts.fill(0);
-    this._resSpatialSeq++;
-    this._bldSpatialSeq++;
-    for (const agent of agents) {
-      if (agent.alive !== false) this.addToSpatialIndex(Math.floor(agent.x), Math.floor(agent.y), agent);
-    }
-    for (const resource of resources) {
-      if (resource.depleted === true || resource.amount <= 0) continue;
-      this.addToSpatialIndex(Math.floor(resource.x), Math.floor(resource.y), resource);
-    }
-    for (const building of buildings) {
-      if (building.destroyed === true) continue;
-      this.addToSpatialIndex(Math.floor(building.x), Math.floor(building.y), building);
-    }
-    for (const animal of animals) {
-      if (animal.alive === false) continue;
-      this.addToSpatialIndex(Math.floor(animal.x), Math.floor(animal.y), animal);
+    this._suppressInvalidate = true;
+    try {
+      for (const key of this.spatialIndex.keys()) {
+        this.spatialGrid[key] = undefined;
+      }
+      this.spatialIndex.clear();
+      this._blockCounts.fill(0);
+      this._agentBlockCounts.fill(0);
+      this._resBlockCounts.fill(0);
+      this._animalBlockCounts.fill(0);
+      this._resSpatialSeq++;
+      this._bldSpatialSeq++;
+      for (const agent of agents) {
+        if (agent.alive !== false) this.addToSpatialIndex(Math.floor(agent.x), Math.floor(agent.y), agent);
+      }
+      for (const resource of resources) {
+        if (resource.depleted === true || resource.amount <= 0) continue;
+        this.addToSpatialIndex(Math.floor(resource.x), Math.floor(resource.y), resource);
+      }
+      for (const building of buildings) {
+        if (building.destroyed === true) continue;
+        this.addToSpatialIndex(Math.floor(building.x), Math.floor(building.y), building);
+      }
+      for (const animal of animals) {
+        if (animal.alive === false) continue;
+        this.addToSpatialIndex(Math.floor(animal.x), Math.floor(animal.y), animal);
+      }
+    } finally {
+      this._suppressInvalidate = false;
+      this.invalidateScanCache();
     }
   }
 

@@ -21,7 +21,7 @@ export function updateEvents(sim) {
 }
 
 export function updateFactions(sim) {
-  if (sim.clock.tick % 100 === 0 && sim.agents.length > 10) {
+  if (sim.clock.tick % 100 === 33 && sim.agents.length > 10) {
     sim.factionSystem.checkForNewFactions(sim.agents, sim.relationshipSystem);
   }
 
@@ -41,7 +41,7 @@ export function updateFactions(sim) {
     sim.factionSystem.processConflicts(sim.agents, sim.settlementSystem);
   }
 
-  if (sim.clock.tick % 100 === 0) {
+  if (sim.clock.tick % 100 === 67) {
     sim.factionSystem.evolveBeliefs(sim.agents);
   }
 }

@@ -13,6 +13,7 @@ interface ControlsHeaderProps {
   onSetSpeed?: (speed: number) => void;
   onCenterCamera: () => void;
   onNextBattle?: () => void;
+  activeClashCount?: number;
   onSpawnResources: () => void;
   onToggleSocieties: () => void;
   onToggleDiplomacy: () => void;
@@ -65,6 +66,7 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
   onSetSpeed,
   onCenterCamera,
   onNextBattle,
+  activeClashCount = 0,
   onSpawnResources,
   onToggleSocieties,
   onToggleDiplomacy,
@@ -160,11 +162,15 @@ export const ControlsHeader: React.FC<ControlsHeaderProps> = ({
 
       {onNextBattle && (
         <button
-          className={`${baseBtn} bg-red-500/22 border-red-500/45 text-red-200 hover:bg-red-500/30`}
+          className={`${baseBtn} font-mono-tabular ${
+            activeClashCount > 0
+              ? 'bg-red-500/24 border-red-400/60 text-red-100 hover:bg-red-500/35'
+              : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+          }`}
           onClick={onNextBattle}
-          title="Jump camera to next active battle, siege, or blast site"
+          title="Jump camera to the fiercest active battle, siege, or clash (B)"
         >
-          ⚔️ Next Battle
+          {activeClashCount > 0 ? `⚔️ Watch Action · ${activeClashCount}` : '⚔️ Watch Action'}
         </button>
       )}
 

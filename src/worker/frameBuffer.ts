@@ -117,6 +117,16 @@ export const EFFECT_ENUM = [
   'explosion',
   'shield_block',
   'skirmish',
+  'clash',
+  'arrow',
+  'musket_shot',
+  'tracer_fire',
+  'artillery_shell',
+  'wall_hit',
+  'blood_hit',
+  'crit_slash',
+  'knockback_dust',
+  'casualty_splatter',
 ] as const;
 
 const JOB_MAP = new Map<string, number>(JOB_ENUM.map((k, i) => [k, i]));
@@ -286,6 +296,7 @@ export function packSimulationFrame(sim: any, palette: PaletteRegistry): ArrayBu
   const warbandsMap = sim.warfareSystem?.warbands;
   const effects = sim.warfareSystem?.combatEffects || [];
   const spirits = sim.spectralSpirits || [];
+  const tickNow = sim.clock?.tick ?? 0;
 
   // Count active warbands
   let warbandCount = 0;
@@ -419,7 +430,19 @@ export function packSimulationFrame(sim: any, palette: PaletteRegistry): ArrayBu
     }
     const colorIdx = palette.getIndex(a.factionColor, '#dc2626');
     const ageVal = Math.max(0, Math.min(511, (a.age || 0) | 0));
-    aFlags1[wi] = ((carry & 0x7) | ((colorIdx & 0xff) << 3) | ((ageVal & 0x1ff) << 11)) >>> 0;
+    const quipId = (a._quipId > 0 && (a._quipUntilTick || 0) > tickNow) ? (a._quipId & 0x3f) : 0;
+    const isAttackingBit = (a.combat?.attackFlashTicks || 0) > 0 ? 1 : 0;
+    const isRecoilBit = (a.combat?.recoilTicks || 0) > 0 ? 1 : 0;
+    const strikeDir = (a.combat?.strikeDir || 0) & 0xf;
+    aFlags1[wi] = (
+      (carry & 0x7) |
+      ((colorIdx & 0xff) << 3) |
+      ((ageVal & 0x1ff) << 11) |
+      ((quipId & 0x3f) << 20) |
+      (isAttackingBit << 26) |
+      (isRecoilBit << 27) |
+      ((strikeDir & 0xf) << 28)
+    ) >>> 0;
     wi++;
   }
 
@@ -739,6 +762,10 @@ export function fillScratchAgentFromPacked(
   const carryKind = f1 & 0x7;
   const colIdx = (f1 >>> 3) & 0xff;
   const age = (f1 >>> 11) & 0x1ff;
+  const quipId = (f1 >>> 20) & 0x3f;
+  const isAttacking = ((f1 >>> 26) & 1) !== 0;
+  const isHitRecoil = ((f1 >>> 27) & 1) !== 0;
+  const strikeDir = (f1 >>> 28) & 0xf;
 
   out.id = view.id[slot];
   out.x = view.x[slot];
@@ -761,12 +788,18 @@ export function fillScratchAgentFromPacked(
   out.age = age;
   out.factionColor = palette[colIdx] || '#dc2626';
   out.currentAction = action === 'none' ? null : action;
+  out._quipId = quipId;
+  out._quipUntilTick = quipId > 0 ? Number.MAX_SAFE_INTEGER : 0;
 
-  if (!out.combat) out.combat = { health: 100, maxHealth: 100, weaponType: 'unarmed', isFlying: false };
+  if (!out.combat) out.combat = { health: 100, maxHealth: 100, weaponType: 'unarmed', isFlying: false, isAttacking: false, attackFlashTicks: 0, recoilTicks: 0, strikeDir: 0 };
   out.combat.health = view.hp[slot];
   out.combat.maxHealth = view.maxHp[slot];
   out.combat.weaponType = weapon;
   out.combat.isFlying = (f0 & (1 << 11)) !== 0;
+  out.combat.isAttacking = isAttacking;
+  out.combat.attackFlashTicks = isAttacking ? 1 : 0;
+  out.combat.recoilTicks = isHitRecoil ? 1 : 0;
+  out.combat.strikeDir = strikeDir;
 
   out.health = view.hp[slot];
   out.maxHealth = view.maxHp[slot];

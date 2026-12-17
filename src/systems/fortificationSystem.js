@@ -172,7 +172,7 @@ export class FortificationSystem {
 
     for (const { x, y } of coords) {
       if (x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2) continue;
-      if (!world.isWalkable(x, y)) continue;
+      if (!(typeof world.isBuildableLand === 'function' ? world.isBuildableLand(x, y) : world.isWalkable(x, y))) continue;
       if (world.isBridge && world.isBridge(x, y)) continue;
       if (this._hasBuildingAt(x, y)) continue;
 
@@ -244,7 +244,7 @@ export class FortificationSystem {
       for (const spot of towerSpots) {
         if (existingTowers >= targetTowers) break;
         if (spot.x < 3 || spot.y < 3 || spot.x >= world.width - 3 || spot.y >= world.height - 3) continue;
-        if (!world.isWalkable(spot.x, spot.y)) continue;
+        if (!(typeof world.isBuildableLand === 'function' ? world.isBuildableLand(spot.x, spot.y) : world.isWalkable(spot.x, spot.y))) continue;
         if (this.getSegmentAt(spot.x, spot.y) || this._hasBuildingAt(spot.x, spot.y)) continue;
         this._spawnWatchtower(spot.x, spot.y, s, true);
         existingTowers++;
@@ -314,11 +314,11 @@ export class FortificationSystem {
     if (tx < 2 || ty < 2 || tx >= world.width - 2 || ty >= world.height - 2) {
       return { success: false, reason: 'Out of map bounds' };
     }
-    if (!world.isWalkable(tx, ty)) {
-      return { success: false, reason: 'Walls must be placed on dry walkable terrain!' };
-    }
     if (world.isBridge && world.isBridge(tx, ty)) {
       return { success: false, reason: 'Cannot block a river bridge tile with a wall!' };
+    }
+    if (!(typeof world.isBuildableLand === 'function' ? world.isBuildableLand(tx, ty) : world.isWalkable(tx, ty))) {
+      return { success: false, reason: 'Walls must be placed on dry walkable terrain!' };
     }
 
     const idx = ty * world.width + tx;
@@ -382,7 +382,7 @@ export class FortificationSystem {
     if (tx < 2 || ty < 2 || tx >= world.width - 2 || ty >= world.height - 2) {
       return { success: false, reason: 'Out of map bounds' };
     }
-    if (!world.isWalkable(tx, ty)) {
+    if (!(typeof world.isBuildableLand === 'function' ? world.isBuildableLand(tx, ty) : world.isWalkable(tx, ty))) {
       return { success: false, reason: 'Watchtowers must be built on dry walkable terrain!' };
     }
     if (this._hasBuildingAt(tx, ty)) {
@@ -957,7 +957,7 @@ export class FortificationSystem {
 
     this._updateTowerDefense(tick);
     this._repairWalls(tick);
-    if (tick >= 100 && tick % 100 === 0) {
+    if (tick >= 100 && tick % 100 === 73) {
       this.cleanObsoleteWalls(tick);
     }
 

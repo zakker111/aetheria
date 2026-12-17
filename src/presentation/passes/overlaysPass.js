@@ -5,6 +5,7 @@ import {
   PROSPERITY_LEVEL_FILLS,
   updateMapLensCache,
 } from "./mapLensEngine.js";
+import { getBattleQuipEntry } from "../../core/combatQuips.js";
 
 const _rgbaCache = new Map();
 
@@ -1126,9 +1127,37 @@ export function renderCombatEffects(r) {
     if (zoom < 6 && (eff.type === "resource_gain" || eff.type === "shield_block")) {
       continue;
     }
-    const maxDur = eff.type === "nuke" ? 55 : eff.type === "spirit" ? 36 : eff.type === "loot" ? 32 : eff.type === "sam_intercept" ? 24 : eff.type === "resource_gain" ? 22 : eff.type === "bomb_blast" ? 26 : eff.type === "casualty" ? 25 : eff.type === "wall_breach" ? 24 : eff.type === "catapult_boulder" ? 18 : eff.type === "tank_shell" || eff.type === "air_strafing" || eff.type === "orbital_beam" ? 18 : 15;
+    const maxDur =
+      eff.type === "nuke" ? 55 :
+      eff.type === "spirit" ? 36 :
+      eff.type === "loot" ? 32 :
+      eff.type === "bomb_blast" ? 26 :
+      eff.type === "casualty" ? 25 :
+      eff.type === "casualty_splatter" ? 24 :
+      eff.type === "sam_intercept" || eff.type === "wall_breach" ? 24 :
+      eff.type === "resource_gain" ? 22 :
+      eff.type === "catapult_boulder" ? 18 :
+      eff.type === "tank_shell" || eff.type === "air_strafing" || eff.type === "orbital_beam" ? 18 :
+      eff.type === "blood_hit" ? 17 :
+      eff.type === "crit_slash" ? 16 :
+      eff.type === "knockback_dust" ? 12 : 15;
     const progress = Math.max(0, Math.min(1, 1 - (eff.duration / maxDur)));
     const alpha = Math.max(0, 1 - progress);
+
+    // Optional subtle micro-shake when fresh heavy hits/bombs land inside viewport
+    if (
+      r._shakeEnabled &&
+      r._simSpeed > 0 &&
+      r._reducedMotion !== true &&
+      screen.x >= 0 && screen.x <= cw && screen.y >= 0 && screen.y <= ch &&
+      ((eff.type === "crit_slash" && eff.duration >= 15) || (eff.type === "bomb_blast" && eff.duration >= 21))
+    ) {
+      const simTickNow = r.simulation?.clock?.tick ?? 0;
+      if (r._lastBattleShakeTick !== simTickNow) {
+        r._lastBattleShakeTick = simTickNow;
+        r.triggerScreenShake?.(eff.type === "bomb_blast" ? 0.22 : 0.11);
+      }
+    }
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1162,6 +1191,105 @@ export function renderCombatEffects(r) {
       ctx.beginPath();
       ctx.ellipse(screen.x, screen.y - stemH, capR * 0.35, capR * 0.18, 0, 0, Math.PI * 2);
       ctx.fill();
+    } else if (eff.type === "blood_hit") {
+      if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
+      else { pFrom.x = screen.x - 10; pFrom.y = screen.y; }
+      let dirX = screen.x - pFrom.x;
+      let dirY = screen.y - pFrom.y;
+      const dLen = Math.hypot(dirX, dirY);
+      if (dLen > 0.05) { dirX /= dLen; dirY /= dLen; }
+      else { dirX = 1; dirY = -0.25; }
+      const scale = Math.max(0.7, zoom * 0.085);
+      // Red impact splash on ground
+      ctx.fillStyle = "rgba(153, 27, 27, 0.58)";
+      ctx.beginPath();
+      ctx.ellipse(screen.x + dirX * 4 * scale, screen.y + 1, (5 + progress * 6) * scale, (2.6 + progress * 3) * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Directional arterial droplets arcing outward
+      for (let d = 0; d < 5; d++) {
+        const spread = (d - 2) * 0.42;
+        const cs = Math.cos(spread), sn = Math.sin(spread);
+        const vx = dirX * cs - dirY * sn;
+        const vy = dirX * sn + dirY * cs;
+        const travel = (5 + d * 2.1) * progress * scale * 2.1;
+        const arc = Math.sin(progress * Math.PI) * (5 + (d & 1) * 3) * scale;
+        const px = screen.x + vx * travel;
+        const py = screen.y - 7 * scale + vy * travel * 0.7 - arc + progress * progress * 6 * scale;
+        ctx.fillStyle = (d & 1) === 0 ? "#dc2626" : "#ef4444";
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1.4, (2.4 - d * 0.22) * scale), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (eff.type === "crit_slash") {
+      if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
+      else { pFrom.x = screen.x - 10; pFrom.y = screen.y; }
+      const angle = Math.atan2(screen.y - pFrom.y, screen.x - pFrom.x);
+      const scale = Math.max(0.8, zoom * 0.095);
+      const ey = screen.y - 8 * scale;
+      // Expanding golden-crimson shock ring
+      ctx.strokeStyle = "rgba(253, 224, 71, 0.85)";
+      ctx.lineWidth = Math.max(1.5, (1 - progress) * 3.2);
+      ctx.beginPath();
+      ctx.arc(screen.x, ey, (6 + progress * 16) * scale, 0, Math.PI * 2);
+      ctx.stroke();
+      // White-hot sweeping crescent slash
+      ctx.save();
+      ctx.translate(screen.x, ey);
+      ctx.rotate(angle);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = Math.max(2, (1 - progress * 0.6) * 3.6);
+      ctx.beginPath();
+      ctx.arc(0, 0, (10 + progress * 6) * scale, -0.95, 0.95);
+      ctx.stroke();
+      ctx.strokeStyle = "#f97316";
+      ctx.lineWidth = Math.max(1.4, (1 - progress * 0.6) * 2.2);
+      ctx.beginPath();
+      ctx.arc(-2 * scale, 0, (8 + progress * 4) * scale, -0.8, 0.8);
+      ctx.stroke();
+      ctx.restore();
+      // Flying impact sparks
+      const sp = (7 + progress * 18) * scale;
+      ctx.fillStyle = "#fef08a";
+      for (let k = 0; k < 6; k++) {
+        const a = angle + (k - 2.5) * 0.55;
+        ctx.fillRect(screen.x + Math.cos(a) * sp - 1.5, ey + Math.sin(a) * sp - 1.5, 3, 3);
+      }
+    } else if (eff.type === "knockback_dust") {
+      if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
+      else { pFrom.x = screen.x - 8; pFrom.y = screen.y; }
+      let dirX = screen.x - pFrom.x;
+      let dirY = screen.y - pFrom.y;
+      const dLen = Math.hypot(dirX, dirY);
+      if (dLen > 0.05) { dirX /= dLen; dirY /= dLen; }
+      else { dirX = 1; dirY = 0; }
+      const scale = Math.max(0.7, zoom * 0.085);
+      for (let i = 0; i < 3; i++) {
+        const back = -i * 5 * scale - progress * 6 * scale;
+        const rad = (3.2 + progress * 4.5 + i * 0.8) * scale;
+        ctx.fillStyle = i === 0 ? "rgba(214, 211, 209, 0.62)" : "rgba(168, 162, 158, 0.45)";
+        ctx.beginPath();
+        ctx.arc(screen.x + dirX * back, screen.y - 2 - progress * 4 * scale + dirY * back * 0.5, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (eff.type === "casualty_splatter") {
+      const scale = Math.max(0.75, zoom * 0.09);
+      ctx.fillStyle = "rgba(127, 29, 29, 0.68)";
+      ctx.beginPath();
+      ctx.ellipse(screen.x, screen.y + 1, (9 + progress * 8) * scale, (4.5 + progress * 4) * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Tumbling flying helmet/shield prop
+      const tossX = screen.x + Math.sin((eff.x + eff.y) * 3.1) * 14 * progress * scale;
+      const tossY = screen.y - 8 * scale - Math.sin(progress * Math.PI) * 18 * scale + progress * 8 * scale;
+      ctx.save();
+      ctx.translate(tossX, tossY);
+      ctx.rotate(progress * 6.5);
+      ctx.fillStyle = "#94a3b8";
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(2.5, 3.6 * scale), Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = "#ef4444";
+      ctx.fillRect(-1, -4.5 * scale, 2, 3 * scale);
+      ctx.restore();
     } else if (eff.type === "catapult_boulder") {
       if (eff.fromX !== undefined && eff.fromY !== undefined) r.worldToScreenFast(eff.fromX, eff.fromY, null, pFrom);
       else { pFrom.x = screen.x; pFrom.y = screen.y; }
@@ -1186,12 +1314,18 @@ export function renderCombatEffects(r) {
       ctx.arc(bx, by - 1, Math.max(1.8, r.camera.zoom * 0.14), 0, Math.PI * 2);
       ctx.fill();
     } else if (eff.type === "shield_block") {
-      const rad = 4 + progress * 14;
-      ctx.strokeStyle = "rgba(147, 197, 253, 0.9)";
-      ctx.lineWidth = 2;
+      const rad = 4 + progress * 15;
+      ctx.strokeStyle = "rgba(147, 197, 253, 0.92)";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(screen.x, screen.y - 6, rad, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.fillStyle = "#fef08a";
+      for (let sp = 0; sp < 4; sp++) {
+        const a = sp * 1.57 + 0.5;
+        const rSp = rad * 0.95;
+        ctx.fillRect(screen.x + Math.cos(a) * rSp - 1.2, screen.y - 6 + Math.sin(a) * rSp - 1.2, 2.5, 2.5);
+      }
       ctx.font = `${Math.max(11, r.camera.zoom * 0.9)}px sans-serif`;
       ctx.textAlign = "center";
       ctx.fillText("🛡️", screen.x, screen.y - 12 - progress * 8);
@@ -1372,20 +1506,232 @@ export function renderCombatEffects(r) {
         ctx.fillText(eff.label, screen.x + sway, floatY - 12);
       }
     } else {
-      const sparkDist = progress * 12;
+      const sparkDist = progress * 14;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(screen.x + sparkDist * 0.85, screen.y - 8 - sparkDist * 0.85, 2.8, 2.8);
       ctx.fillStyle = "#fef08a";
       ctx.fillRect(screen.x + sparkDist, screen.y - 8 - sparkDist, 2.5, 2.5);
       ctx.fillRect(screen.x - sparkDist, screen.y - 8 - sparkDist, 2.5, 2.5);
       ctx.fillRect(screen.x + sparkDist * 0.75, screen.y - 8 + sparkDist * 0.75, 2.2, 2.2);
       ctx.fillRect(screen.x - sparkDist * 0.75, screen.y - 8 + sparkDist * 0.75, 2.2, 2.2);
       ctx.fillStyle = "#fb923c";
-      ctx.fillRect(screen.x, screen.y - 10 - sparkDist * 1.15, 2, 2);
+      ctx.fillRect(screen.x, screen.y - 10 - sparkDist * 1.15, 2.2, 2.2);
 
-      ctx.font = `${Math.max(13, r.camera.zoom * 1.1)}px sans-serif`;
-      ctx.textAlign = "center";
-      ctx.fillText("⚔️", screen.x, screen.y - 10 - progress * 10);
+      if (zoom >= 7) {
+        ctx.font = `${Math.max(12, r.camera.zoom * 1.0)}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillText("⚔️", screen.x, screen.y - 10 - progress * 10);
+      }
     }
     ctx.restore();
+  }
+  ctx.restore();
+}
+
+/**
+ * Overview / mid-zoom Clash Beacons highlighting active brawls, sieges, and naval battles.
+ * Fades out smoothly once zoomed in close so soldiers stay unobstructed.
+ */
+export function renderBattleClashBeacons(r) {
+  const sim = r.simulation;
+  if (!sim) return;
+  const zoom = r.camera.zoom;
+  if (zoom >= 14.5) return;
+
+  const fade = zoom <= 10.5 ? 1 : Math.max(0, (14.5 - zoom) / 4.0);
+  if (fade <= 0.04) return;
+
+  const beacons = [];
+  const addBeacon = (x, y, kind = "clash") => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    for (let i = 0; i < beacons.length; i++) {
+      const b = beacons[i];
+      if ((b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) < 64) {
+        if (kind === "siege" || kind === "nuke") b.kind = kind;
+        return;
+      }
+    }
+    beacons.push({ x, y, kind });
+  };
+
+  const warbands = sim.warfareSystem?.warbands;
+  if (warbands) {
+    for (const wb of warbands.values()) {
+      if (!wb || !wb.active) continue;
+      if (wb.state === "engaging" || wb.state === "clashing" || wb.state === "sieging" || wb.state === "breaching") {
+        const bx = wb.centroidX ?? wb.x;
+        const by = wb.centroidY ?? wb.y;
+        addBeacon(bx, by, (wb.state === "sieging" || wb.state === "breaching") ? "siege" : "clash");
+      }
+    }
+  }
+  const vessels = sim.navalSystem?.vessels;
+  if (Array.isArray(vessels)) {
+    for (let i = 0; i < vessels.length; i++) {
+      const v = vessels[i];
+      if (v && v.kind === "warship" && (v.state === "engaging" || v.state === "bombarding")) {
+        addBeacon(v.x, v.y, "naval");
+      }
+    }
+  }
+  const effects = sim.warfareSystem?.combatEffects;
+  if (Array.isArray(effects)) {
+    for (let i = 0; i < effects.length; i++) {
+      const eff = effects[i];
+      if (!eff) continue;
+      if (eff.type === "nuke" || eff.type === "bomb_blast" || eff.type === "crit_slash" || eff.type === "blood_hit") {
+        addBeacon(eff.x, eff.y, eff.type === "nuke" ? "nuke" : "clash");
+      }
+    }
+  }
+  if (beacons.length === 0) return;
+
+  const ctx = r.ctx;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
+  const screen = r._pTmp;
+  const reduced = r._reducedMotion === true;
+  const pulse = reduced ? 0.5 : (0.5 + 0.5 * Math.sin(r._frameNow * 0.006));
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+  for (let i = 0; i < beacons.length; i++) {
+    const b = beacons[i];
+    const elev = r.getInterpolatedElevation(b.x, b.y);
+    r.worldToScreenFast(b.x, b.y, elev, screen);
+    if (screen.x < -50 || screen.y < -50 || screen.x > cw + 50 || screen.y > ch + 50) continue;
+
+    const ringR = Math.max(14, zoom * 1.45) + pulse * 10;
+    const strokeCol = b.kind === "nuke" ? "#a3e635" : b.kind === "siege" ? "#fb923c" : b.kind === "naval" ? "#38bdf8" : "#ef4444";
+
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+    ctx.beginPath();
+    ctx.arc(screen.x, screen.y - 2, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.font = "12px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(b.kind === "nuke" ? "☢️" : b.kind === "siege" ? "🔥" : b.kind === "naval" ? "⚓" : "⚔️", screen.x, screen.y - 1.5);
+  }
+  ctx.restore();
+}
+
+/**
+ * Comic battle speech bubbles & panic quips over fighting soldiers when zoomed in.
+ * Caps visible bubbles cleanly with screen-space overlap avoidance.
+ */
+export function renderCombatSpeechBubbles(r) {
+  const sim = r.simulation;
+  if (!sim || r.camera.zoom < 8.5) return;
+
+  const ctx = r.ctx;
+  const cw = r.canvas.width;
+  const ch = r.canvas.height;
+  const cxMid = cw * 0.5;
+  const cyMid = ch * 0.5;
+  const zoom = r.camera.zoom;
+  const tickNow = sim.clock?.tick ?? 0;
+  const screen = r._pTmp;
+
+  const candidates = [];
+  const agFrame = sim.agentsFrame;
+  if (agFrame && agFrame.count > 0) {
+    for (let i = 0; i < agFrame.count; i++) {
+      const f0 = agFrame.flags0[i];
+      if ((f0 & 1) === 0) continue;
+      const qId = (agFrame.flags1[i] >>> 20) & 0x3f;
+      if (qId <= 0) continue;
+      const entry = getBattleQuipEntry(qId);
+      if (!entry) continue;
+      const wx = agFrame.x[i];
+      const wy = agFrame.y[i];
+      const elev = r.getInterpolatedElevation(wx, wy);
+      r.worldToScreenFast(wx, wy, elev, screen);
+      if (screen.x < 40 || screen.x > cw - 40 || screen.y < 52 || screen.y > ch - 20) continue;
+      const dSq = (screen.x - cxMid) * (screen.x - cxMid) + (screen.y - cyMid) * (screen.y - cyMid);
+      const prio = entry.tone === "panic" ? 3 : (entry.tone === "crit" || entry.tone === "victory") ? 2 : 1;
+      candidates.push({ sx: screen.x, sy: screen.y, entry, dSq, prio, id: agFrame.id[i] });
+    }
+  } else if (Array.isArray(sim.agents)) {
+    const ags = sim.agents;
+    for (let i = 0; i < ags.length; i++) {
+      const a = ags[i];
+      if (!a || !a.alive || !a._quipId || (a._quipUntilTick || 0) <= tickNow) continue;
+      const entry = getBattleQuipEntry(a._quipId);
+      if (!entry) continue;
+      const elev = r.getInterpolatedElevation(a.x, a.y);
+      r.worldToScreenFast(a.x, a.y, elev, screen);
+      if (screen.x < 40 || screen.x > cw - 40 || screen.y < 52 || screen.y > ch - 20) continue;
+      const dSq = (screen.x - cxMid) * (screen.x - cxMid) + (screen.y - cyMid) * (screen.y - cyMid);
+      const prio = entry.tone === "panic" ? 3 : (entry.tone === "crit" || entry.tone === "victory") ? 2 : 1;
+      candidates.push({ sx: screen.x, sy: screen.y, entry, dSq, prio, id: a.id });
+    }
+  }
+  if (candidates.length === 0) return;
+
+  candidates.sort((a, b) => (b.prio - a.prio) || (a.dSq - b.dSq) || (a.id - b.id));
+
+  const s = Math.max(3, zoom * 0.48);
+  const placed = [];
+  ctx.save();
+  ctx.font = "700 10.5px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  for (let i = 0; i < candidates.length && placed.length < 6; i++) {
+    const c = candidates[i];
+    const text = c.entry.text;
+    const tw = ctx.measureText(text).width;
+    const bw = Math.ceil(tw + 14);
+    const bh = 20;
+    const bx = Math.max(6, Math.min(cw - bw - 6, c.sx - bw * 0.5));
+    const by = c.sy - s * 2.55 - bh - 6;
+    if (by < 44) continue;
+
+    let overlaps = false;
+    for (let j = 0; j < placed.length; j++) {
+      const p = placed[j];
+      if (bx < p.x + p.w + 6 && bx + bw + 6 > p.x && by < p.y + p.h + 4 && by + bh + 4 > p.y) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) continue;
+    placed.push({ x: bx, y: by, w: bw, h: bh });
+
+    const isPanic = c.entry.tone === "panic";
+    const isCrit = c.entry.tone === "crit";
+    ctx.fillStyle = isPanic ? "#fff1f2" : "#fffbeb";
+    ctx.strokeStyle = isPanic ? "#be123c" : isCrit ? "#b45309" : "#0f172a";
+    ctx.lineWidth = 1.5;
+
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Speech pointer tail
+    const tipX = Math.max(bx + 8, Math.min(bx + bw - 8, c.sx));
+    ctx.beginPath();
+    ctx.moveTo(tipX - 4, by + bh - 0.5);
+    ctx.lineTo(tipX, by + bh + 5.5);
+    ctx.lineTo(tipX + 4, by + bh - 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isPanic ? "#9f1239" : "#0f172a";
+    ctx.fillText(text, bx + bw * 0.5, by + bh * 0.5 + 0.5);
   }
   ctx.restore();
 }
@@ -1488,21 +1834,35 @@ export function renderWeather(r) {
     ctx.fillStyle = weather === "storm" ? "rgba(15, 23, 42, 0.28)" : "rgba(30, 41, 59, 0.14)";
     ctx.fillRect(0, 0, w, h);
 
-    if (ws.recentLightning && ws.recentLightning.expires > now) {
-      const remaining = ws.recentLightning.expires - now;
-      const alpha = Math.max(0, Math.min(0.65, remaining / 350));
-      ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
-      ctx.fillRect(0, 0, w, h);
+    const tickNow = r.simulation?.clock?.tick ?? 0;
+    const lr = ws.recentLightning;
+    const lightningActive = Boolean(lr && (typeof lr.expiresTick === "number" ? lr.expiresTick > tickNow : lr.expires > now));
+    if (lightningActive) {
+      let remainingMs = 350;
+      if (typeof lr.expiresTick === "number") {
+        const lKey = `${lr.tick}_${lr.x}_${lr.y}`;
+        if (!r._lightningFx || r._lightningFx.key !== lKey) {
+          r._lightningFx = { key: lKey, startMs: now };
+        }
+        remainingMs = Math.max(0, 350 - (now - r._lightningFx.startMs));
+      } else {
+        remainingMs = Math.max(0, lr.expires - now);
+      }
+      if (remainingMs > 0) {
+        const alpha = Math.max(0, Math.min(0.65, remainingMs / 350));
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+        ctx.fillRect(0, 0, w, h);
 
-      const screen = r.worldToScreen(ws.recentLightning.x, ws.recentLightning.y);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.moveTo(screen.x + Math.sin(now * 0.1) * 20, 0);
-      ctx.lineTo(screen.x - 15, screen.y * 0.35);
-      ctx.lineTo(screen.x + 20, screen.y * 0.7);
-      ctx.lineTo(screen.x, screen.y);
-      ctx.stroke();
+        const screen = r.worldToScreen(lr.x, lr.y);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(screen.x + Math.sin(now * 0.1) * 20, 0);
+        ctx.lineTo(screen.x - 15, screen.y * 0.35);
+        ctx.lineTo(screen.x + 20, screen.y * 0.7);
+        ctx.lineTo(screen.x, screen.y);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   } else if (weather === "snow" || weather === "blizzard") {
@@ -1532,38 +1892,58 @@ export function renderWeather(r) {
   }
 
   // Active environmental disaster ring / flash
-  if (ws.recentDisaster && ws.recentDisaster.expires > now) {
-    const d = ws.recentDisaster;
-    const remaining = Math.max(0, d.expires - now);
-    const progress = 1 - Math.min(1, remaining / 1800);
-    const screen = r.worldToScreen(d.x, d.y);
-    const maxR = Math.max(48, (d.radius || 8) * r.camera.zoom * 1.45);
-    const ringR = Math.max(10, progress * maxR);
-    ctx.save();
-    if (d.kind === "flood") {
-      ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - progress) * 0.85})`;
-      ctx.lineWidth = Math.max(2, (1 - progress) * 7);
-      ctx.beginPath();
-      ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (d.kind === "earthquake") {
-      ctx.strokeStyle = `rgba(217, 119, 6, ${(1 - progress) * 0.9})`;
-      ctx.lineWidth = Math.max(2, (1 - progress) * 8);
-      ctx.beginPath();
-      ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(120, 113, 108, ${(1 - progress) * 0.65})`;
-      ctx.beginPath();
-      ctx.ellipse(screen.x, screen.y, ringR * 0.62, ringR * 0.34, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (d.kind === "blizzard") {
-      ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - progress) * 0.8})`;
-      ctx.lineWidth = Math.max(2, (1 - progress) * 5);
-      ctx.beginPath();
-      ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
-      ctx.stroke();
+  const d = ws.recentDisaster;
+  const tickNow = r.simulation?.clock?.tick ?? 0;
+  const disasterActive = Boolean(d && (typeof d.expiresTick === "number" ? d.expiresTick >= tickNow : d.expires > now));
+  if (disasterActive) {
+    let progress = 0;
+    let ringVisible = true;
+    if (typeof d.expiresTick === "number") {
+      if (!r._disasterFxMap) r._disasterFxMap = new Map();
+      const dKey = `${d.tick}_${d.x}_${d.y}`;
+      let startMs = r._disasterFxMap.get(dKey);
+      if (startMs === undefined) {
+        if (r._disasterFxMap.size > 16) r._disasterFxMap.clear();
+        startMs = now;
+        r._disasterFxMap.set(dKey, startMs);
+      }
+      const elapsed = Math.max(0, now - startMs);
+      if (elapsed > 1800) ringVisible = false;
+      progress = Math.min(1, elapsed / 1800);
+    } else {
+      const remaining = Math.max(0, d.expires - now);
+      progress = 1 - Math.min(1, remaining / 1800);
     }
-    ctx.restore();
+    if (ringVisible) {
+      const screen = r.worldToScreen(d.x, d.y);
+      const maxR = Math.max(48, (d.radius || 8) * r.camera.zoom * 1.45);
+      const ringR = Math.max(10, progress * maxR);
+      ctx.save();
+      if (d.kind === "flood") {
+        ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - progress) * 0.85})`;
+        ctx.lineWidth = Math.max(2, (1 - progress) * 7);
+        ctx.beginPath();
+        ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (d.kind === "earthquake") {
+        ctx.strokeStyle = `rgba(217, 119, 6, ${(1 - progress) * 0.9})`;
+        ctx.lineWidth = Math.max(2, (1 - progress) * 8);
+        ctx.beginPath();
+        ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(120, 113, 108, ${(1 - progress) * 0.65})`;
+        ctx.beginPath();
+        ctx.ellipse(screen.x, screen.y, ringR * 0.62, ringR * 0.34, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (d.kind === "blizzard") {
+        ctx.strokeStyle = `rgba(186, 230, 253, ${(1 - progress) * 0.8})`;
+        ctx.lineWidth = Math.max(2, (1 - progress) * 5);
+        ctx.beginPath();
+        ctx.ellipse(screen.x, screen.y, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 }
 

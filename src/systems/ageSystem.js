@@ -22,10 +22,17 @@ export class AgeSystem {
 
     update() {
         const currentTick = this.sim.clock.tick;
-        
-        if (currentTick - this.lastAgeTick >= this.AGING_INTERVAL) {
+        const popCount = this.sim?.agents?.length || 0;
+
+        if (popCount > 500) {
+            if (currentTick >= this.AGING_INTERVAL && currentTick % 10 === 0) {
+                const sliceIdx = Math.floor((currentTick - this.AGING_INTERVAL) / 10) % 10;
+                this.lastAgeTick = currentTick;
+                this.agePopulation(sliceIdx, 10);
+            }
+        } else if (currentTick - this.lastAgeTick >= this.AGING_INTERVAL) {
             this.lastAgeTick = currentTick;
-            this.agePopulation();
+            this.agePopulation(-1, 1);
         }
         
         this.updateBehaviors(currentTick);
@@ -34,7 +41,7 @@ export class AgeSystem {
     /**
      * Age all agents and handle lifecycle events
      */
-    agePopulation() {
+    agePopulation(sliceIdx = -1, sliceCount = 1) {
         const agents = Array.isArray(this.sim.agents) ? this.sim.agents : Array.from(this.sim.agents.values());
         const expired = [];
         const hazards = [];
@@ -63,6 +70,7 @@ export class AgeSystem {
         for (let i = 0; i < agents.length; i++) {
             const agent = agents[i];
             if (!agent || !agent.alive) continue;
+            if (sliceIdx >= 0 && (agent.id % sliceCount) !== sliceIdx) continue;
 
             // Check for natural death (respect personal maxAge)
             const limit = agent.maxAge || this.MAX_AGE;

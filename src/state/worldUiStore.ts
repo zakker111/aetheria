@@ -48,6 +48,8 @@ export const EMPTY_HUD_SNAPSHOT: WorldHudSnapshot = {
   diplomaticHistory: [],
   chronicleEntries: [],
   activeCrises: [],
+  dramaHeadlines: [],
+  activeClashCount: 0,
 };
 
 export const EMPTY_LENS_TELEMETRY: LensSummaryTelemetry = {

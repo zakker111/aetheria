@@ -392,7 +392,10 @@ export class Interaction {
         const hasBuilding = Array.isArray(this.simulation.buildings) && this.simulation.buildings.some(
           (existing) => existing && !existing.isRuined && Math.hypot(existing.x - tx, existing.y - ty) < 1.5
         );
-        if (this.simulation.world.isWalkable(tx, ty) && !hasWall && !hasBuilding) {
+        const canBuildOnLand = typeof this.simulation.world.isBuildableLand === "function"
+          ? this.simulation.world.isBuildableLand(tx, ty)
+          : this.simulation.world.isWalkable(tx, ty);
+        if (canBuildOnLand && !hasWall && !hasBuilding) {
           // Identify nearest settlement to associate building with
           let nearestS = null;
           let minSDist = 24.0;

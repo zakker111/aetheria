@@ -51,7 +51,10 @@ import {
   MapOverlayMode,
   CivilizationFocusTarget,
   ScenarioMode,
+  DramaHeadlineItem,
 } from './types';
+
+import { LivingHeadlinesTicker } from './components/LivingHeadlinesTicker';
 
 import type { CivilizationModalTab } from './components/CivilizationModal';
 import { EpochCelebrationBanner, type EpochCelebrationEvent } from './components/EpochCelebrationBanner';
@@ -160,6 +163,10 @@ export const App: React.FC = () => {
   const [celebrationQueue, setCelebrationQueue] = useState<EpochCelebrationEvent[]>([]);
   const highestBannerEraRef = useRef<number>(1);
   const spaceSummaryShownRef = useRef<boolean>(false);
+  const [headlineQueue, setHeadlineQueue] = useState<DramaHeadlineItem[]>([]);
+  const [headlinePaused, setHeadlinePaused] = useState(false);
+  const lastSeenHeadlineIdRef = useRef<number>(0);
+  const primedHeadlinesRef = useRef<boolean>(false);
 
   const [notification, setNotification] = useState<string | null>(null);
   const [chronicleEvents, setChronicleEvents] = useState<string[]>([
@@ -322,6 +329,15 @@ export const App: React.FC = () => {
         a[0]?.instanceId === b[0]?.instanceId &&
         a[0]?.countermeasured === b[0]?.countermeasured)
   );
+  const dramaHeadlines = useWorldHudSelector(
+    (s) => s.dramaHeadlines,
+    (a, b) =>
+      a === b ||
+      (Boolean(a && b) &&
+        a.length === b.length &&
+        (a[a.length - 1]?.id ?? 0) === (b[b.length - 1]?.id ?? 0))
+  );
+  const activeClashCount = useWorldHudSelector((s) => s.activeClashCount);
 
   const notificationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scenarioToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -659,6 +675,25 @@ export const App: React.FC = () => {
         addChronicleEntry(`${label} struck at (${e.x}, ${e.y})!`);
         if (!e.manual) {
           showNotification(`${label} struck the realm!`);
+          const tickVal = Number(e.tick ?? targetSim.clock?.tick ?? 0);
+          const firstSid = Array.isArray(e.struckSettlementIds) ? e.struckSettlementIds[0] : null;
+          const firstSt = firstSid != null ? targetSim.settlementSystem?.settlements?.get?.(firstSid) : null;
+          setHeadlineQueue((prev) => [
+            ...prev.slice(-7),
+            {
+              id: -(tickVal * 10 + 1),
+              tick: tickVal,
+              year: Math.floor(tickVal / 400) + 1,
+              icon: e.kind === 'flood' ? '🌊' : e.kind === 'blizzard' ? '🌨️' : '🌋',
+              categoryLabel: 'Natural Cataclysm',
+              title: `${label} struck ${firstSt?.name ? `near ${firstSt.name}` : `(${e.x}, ${e.y})`}!`,
+              tone: 'crimson',
+              x: e.x ?? null,
+              y: e.y ?? null,
+              settlementId: firstSid ?? null,
+              settlementName: firstSt?.name ?? null,
+            },
+          ]);
         }
         if (gameScreenRef.current === 'playing') {
           if (e.kind === 'flood' || e.kind === 'blizzard') {
@@ -906,6 +941,30 @@ export const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [activeCelebrationId]);
 
+  useEffect(() => {
+    if (!Array.isArray(dramaHeadlines) || dramaHeadlines.length === 0) return;
+    const maxId = dramaHeadlines[dramaHeadlines.length - 1].id;
+    if (!primedHeadlinesRef.current) {
+      primedHeadlinesRef.current = true;
+      lastSeenHeadlineIdRef.current = maxId;
+      return;
+    }
+    const fresh = dramaHeadlines.filter((h) => h.id > lastSeenHeadlineIdRef.current);
+    if (fresh.length === 0) return;
+    lastSeenHeadlineIdRef.current = maxId;
+    setHeadlineQueue((prev) => [...prev, ...fresh].slice(-8));
+  }, [dramaHeadlines]);
+
+  const activeHeadline = headlineQueue[0] ?? null;
+  const activeHeadlineId = activeHeadline?.id ?? null;
+  useEffect(() => {
+    if (activeHeadlineId == null || headlinePaused || Boolean(activeCelebrationId)) return;
+    const timer = setTimeout(() => {
+      setHeadlineQueue((prev) => prev.slice(1));
+    }, 5500);
+    return () => clearTimeout(timer);
+  }, [activeHeadlineId, headlinePaused, activeCelebrationId]);
+
   // Initialize simulation (offloaded to Web Worker when available) and 60 FPS renderer
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -997,6 +1056,10 @@ export const App: React.FC = () => {
     highestBannerEraRef.current = initEpoch;
     spaceSummaryShownRef.current = initEpoch >= 10;
     setCelebrationQueue([]);
+    setHeadlineQueue([]);
+    setHeadlinePaused(false);
+    lastSeenHeadlineIdRef.current = 0;
+    primedHeadlinesRef.current = false;
     setSummaryOpen(false);
     setCurrentTool('inspect');
     setChronicleEvents([
@@ -1470,6 +1533,16 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleNextBattle = useCallback(() => {
+    if (!rendererRef.current) return;
+    const res = rendererRef.current.focusNextBattle?.();
+    if (res) {
+      showNotification(`⚔️ Focusing: ${res.label}`);
+    } else {
+      showNotification('🕊️ No active battles or scars to focus on yet.');
+    }
+  }, [showNotification]);
+
   // Keyboard shortcut listener (stable single subscription)
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
@@ -1524,6 +1597,8 @@ export const App: React.FC = () => {
         if (idx >= 0 && idx < steps.length - 1) handleSetSpeed(steps[idx + 1]);
       } else if (e.key === 'w' || e.key === 'W') {
         setDiplomacyOpen((prev) => !prev);
+      } else if (e.key === 'b' || e.key === 'B') {
+        handleNextBattle();
       } else if (e.key === 'm' || e.key === 'M') {
         const nextLens = (rendererRef.current?.cycleMapOverlayMode?.() || 'standard') as MapOverlayMode;
         setMapOverlayMode(nextLens);
@@ -1802,16 +1877,6 @@ export const App: React.FC = () => {
     const target = buildBuildingInspectPayload(sim, b);
     focusInspectorTarget(target, true);
   }, [focusInspectorTarget]);
-
-  const handleNextBattle = useCallback(() => {
-    if (!rendererRef.current) return;
-    const res = rendererRef.current.focusNextBattle?.();
-    if (res) {
-      showNotification(`⚔️ Focusing: ${res.label}`);
-    } else {
-      showNotification('🕊️ No active battles or scars to focus on yet.');
-    }
-  }, [showNotification]);
 
   const handleSignPeace = (s1: number, s2: number) => {
     if (simRef.current?.diplomacySystem) {
@@ -2450,6 +2515,10 @@ export const App: React.FC = () => {
     highestBannerEraRef.current = loadedMaxEra;
     spaceSummaryShownRef.current = loadedMaxEra >= 10;
     setCelebrationQueue([]);
+    setHeadlineQueue([]);
+    setHeadlinePaused(false);
+    lastSeenHeadlineIdRef.current = 0;
+    primedHeadlinesRef.current = false;
     setSummaryOpen(false);
     setCurrentTool('inspect');
     setSimInstance(loaded);
@@ -2654,7 +2723,7 @@ export const App: React.FC = () => {
                 />
               </div>
 
-              <div className="flex-initial min-w-0 flex justify-start md:justify-end">
+              <div className="flex-initial min-w-0 flex flex-col items-start md:items-end gap-1.5">
                 <ControlsHeader
                   is25D={is25D}
                   heightScaleLabel={heightScaleLabel}
@@ -2667,6 +2736,7 @@ export const App: React.FC = () => {
                   onSetSpeed={handleSetSpeed}
                   onCenterCamera={handleCenterCamera}
                   onNextBattle={handleNextBattle}
+                  activeClashCount={activeClashCount}
                   onSpawnResources={handleSpawnResources}
                   onToggleSocieties={() => setSocietiesOpen((prev) => {
                     const next = !prev;
@@ -2735,6 +2805,27 @@ export const App: React.FC = () => {
                     setWorldNonce((n) => n + 1);
                   }}
                   onReturnToMenu={handleReturnToMenu}
+                />
+                <LivingHeadlinesTicker
+                  headline={activeHeadline}
+                  queueCount={Math.max(0, headlineQueue.length - 1)}
+                  suppressed={Boolean(activeCelebration)}
+                  onPauseChange={setHeadlinePaused}
+                  onLocate={(h: DramaHeadlineItem) => {
+                    if (typeof h.x === 'number' && typeof h.y === 'number') {
+                      handlePanTo(h.x, h.y);
+                    } else if (h.settlementId != null) {
+                      handleSelectSettlementById(h.settlementId);
+                    }
+                  }}
+                  onInspect={(h: DramaHeadlineItem) => {
+                    if (h.agentId != null) {
+                      handleSelectAgentById(h.agentId);
+                    } else if (h.settlementId != null) {
+                      handleSelectSettlementById(h.settlementId);
+                    }
+                  }}
+                  onDismiss={() => setHeadlineQueue((prev) => prev.slice(1))}
                 />
               </div>
             </div>

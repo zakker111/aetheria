@@ -505,8 +505,17 @@ export function render25DAgent(r, agent, screen, elev) {
 
   const walk = Math.sin(agent._walkCycle || 0);
   const isWounded = Boolean(agent.wounded);
+  const isAttacking = Boolean(agent.combat?.isAttacking || (agent.combat?.attackFlashTicks || 0) > 0);
+  const isHitRecoil = Boolean((agent.combat?.recoilTicks || 0) > 0 || (agent.visuals?.flashRed || 0) > 0);
+  if (isAttacking && agent.combat?.strikeDir !== undefined) {
+    const strikeRad = ((agent.combat.strikeDir & 0xf) / 16) * Math.PI * 2;
+    const sDx = Math.cos(strikeRad) - Math.sin(strikeRad);
+    if (Math.abs(sDx) > 0.08) agent._facing = sDx < 0 ? -1 : 1;
+  }
   const limpBob = isWounded ? Math.sin(now * 0.01 + (agent.id || 0)) * 2.2 : 0;
-  const headBob = (isMoving ? Math.abs(walk) * -1.8 : 0) + limpBob;
+  const lungeOffset = isAttacking ? s * 0.24 : 0;
+  const recoilOffset = isHitRecoil ? -s * 0.2 : 0;
+  const headBob = (isMoving ? Math.abs(walk) * -1.8 : 0) + limpBob + (isAttacking ? -s * 0.08 : 0);
 
   const facing = agent._facing || 1;
 
@@ -674,10 +683,17 @@ export function render25DAgent(r, agent, screen, elev) {
     return;
   }
 
+  ctx.save();
   if (facing === -1) {
-    ctx.save();
     ctx.translate(screen.x, screen.y);
     ctx.scale(-1, 1);
+    ctx.translate(-screen.x, -screen.y);
+  }
+  if (lungeOffset !== 0 || recoilOffset !== 0) {
+    const shiftX = lungeOffset + recoilOffset;
+    const tilt = isAttacking ? 0.14 : isHitRecoil ? -0.18 : 0;
+    ctx.translate(screen.x + shiftX, screen.y);
+    if (tilt !== 0) ctx.rotate(tilt);
     ctx.translate(-screen.x, -screen.y);
   }
 
@@ -958,7 +974,8 @@ export function render25DAgent(r, agent, screen, elev) {
     }
   }
 
-  if (zoom >= 8.5) {
+  const hasActiveQuip = Boolean(agent._quipId > 0 && (agent._quipUntilTick ?? Number.MAX_SAFE_INTEGER) > (r._currentSimTick ?? 0));
+  if (zoom >= 8.5 && !hasActiveQuip) {
     if (actType === "reproduce") {
       drawThoughtIcon(r, screen.x, screen.y - s * 2.2, "❤️", facing);
     } else if (actType === "gather_at_hearth") {
@@ -996,9 +1013,33 @@ export function render25DAgent(r, agent, screen, elev) {
     }
   }
 
-  if (facing === -1) {
-    ctx.restore();
+  if (isAttacking) {
+    const wt = weaponType || "unarmed";
+    const isGun = wt === "musket" || wt === "rifle" || wt === "cannon" || wt === "artillery" || wt === "exo_trooper";
+    if (isGun) {
+      ctx.fillStyle = wt === "exo_trooper" ? "rgba(56, 189, 248, 0.9)" : "rgba(254, 240, 138, 0.95)";
+      ctx.beginPath();
+      ctx.arc(screen.x + s * 1.12, screen.y - s * 1.05 + headBob, s * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(screen.x + s * 1.12, screen.y - s * 1.05 + headBob, s * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (wt !== "bow" && wt !== "crossbow" && wt !== "sling") {
+      ctx.strokeStyle = "rgba(254, 249, 195, 0.92)";
+      ctx.lineWidth = Math.max(1.8, s * 0.24);
+      ctx.beginPath();
+      ctx.arc(screen.x + s * 0.35, screen.y - s * 0.95 + headBob, s * 1.08, -Math.PI * 0.42, Math.PI * 0.36);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.72)";
+      ctx.lineWidth = Math.max(1.1, s * 0.12);
+      ctx.beginPath();
+      ctx.arc(screen.x + s * 0.35, screen.y - s * 0.95 + headBob, s * 0.88, -Math.PI * 0.35, Math.PI * 0.28);
+      ctx.stroke();
+    }
   }
+
+  ctx.restore();
 }
 
 /**

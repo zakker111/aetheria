@@ -297,7 +297,7 @@ export class ChronicleSystem {
         });
         this._cityHistory(d.settlementA_id, { category: 'war', icon: '🕊️', title: `Peace with ${b}`, detail: clean });
         this._cityHistory(d.settlementB_id, { category: 'war', icon: '🕊️', title: `Peace with ${a}`, detail: clean });
-      } else if (/alliance/i.test(title)) {
+      } else if (/alliance|coalition/i.test(title)) {
         const clean = title.replace(/[^\p{L}\p{P}\p{N}\s]/gu, '').trim() || 'an alliance';
         this.add('peace', `🤝 ${a} and ${b} became allies: ${clean}.`, {
           icon: '🤝', kind2: 'peace',
@@ -307,7 +307,7 @@ export class ChronicleSystem {
         this._cityHistory(d.settlementA_id, { category: 'civic', icon: '🤝', title: `Alliance with ${b}`, detail: clean });
         this._cityHistory(d.settlementB_id, { category: 'civic', icon: '🤝', title: `Alliance with ${a}`, detail: clean });
       } else {
-        this.add('era', `${title}: ${a} ↔ ${b}.`, { icon: '📜', milestone: false });
+        this.add('diplomacy', `${title}: ${a} ↔ ${b}.`, { icon: '📜', milestone: false });
       }
     });
     bus.on('WARBAND_MOBILIZED', (d) => {
@@ -690,8 +690,9 @@ export class ChronicleSystem {
       });
     });
     bus.on('BARGE_TRADE_COMPLETED', (d) => {
-      this.add('era', `⛴️ River barge delivered ${d.amount || 0} ${d.resource || 'goods'} from ${d.from || 'port'} to ${d.to || 'market'}.`, {
-        icon: '⛴️'
+      this.add('trade', `⛴️ River barge delivered ${d.amount || 0} ${d.resource || 'goods'} from ${d.from || 'port'} to ${d.to || 'market'}.`, {
+        icon: '⛴️',
+        milestone: false
       });
     });
     bus.on('WARSHIP_COMMISSIONED', (d) => {
@@ -807,9 +808,13 @@ export class ChronicleSystem {
     });
     bus.on('EVENT_OCCURRED', (ev) => {
       if (!ev) return;
-      const kindMap = { plague: 'plague', famine: 'famine', earthquake: 'wonder', golden_harvest: 'wonder' };
-      const kind = kindMap[ev.type] || 'wonder';
-      this.add(kind, `${ev.name}: ${ev.description || ''}`.trim());
+      const kindMap = { plague: 'plague', famine: 'famine', earthquake: 'ruin', golden_harvest: 'culture' };
+      const kind = kindMap[ev.type] || 'culture';
+      this.add(kind, `${ev.name}: ${ev.description || ''}`.trim(), {
+        x: ev.x,
+        y: ev.y,
+        settlementId: ev.settlementId,
+      });
     });
     bus.on('CASTLE_BUILT', (d) => {
       this.add('era', `${d.settlementName || 'A lord'} raised a castle — an age of stone begins.`);
@@ -978,8 +983,9 @@ export class ChronicleSystem {
       });
     });
     bus.on('SANCTIONS_IMPOSED', (d) => {
-      this.add('era', `🚫 Embargo! ${d.fromName || d.issuerName || 'A realm'} imposed trade sanctions on ${d.targetName || 'a rival'}${d.reason ? ` — ${d.reason}` : ''}.`, {
+      this.add('diplomacy', `🚫 Embargo! ${d.fromName || d.issuerName || 'A realm'} imposed trade sanctions on ${d.targetName || 'a rival'}${d.reason ? ` — ${d.reason}` : ''}.`, {
         icon: '🚫',
+        milestone: false,
         x: d.x,
         y: d.y
       });
@@ -1013,8 +1019,9 @@ export class ChronicleSystem {
     });
     bus.on('GUILD_FOUNDED', (d) => {
       if (!d) return;
-      this.add('era', `⚖️ ${d.settlementName || 'A settlement'} chartered the ${d.guildName || 'Guild'}.`, {
+      this.add('culture', `⚖️ ${d.settlementName || 'A settlement'} chartered the ${d.guildName || 'Guild'}.`, {
         icon: '⚖️',
+        milestone: false,
         settlementId: d.settlementId
       });
       this._cityHistory(d.settlementId, {

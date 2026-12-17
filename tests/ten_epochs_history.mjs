@@ -321,35 +321,41 @@ console.log('--- Testing 10-Epoch Human History, Scholar Knowledge, Governments/
   assertTrue(allCityEvents >= 1,
     `deterministic city events & civic milestones recorded into city history (${allCityEvents} events)`);
 
-  // Promote c1 into Town/City tier and verify SETTLEMENT_TIER_UP lands in c1.history
-  while (c1.agentIds.size < 22 && sim.agents.length < sim.maxAgents) {
-    const a = sim.spawnAgent(c1.center.x, c1.center.y);
+  const liveAfter = Array.from(sim.settlementSystem.settlements.values())
+    .filter((s) => s && !s.ruined)
+    .sort((a, b) => a.id - b.id);
+  const [m1, m2] = liveAfter;
+  assertTrue(Boolean(m1 && m2), 'at least two active settlements remain for tier-up and union test');
+
+  // Promote m1 into Town/City tier and verify SETTLEMENT_TIER_UP lands in m1.history
+  while (m1.agentIds.size < 22 && sim.agents.length < sim.maxAgents) {
+    const a = sim.spawnAgent(m1.center.x, m1.center.y);
     a.age = 24;
     a.lifeStage = 'adult';
     a.pioneer = false;
-    a.settlementId = c1.id;
-    c1.agentIds.add(a.id);
-    sim.settlementSystem.agentSettlementMap.set(a.id, c1.id);
+    a.settlementId = m1.id;
+    m1.agentIds.add(a.id);
+    sim.settlementSystem.agentSettlementMap.set(a.id, m1.id);
   }
   sim.settlementSystem.updateSettlements([], sim.agents);
-  assertTrue(c1.history.some((h) => /Elevated to (Town|City|Metropolis)/i.test(h.title)),
-    `tier growth milestone logged inside ${c1.name}'s city history (${c1.tier})`);
+  assertTrue(m1.history.some((h) => /Elevated to (Town|City|Metropolis)/i.test(h.title)),
+    `tier growth milestone logged inside ${m1.name}'s city history (${m1.tier})`);
 
-  // Merge c2 into c1 and verify c2's archived fallenSettlement entry keeps full history across serialize/deserialize
-  const c2HistoryCountBefore = c2.history.length;
-  sim.settlementSystem.mergeSettlements(c1.id, c2.id, 'Dynastic Civic Union');
-  assertTrue(c1.history.some((h) => h.title.includes(`Grand Civic Union with ${c2.name}`)),
+  // Merge m2 into m1 and verify m2's archived fallenSettlement entry keeps full history across serialize/deserialize
+  const m2HistoryCountBefore = m2.history.length;
+  sim.settlementSystem.mergeSettlements(m1.id, m2.id, 'Dynastic Civic Union');
+  assertTrue(m1.history.some((h) => h.title.includes(`Grand Civic Union with ${m2.name}`)),
     'merged primary city records union milestone in history');
-  const archivedC2 = sim.fallenSettlements.find((f) => f.id === c2.id);
-  assertTrue(Boolean(archivedC2 && Array.isArray(archivedC2.history) && archivedC2.history.length > c2HistoryCountBefore),
+  const archivedM2 = sim.fallenSettlements.find((f) => f.id === m2.id);
+  assertTrue(Boolean(archivedM2 && Array.isArray(archivedM2.history) && archivedM2.history.length > m2HistoryCountBefore),
     'absorbed city preserves complete multi-epoch history inside fallenSettlements archive');
 
   const reloaded = Simulation.deserialize(JSON.parse(JSON.stringify(sim.serialize())));
-  const reloadedC1 = reloaded.settlementSystem.settlements.get(c1.id);
-  const reloadedArchivedC2 = reloaded.fallenSettlements.find((f) => f.id === c2.id);
-  assertTrue(Boolean(reloadedC1 && reloadedC1.history.length === c1.history.length),
+  const reloadedM1 = reloaded.settlementSystem.settlements.get(m1.id);
+  const reloadedArchivedM2 = reloaded.fallenSettlements.find((f) => f.id === m2.id);
+  assertTrue(Boolean(reloadedM1 && reloadedM1.history.length === m1.history.length),
     'save/load round-trip preserves living city history timeline');
-  assertTrue(Boolean(reloadedArchivedC2 && reloadedArchivedC2.history.length === archivedC2.history.length),
+  assertTrue(Boolean(reloadedArchivedM2 && reloadedArchivedM2.history.length === archivedM2.history.length),
     'save/load round-trip preserves fallen/merged city history timeline in Imperial Chancellery');
 }
 

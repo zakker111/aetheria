@@ -140,7 +140,12 @@ console.log('--- Testing Phase 3b: Military Equipment, Plunder & Conquest ---');
   const sim = new Simulation(3333, 128, 128, { scenario: 'peaceful' });
   const towns = [...sim.settlementSystem.settlements.values()];
   const t1 = towns[0];
-  const t2 = towns[1];
+  const t2 = towns
+    .filter((t) => t.id !== t1.id)
+    .sort((a, b) =>
+      Math.hypot(a.center.x - t1.center.x, a.center.y - t1.center.y) -
+      Math.hypot(b.center.x - t1.center.x, b.center.y - t1.center.y)
+    )[0];
 
   // Set different beliefs
   t1.culture.beliefId = 'solar_creed';

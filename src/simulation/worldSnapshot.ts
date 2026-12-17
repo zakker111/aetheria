@@ -2,6 +2,8 @@ import {
   ChronicleEntrySummary,
   CrisisSummary,
   DiplomaticLogEntry,
+  DramaHeadlineItem,
+  DramaHeadlineTone,
   InspectedEntityData,
   RelationSummary,
   ResourceSummary,
@@ -41,6 +43,8 @@ export interface WorldHudSnapshot {
   diplomaticHistory: DiplomaticLogEntry[];
   chronicleEntries: ChronicleEntrySummary[];
   activeCrises: CrisisSummary[];
+  dramaHeadlines: DramaHeadlineItem[];
+  activeClashCount: number;
 }
 
 export function buildSettlementSummary(sim: any, s: any): SettlementSummary {
@@ -771,6 +775,36 @@ export function buildWorldHudSnapshot(
   };
   const worldSeed = String(sim.worldConfig?.seedInput || sim.seed || '');
 
+  let activeClashCount = 0;
+  const warbandsMap = sim.warfareSystem?.warbands;
+  if (warbandsMap) {
+    for (const wb of warbandsMap.values()) {
+      if (!wb || !wb.active) continue;
+      if (wb.state === 'engaging' || wb.state === 'clashing' || wb.state === 'sieging' || wb.state === 'breaching') {
+        activeClashCount++;
+      }
+    }
+  }
+  const vessels = sim.navalSystem?.vessels;
+  if (Array.isArray(vessels)) {
+    for (let i = 0; i < vessels.length; i++) {
+      const v = vessels[i];
+      if (v && v.kind === 'warship' && (v.state === 'engaging' || v.state === 'bombarding')) {
+        activeClashCount++;
+      }
+    }
+  }
+  if (activeClashCount === 0 && Array.isArray(sim.warfareSystem?.combatEffects)) {
+    const effs = sim.warfareSystem.combatEffects;
+    for (let i = 0; i < effs.length; i++) {
+      const t = effs[i]?.type;
+      if (t === 'crit_slash' || t === 'blood_hit' || t === 'clash' || t === 'explosion' || t === 'bomb_blast' || t === 'nuke') {
+        activeClashCount = 1;
+        break;
+      }
+    }
+  }
+
   return {
     time,
     season,
@@ -800,5 +834,143 @@ export function buildWorldHudSnapshot(
     diplomaticHistory,
     chronicleEntries: Array.isArray(rawChronicle) ? rawChronicle : [],
     activeCrises: sim.crisisSystem ? sim.crisisSystem.getActiveCrises() : [],
+    dramaHeadlines: buildDramaHeadlines(sim),
+    activeClashCount,
   };
+}
+
+export function buildDramaHeadlines(sim: any): DramaHeadlineItem[] {
+  const entries = sim?.chronicleSystem?.entries;
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const sMap: Map<number, any> | undefined = sim?.settlementSystem?.settlements;
+  const tail = entries.slice(-64);
+  const out: DramaHeadlineItem[] = [];
+
+  for (let i = 0; i < tail.length; i++) {
+    const e = tail[i];
+    if (!e || typeof e.id !== 'number' || !e.text) continue;
+    const kind = String(e.kind || '');
+    const txt = String(e.text);
+
+    let categoryLabel: string | null = null;
+    let tone: DramaHeadlineTone = 'amber';
+    let icon = e.icon || '📜';
+
+    if (kind === 'war') {
+      if (
+        /NUCLEAR|SAM INTERCEPTION|declared war|Succession Crisis|Urban Uprising|VASSAL REBELLION|captured/i.test(txt)
+      ) {
+        categoryLabel = /Succession Crisis/i.test(txt)
+          ? 'Succession Crisis'
+          : /Urban Uprising|VASSAL REBELLION/i.test(txt)
+            ? 'Rebellion'
+            : /SAM INTERCEPTION/i.test(txt)
+              ? 'Air Defense'
+              : 'War Flashpoint';
+        tone = 'crimson';
+        icon = e.icon || '⚔️';
+      }
+    } else if (kind === 'peace') {
+      if (/allies|made peace|crushed/i.test(txt)) {
+        categoryLabel = /allies/i.test(txt) ? 'Grand Alliance' : 'Peace Treaty';
+        tone = 'sky';
+        icon = e.icon || '🕊️';
+      }
+    } else if (kind === 'ruin') {
+      if (/NUCLEAR STRIKE|razed|TOTAL COLLAPSE|abandoned/i.test(txt)) {
+        categoryLabel = /NUCLEAR STRIKE/i.test(txt) ? 'Atomic Strike' : 'Realm Fallen';
+        tone = 'crimson';
+        icon = e.icon || '🏚️';
+      }
+    } else if (kind === 'politics') {
+      if (/COUP|REVOLUTION|VASSAL REBELLION|dramatic upset|Ballot/i.test(txt)) {
+        categoryLabel = /COUP/i.test(txt)
+          ? 'Regime Coup'
+          : /REVOLUTION/i.test(txt)
+            ? 'Revolution'
+            : /VASSAL/i.test(txt)
+              ? 'Vassal Revolt'
+              : 'Historic Ballot';
+        tone = /COUP|REVOLUTION|VASSAL/i.test(txt) ? 'crimson' : 'sky';
+        icon = e.icon || '🦅';
+      }
+    } else if (kind === 'dynasty') {
+      if (/Usurpation|Royal Union|ascended the throne/i.test(txt)) {
+        categoryLabel = /Usurpation/i.test(txt) ? 'Throne Usurped' : 'Royal Dynasty';
+        tone = /Usurpation/i.test(txt) ? 'crimson' : 'amber';
+        icon = e.icon || '👑';
+      }
+    } else if (kind === 'wonder') {
+      if (/monument|wonder|circle|library|spire|colossus|observatory|ziggurat|oracle|completed|stage/i.test(txt)) {
+        categoryLabel = 'Great Wonder';
+        tone = 'amber';
+        icon = e.icon || '🏛️';
+      }
+    } else if (kind === 'plague' || kind === 'famine') {
+      categoryLabel = kind === 'plague' ? 'Plague Outbreak' : 'Famine Crisis';
+      tone = 'crimson';
+      icon = kind === 'plague' ? '☠️' : '🥀';
+    } else if (kind === 'founding') {
+      if (/founded|broke away|pioneers|resettled/i.test(txt)) {
+        categoryLabel = 'New Frontier';
+        tone = 'emerald';
+        icon = e.icon || '🏕️';
+      }
+    } else if (kind === 'figure') {
+      categoryLabel = 'Great Figure';
+      tone = 'amber';
+      icon = e.icon || '⭐';
+    }
+
+    if (!categoryLabel) continue;
+
+    const resolvedSid =
+      e.settlementId ??
+      e.attackerId ??
+      e.defenderId ??
+      (Array.isArray(e.settlementIds) ? e.settlementIds[0] : null) ??
+      null;
+    const settlement = resolvedSid != null ? sMap?.get?.(resolvedSid) : null;
+    const agent = e.agentId != null ? sim._agentById?.(e.agentId) : null;
+    const x =
+      typeof e.x === 'number'
+        ? e.x
+        : typeof e.frontLine?.x === 'number'
+          ? e.frontLine.x
+          : typeof settlement?.center?.x === 'number'
+            ? settlement.center.x
+            : typeof agent?.x === 'number'
+              ? agent.x
+              : null;
+    const y =
+      typeof e.y === 'number'
+        ? e.y
+        : typeof e.frontLine?.y === 'number'
+          ? e.frontLine.y
+          : typeof settlement?.center?.y === 'number'
+            ? settlement.center.y
+            : typeof agent?.y === 'number'
+              ? agent.y
+              : null;
+
+    if (typeof x !== 'number' || typeof y !== 'number') continue;
+
+    out.push({
+      id: e.id,
+      tick: e.tick ?? 0,
+      year: e.year ?? Math.floor((e.tick ?? 0) / 400) + 1,
+      icon,
+      categoryLabel,
+      title: txt,
+      tone,
+      x,
+      y,
+      settlementId: resolvedSid,
+      settlementName: e.settlementName || settlement?.name || null,
+      agentId: e.agentId ?? null,
+    });
+  }
+
+  out.sort((a, b) => a.id - b.id);
+  return out.slice(-8);
 }

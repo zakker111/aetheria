@@ -110,6 +110,7 @@ export class Simulation {
       assignDeterministicSurname(agent, this.seed ?? 0);
     }
     this.agents.push(agent);
+    this._lastAgentsRef = this.agents;
     this.world.entityRegistry.set(agent.id, agent);
     // Perf: keep the id -> array-slot map in sync so _agentById() resolves
     // citizens in O(1) instead of scanning the whole roster per lookup.
@@ -122,14 +123,16 @@ export class Simulation {
 
   // Perf: O(1) agent lookup by id via the slot map maintained by addAgent /
   // compactAgents / removeAgent. Falls back to a one-time linear rebuild if
-  // an external code path ever swapped this.agents wholesale (then self-heals
-  // on the next compaction). Returns null when the id is unknown or the
-  // mapped slot drifted — callers treat that like a failed find().
+  // an external code path ever swapped or mutated this.agents out-of-band.
+  // Returns null in O(1) when the id is dead/unknown and the map is in sync.
   _agentById(id) {
+    if (id == null) return null;
     const idx = this._agentIdMap.get(id);
     if (idx !== undefined) {
       const a = this.agents[idx];
       if (a && a.id === id) return a;
+    } else if (this._lastAgentsRef === this.agents && this._agentIdMap.size === this.agents.length) {
+      return null;
     }
     this._rebuildAgentIdMap();
     const idx2 = this._agentIdMap.get(id);
@@ -139,6 +142,7 @@ export class Simulation {
   }
 
   _rebuildAgentIdMap() {
+    this._lastAgentsRef = this.agents;
     this._agentIdMap.clear();
     for (let i = 0; i < this.agents.length; i++) {
       this._agentIdMap.set(this.agents[i].id, i);
@@ -513,7 +517,7 @@ export class Simulation {
       const cy = margin + this._rng().next() * (this.world.height - margin * 2);
       const tx = Math.floor(cx);
       const ty = Math.floor(cy);
-      if (this.world.isWalkable(tx, ty)) {
+      if (this.world.isBuildableLand(tx, ty) && this.world.countDryNeighbors(tx, ty, 1) >= 6) {
         const terrain = this.world.getTerrain(tx, ty);
         if (terrain && terrain.type !== "water" && terrain.type !== "snow") {
           const farEnough = centers.every(c => Math.hypot(c.x - cx, c.y - cy) > minCenterDist);
@@ -525,7 +529,11 @@ export class Simulation {
     }
     
     if (centers.length === 0) {
-      centers.push({ x: this.world.width / 2, y: this.world.height / 2 });
+      const dryCenter = this.world.findNearestDryLand(this.world.width / 2, this.world.height / 2, 40, { minDryNeighbors: 4 })
+        || this.world.findNearestDryLand(this.world.width / 2, this.world.height / 2, 60);
+      centers.push(dryCenter
+        ? { x: dryCenter.x, y: dryCenter.y }
+        : { x: this.world.width / 2, y: this.world.height / 2 });
     }
     
     // Create initial agents in safe walkable tiles (default 20 for 3 centers; scaled when >3 centers)
@@ -600,23 +608,25 @@ export class Simulation {
       const owner = ownerForCenter(center.x, center.y);
       const sid = owner ? owner.id : null;
       const fid = owner ? owner.factionId : null;
-      const hx = Math.floor(center.x + 2);
-      const hy = Math.floor(center.y + 2);
-      if (this.world.isWalkable(hx, hy)) {
-        const house = new Building(hx, hy, "house", this.idGen, sid, fid);
+      const houseSpot = this.world.isBuildableLand(Math.floor(center.x + 2), Math.floor(center.y + 2))
+        ? { tx: Math.floor(center.x + 2), ty: Math.floor(center.y + 2) }
+        : this.world.findNearestDryLand(center.x + 2, center.y + 2, 5);
+      if (houseSpot && this.world.isBuildableLand(houseSpot.tx, houseSpot.ty)) {
+        const house = new Building(houseSpot.tx, houseSpot.ty, "house", this.idGen, sid, fid);
         house.constructionProgress = 15;
         house.complete = false;
         this.buildings.push(house);
-        this.world.addToSpatialIndex(hx, hy, house);
+        this.world.addToSpatialIndex(houseSpot.tx, houseSpot.ty, house);
       }
-      const fx = Math.floor(center.x - 3);
-      const fy = Math.floor(center.y + 2);
-      if (this.world.isWalkable(fx, fy)) {
-        const farm = new Building(fx, fy, "farm", this.idGen, sid, fid);
+      const farmSpot = this.world.isBuildableLand(Math.floor(center.x - 3), Math.floor(center.y + 2))
+        ? { tx: Math.floor(center.x - 3), ty: Math.floor(center.y + 2) }
+        : this.world.findNearestDryLand(center.x - 3, center.y + 2, 5);
+      if (farmSpot && this.world.isBuildableLand(farmSpot.tx, farmSpot.ty) && (!houseSpot || farmSpot.tx !== houseSpot.tx || farmSpot.ty !== houseSpot.ty)) {
+        const farm = new Building(farmSpot.tx, farmSpot.ty, "farm", this.idGen, sid, fid);
         farm.constructionProgress = 10;
         farm.complete = false;
         this.buildings.push(farm);
-        this.world.addToSpatialIndex(fx, fy, farm);
+        this.world.addToSpatialIndex(farmSpot.tx, farmSpot.ty, farm);
       }
     }
 
@@ -961,10 +971,20 @@ export class Simulation {
       // sees fresh positions. (Chronicle is event-driven — no per-tick update.)
       this.animalSystem.update(this.clock.tick);
 
-      // Periodically rebuild spatial index to correct drift from moving agents
-      // and prune stale entries for dead/removed entities (prevents perception
-      // slowdowns and ghost entities in dense areas).
-      if (this.clock.tick % 100 === 0) {
+      // Periodically reconcile/rebuild spatial index to correct drift from moving agents
+      // and prune stale entries for dead/removed entities. For large populations (>500),
+      // stagger reconciliation into 8 slices on tick%20===11 and full rebuild on tick%400===213
+      // to keep %100 ticks smooth without hitches.
+      if (this.agents.length > 500) {
+        if (this.clock.tick % 20 === 11 && typeof this.world.reconcileSpatialEntitiesSlice === 'function') {
+          const sliceIdx = Math.floor(this.clock.tick / 20) % 8;
+          this.world.reconcileSpatialEntitiesSlice(this.agents, sliceIdx, 8);
+        }
+        if (this.clock.tick % 400 === 213) {
+          this.world.rebuildSpatialIndex(this.agents, this.resources, this.buildings,
+            this.animalSystem?.animals || []);
+        }
+      } else if (this.clock.tick % 100 === 0) {
         this.world.rebuildSpatialIndex(this.agents, this.resources, this.buildings,
           this.animalSystem?.animals || []);
       }

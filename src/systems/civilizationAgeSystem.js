@@ -523,6 +523,18 @@ export class CivilizationAgeSystem {
     return data;
   }
 
+  inheritParentEpoch(colonyId, parentEpochId, { fraction = 0.5 } = {}) {
+    const pEpoch = Math.max(1, Math.min(10, Number(parentEpochId) || 1));
+    const inherited = Math.max(1, Math.min(10, Math.floor(pEpoch * fraction)));
+    if (inherited <= 1) return this.getSettlementAge(colonyId);
+    const data = this.setSettlementAge(colonyId, inherited, inherited >= 8);
+    const ageCfg = getAgeConfigById(inherited);
+    if (ageCfg?.requirements?.knowledge) {
+      data.knowledgePoints = Math.max(data.knowledgePoints || 0, Math.round(ageCfg.requirements.knowledge));
+    }
+    return data;
+  }
+
   getEraCombatDoctrine(settlementId) {
     const data = this.getSettlementAge(settlementId);
     const ageObj = getAgeConfigById(data.ageId);
@@ -1324,7 +1336,7 @@ export class CivilizationAgeSystem {
     const govMult = this.sim?.governanceSystem?.getSettlementModifiers?.(settlementId)?.knowledgeMult || 1.0;
     const focusMult = current.scholarFocus ? 1.35 : 1.0;
     const eraGap = Math.max(0, (dominantAgeId || 1) - (current.ageId || 1));
-    const diffusionMult = eraGap > 0 ? (1 + Math.min(0.85, eraGap * 0.22)) : 1.0;
+    const diffusionMult = eraGap > 0 ? (1 + Math.min(2.2, eraGap * 0.4)) : 1.0;
     const totalMult = wonderMult * govMult * focusMult * diffusionMult;
 
     const total20 = (baseStep + scholarStep + buildingStep) * totalMult;
@@ -1595,14 +1607,14 @@ export class CivilizationAgeSystem {
     let targetY = Math.max(3, Math.min(w.height - 4, cy + 2));
     let found = false;
 
-    for (let r = 2; r <= 14 && !found; r++) {
+    for (let r = 2; r <= 18 && !found; r++) {
       for (let dx = -r; dx <= r && !found; dx++) {
         for (let dy = -r; dy <= r && !found; dy++) {
           if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
           const tx = cx + dx;
           const ty = cy + dy;
           if (tx >= 3 && tx < w.width - 3 && ty >= 3 && ty < w.height - 3 &&
-              w.isWalkable(tx, ty) &&
+              (typeof w.isBuildableLand === 'function' ? w.isBuildableLand(tx, ty) : w.isWalkable(tx, ty)) &&
               !w.getEntitiesAt(tx, ty).some((e) => e.type === 'building') &&
               !this.sim?.fortificationSystem?.getSegmentAt?.(tx, ty)) {
             targetX = tx;
@@ -1612,6 +1624,8 @@ export class CivilizationAgeSystem {
         }
       }
     }
+
+    if (!found) return null;
 
     const b = new Building(targetX, targetY, monumentType, this.sim.idGen, settlement.id, settlement.factionId ?? null);
     b.constructionProgress = 0;

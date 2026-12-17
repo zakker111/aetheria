@@ -1042,7 +1042,10 @@ function executeToolInWorker(tool: string, x: number, y: number) {
       const hasBuilding =
         Array.isArray(sim.buildings) &&
         sim.buildings.some((ex: any) => ex && !ex.isRuined && Math.hypot(ex.x - tx, ex.y - ty) < 1.5);
-      if (sim.world.isWalkable(tx, ty) && !hasWall && !hasBuilding) {
+      const canBuildOnLand = typeof sim.world.isBuildableLand === 'function'
+        ? sim.world.isBuildableLand(tx, ty)
+        : sim.world.isWalkable(tx, ty);
+      if (canBuildOnLand && !hasWall && !hasBuilding) {
         let nearestS: any = null;
         let minSDist = 24.0;
         if (sim.settlementSystem) {

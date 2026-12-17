@@ -21,7 +21,10 @@ export class SettlementSystem {
       'Oakwood', 'Riverside', 'Stonehold', 'Greenfield', 'Hillcrest',
       'Brookhaven', 'Timberland', 'Meadowbrook', 'Fairview', 'Clearwater',
       'Shadowfen', 'Brightdale', 'Ironforge', 'Windmere', 'Thornbury',
-      'Sunreach', 'Highpeak', 'Goldshore', 'Eldergrove', 'Stormwatch'
+      'Sunreach', 'Highpeak', 'Goldshore', 'Eldergrove', 'Stormwatch',
+      'Amberfall', 'Cragspire', 'Silverwood', 'Dawnford', 'Frostvale',
+      'Ashwick', 'Redcliff', 'Moorgate', 'Starhaven', 'Westmarch',
+      'Oakhaven', 'Kingsford'
     ];
 
     this.settlementBanners = [
@@ -55,6 +58,19 @@ export class SettlementSystem {
 
   // Explicitly found a settlement at a given coordinate with founding agents
   foundSettlement(x, y, foundingAgents = [], nameOverride = null) {
+    const world = this.sim?.world;
+    if (!nameOverride && world && typeof world.isBuildableLand === 'function') {
+      const tx = Math.floor(x);
+      const ty = Math.floor(y);
+      if (!world.isBuildableLand(tx, ty)) {
+        const dry = typeof world.findNearestDryLand === 'function'
+          ? world.findNearestDryLand(tx, ty, 20, { minDryNeighbors: 3 }) || world.findNearestDryLand(tx, ty, 24)
+          : null;
+        if (!dry) return null;
+        x = dry.x;
+        y = dry.y;
+      }
+    }
     const id = this.nextSettlementId++;
     const name = nameOverride || this.generateSetName(foundingAgents);
     const banner = this.settlementBanners[(id - 1) % this.settlementBanners.length];
@@ -285,9 +301,14 @@ export class SettlementSystem {
       }
       
       if (matchedSettlement) {
-        // Update center slightly via inertia toward population center
-        matchedSettlement.center.x = matchedSettlement.center.x * 0.9 + centerX * 0.1;
-        matchedSettlement.center.y = matchedSettlement.center.y * 0.9 + centerY * 0.1;
+        // Update center slightly via inertia toward population center — only if destination stays on dry land
+        const nextCx = matchedSettlement.center.x * 0.9 + centerX * 0.1;
+        const nextCy = matchedSettlement.center.y * 0.9 + centerY * 0.1;
+        const world = this.sim?.world;
+        if (!world || typeof world.isBuildableLand !== 'function' || world.isBuildableLand(Math.floor(nextCx), Math.floor(nextCy))) {
+          matchedSettlement.center.x = nextCx;
+          matchedSettlement.center.y = nextCy;
+        }
         for (const a of cluster) {
           // Home-stay rule: an agent who already belongs to some settlement
           // only re-joins THIS one if it's the nearest existing town to their
@@ -309,8 +330,24 @@ export class SettlementSystem {
           matchedSettlement.agentIds.add(a.id);
         }
       } else {
-        // New settlement cluster found far from existing towns
-        const created = this.foundSettlement(centerX, centerY, cluster);
+        // New settlement cluster found far from existing towns: guarantee dry land (never inside a lake)
+        const world = this.sim?.world;
+        let spawnX = centerX;
+        let spawnY = centerY;
+        if (world && typeof world.isBuildableLand === 'function' && !world.isBuildableLand(Math.floor(spawnX), Math.floor(spawnY))) {
+          const dry = typeof world.findNearestDryLand === 'function'
+            ? world.findNearestDryLand(spawnX, spawnY, 12, { minDryNeighbors: 3 }) || world.findNearestDryLand(spawnX, spawnY, 16)
+            : null;
+          if (!dry) continue;
+          spawnX = dry.x;
+          spawnY = dry.y;
+          // Re-check distance to existing settlements after snapping onto dry shoreline
+          const tooClose = Array.from(this.settlements.values()).some(
+            (s) => s && !s.ruined && s.center && Math.hypot(s.center.x - spawnX, s.center.y - spawnY) < 20
+          );
+          if (tooClose) continue;
+        }
+        const created = this.foundSettlement(spawnX, spawnY, cluster);
         if (created && this.sim?.diplomacySystem) {
           for (const other of this.settlements.values()) {
             if (other.id !== created.id && !other.ruined) {
@@ -981,9 +1018,27 @@ export class SettlementSystem {
   // settlement counter) so identical worlds produce identical names without
   // perturbing the shared seeded RNG stream. Pass { rng } to opt into random names.
   generateSetName(foundingAgents = [], opts = {}) {
+    const usedBases = new Set();
+    const usedFull = new Set();
+    for (const s of this.settlements.values()) {
+      if (!s?.name) continue;
+      usedFull.add(s.name);
+      usedBases.add(String(s.name).split(' ')[0]);
+    }
+    if (Array.isArray(this.sim?.fallenSettlements)) {
+      for (const f of this.sim.fallenSettlements) {
+        if (!f?.name) continue;
+        usedFull.add(f.name);
+        usedBases.add(String(f.name).split(' ')[0]);
+      }
+    }
+
+    const availableBases = this.settlementNames.filter((n) => !usedBases.has(n));
+    const pool = availableBases.length > 0 ? availableBases : this.settlementNames;
+
     let idx;
     if (opts.rng) {
-      idx = Math.floor(opts.rng.next() * this.settlementNames.length);
+      idx = Math.floor(opts.rng.next() * pool.length);
     } else {
       const seedStr = (foundingAgents && foundingAgents.length)
         ? foundingAgents.map(a => a.id ?? a).join('-')
@@ -992,17 +1047,18 @@ export class SettlementSystem {
       for (let i = 0; i < seedStr.length; i++) {
         h = ((h << 5) - h + seedStr.charCodeAt(i)) | 0; // djb2-ish hash
       }
-      idx = Math.abs(h) % this.settlementNames.length;
+      idx = Math.abs(h) % pool.length;
     }
-    const baseName = this.settlementNames[idx];
+    const baseName = pool[idx];
     const suffixes = ['', ' Village', ' Town', ' Hold', ' Keep', ' Landing', ' Valley', ' Haven'];
-    let sIdx;
-    if (opts.rng) {
-      sIdx = Math.floor(opts.rng.next() * suffixes.length);
-    } else {
-      sIdx = (idx + this.nextSettlementId) % suffixes.length;
+    const baseSIdx = opts.rng
+      ? Math.floor(opts.rng.next() * suffixes.length)
+      : (idx + this.nextSettlementId) % suffixes.length;
+    for (let step = 0; step < suffixes.length; step++) {
+      const candidate = `${baseName}${suffixes[(baseSIdx + step) % suffixes.length]}`;
+      if (!usedFull.has(candidate)) return candidate;
     }
-    return `${baseName}${suffixes[sIdx]}`;
+    return `${baseName} #${this.nextSettlementId}`;
   }
 
   // Stockpile operations: communal sharing for societies

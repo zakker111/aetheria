@@ -23,21 +23,21 @@ export class EconomySystem {
       farmer: {
         name: 'Farmer',
         description: 'Grows crops',
-        requiredSkills: { farm: 1.5 },
+        requiredSkills: { farm: 1.0 },
         productivity: 1.5,
         wage: 2
       },
       miner: {
         name: 'Miner',
         description: 'Extracts ore from mountains',
-        requiredSkills: { gather: 2.0 },
+        requiredSkills: { gather: 1.0 },
         productivity: 1.2,
         wage: 3
       },
       builder: {
         name: 'Builder',
         description: 'Constructs buildings',
-        requiredSkills: { build: 2.0 },
+        requiredSkills: { build: 1.0 },
         productivity: 1.0,
         wage: 3
       },
@@ -162,8 +162,8 @@ export class EconomySystem {
         // only to that narrow pre-vetted slice of the population, keeping
         // the recruit rate near zero for everyone else.
         if (jobId === 'soldier') score += 2.5; // enlistment incentive (gated pool)
-        else if (jobId === 'craftsman') score += 2.0;
-        else if (jobId === 'trader') score += 1.5;
+        else if (jobId === 'craftsman') score += 0.35;
+        else if (jobId === 'trader') score += 0.5;
         if (score > bestScore) {
           bestScore = score;
           bestJob = jobId;

@@ -235,6 +235,10 @@ export class Agent {
     // so it MUST round-trip through save/load or a resumed run diverges.
     this._lastJobAssignedTick = null;
     this.workplace = null;
+    this._quipId = 0;
+    this._quipUntilTick = 0;
+    this._nextQuipTick = 0;
+    this._quipPriority = 0;
   }
 
   // Skill XP helper (Phase 2): every task type grants XP to its skill on a
@@ -850,7 +854,11 @@ export class Agent {
       politicalRole: this.politicalRole ?? null,
       policyCommission: this.policyCommission ?? null,
       isMonarch: this.isMonarch === true,
-      ambition: this.ambition ? { ...this.ambition } : null
+      ambition: this.ambition ? { ...this.ambition } : null,
+      _quipId: this._quipId || 0,
+      _quipUntilTick: this._quipUntilTick || 0,
+      _nextQuipTick: this._nextQuipTick || 0,
+      _quipPriority: this._quipPriority || 0
     };
   }
 
@@ -1043,6 +1051,10 @@ export class Agent {
     agent.policyCommission = data.policyCommission ?? null;
     if (data.isMonarch !== undefined) agent.isMonarch = data.isMonarch === true;
     agent.ambition = data.ambition ? { ...data.ambition } : null;
+    agent._quipId = data._quipId || 0;
+    agent._quipUntilTick = data._quipUntilTick || 0;
+    agent._nextQuipTick = data._nextQuipTick || 0;
+    agent._quipPriority = data._quipPriority || 0;
     return agent;
   }
 }

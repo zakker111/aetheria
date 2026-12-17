@@ -1428,7 +1428,38 @@ export class PoliticsSystem {
       this._assignCourtLords(s, state, sovereign);
       this._updateVassalState(s, state, tick);
       this._processPlotsAndRegimeShifts(s, state, sovereign, tick);
+      this._autoConveneCouncilIfCrisis(s, state, tick);
     }
+  }
+
+  _autoConveneCouncilIfCrisis(settlement, state, tick) {
+    if (!settlement || settlement.ruined || !state) return null;
+    if ((settlement.population || settlement.agentIds?.size || 0) < 3) return null;
+    const hasActiveDecree = Boolean(state.activeDecree && (state.activeDecree.expiresAtTick || 0) > tick);
+    if (hasActiveDecree) return null;
+    if (tick - (state.lastCouncilTick ?? -120) < 240) return null;
+
+    const govInfo = this.sim?.governanceSystem?.getSettlementGovernance?.(settlement.id, { includeCatalog: false });
+    const unrest = govInfo?.unrest || 0;
+    const pop = Math.max(1, settlement.population || settlement.agentIds?.size || 1);
+    const foodPerCap = ((settlement.stockpile?.food || 0) + (settlement.stockpile?.bread || 0)) / pop;
+    const atWar = (this.sim?.diplomacySystem?.activeWars || []).some(
+      (w) => w.attackerId === settlement.id || w.defenderId === settlement.id
+    );
+    const activeCrises = this.sim?.crisisSystem?.getActiveCrises?.() || [];
+    const underActiveCrisis = activeCrises.some(
+      (c) => !c.resolved && (c.settlementId == null || c.settlementId === settlement.id)
+    );
+    const recentDisaster = tick - (this.sim?.weatherSystem?.lastDisasterTick ?? -999) <= 180;
+
+    let reason = null;
+    if (atWar) reason = "Wartime Emergency Session";
+    else if (foodPerCap < 1.3) reason = "Emergency Famine Relief";
+    else if (unrest >= 32) reason = "Civic Unrest Inquiry";
+    else if (underActiveCrisis || recentDisaster) reason = "Emergency Crisis Council";
+
+    if (!reason) return null;
+    return this.conveneCouncil(settlement.id, reason);
   }
 
   syncSettlement(settlementId) {

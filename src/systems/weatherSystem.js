@@ -31,8 +31,8 @@ export class WeatherSystem {
     this.currentWeather = 'clear';
     this.weatherDuration = 500;
     this.weatherStartTick = 0;
-    this.recentLightning = null; // { x, y, tick, expires }
-    this.recentDisaster = null; // { kind, x, y, radius, tick, expires }
+    this.recentLightning = null; // { x, y, tick, expiresTick }
+    this.recentDisaster = null; // { kind, x, y, radius, tick, expiresTick }
     this.lastDisasterTick = -999;
     this.disastersEnabled = simulation?.worldConfig?.disastersEnabled !== false;
   }
@@ -195,7 +195,7 @@ export class WeatherSystem {
       y: ty,
       radius,
       tick,
-      expires: (typeof Date !== 'undefined' ? Date.now() : 0) + 1800,
+      expiresTick: tick + 24,
     };
 
     let damagedBuildings = 0;
@@ -343,12 +343,12 @@ export class WeatherSystem {
     const world = this.sim.world;
     if (!world) return;
 
+    const tickNow = this.sim.clock?.tick ?? 0;
     this.recentLightning = {
       x,
       y,
-      tick: this.sim.clock.tick,
-      timestamp: Date.now(),
-      expires: Date.now() + 350,
+      tick: tickNow,
+      expiresTick: tickNow + 6,
     };
 
     // Lightning scorches the impact point and ignites flammable biomes
@@ -417,7 +417,16 @@ export class WeatherSystem {
       sys.disastersEnabled = data.disastersEnabled !== undefined
         ? Boolean(data.disastersEnabled)
         : (sim?.worldConfig?.disastersEnabled !== false);
-      sys.recentDisaster = data.recentDisaster ? { ...data.recentDisaster } : null;
+      if (data.recentDisaster) {
+        const rd = { ...data.recentDisaster };
+        if (rd.expiresTick === undefined && typeof rd.tick === 'number') {
+          rd.expiresTick = rd.tick + 24;
+        }
+        delete rd.expires;
+        sys.recentDisaster = rd;
+      } else {
+        sys.recentDisaster = null;
+      }
     }
     return sys;
   }

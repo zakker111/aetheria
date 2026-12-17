@@ -595,7 +595,10 @@ export function updateSettlements(sim) {
             const r = minR + sim._rng().next() * span;
             const bx = Math.floor(settlement.center.x + Math.cos(ang) * r);
             const by = Math.floor(settlement.center.y + Math.sin(ang) * r);
-            if (bx >= 4 && bx < sim.world.width - 4 && by >= 4 && by < sim.world.height - 4 && sim.world.isWalkable(bx, by)) {
+            const canBuild = typeof sim.world.isBuildableLand === "function"
+              ? sim.world.isBuildableLand(bx, by)
+              : sim.world.isWalkable(bx, by);
+            if (bx >= 4 && bx < sim.world.width - 4 && by >= 4 && by < sim.world.height - 4 && canBuild) {
               const occupied = sim._occGrid[by * sim.world.width + bx] === 1 || Boolean(sim.fortificationSystem?.getSegmentAt?.(bx, by));
               if (!occupied) {
                 const building = new Building(bx, by, neededType, sim.idGen, settlement.id, settlement.factionId ?? null);
@@ -721,48 +724,66 @@ export function updateEconomy(sim) {
     const needsFood = new Set();
     const needsHunters = new Set();
     const needsWood = new Set();
+    const needsMiners = new Set();
     const craftsmanSurplus = new Set();
     const builderCountBySettlement = new Map();
     const craftsmanCountBySettlement = new Map();
     const lumberjackCountBySettlement = new Map();
+    const minerCountBySettlement = new Map();
+    const foodCountBySettlement = new Map();
+    const minerQuotaBySettlement = new Map();
+    const foodQuotaBySettlement = new Map();
     const workshopCapBySettlement = new Map();
     for (const [sid, settlement] of sim.settlementSystem.settlements) {
-      let builders = 0, foodWorkers = 0, craftsmen = 0, hunters = 0, lumberjacks = 0;
+      let builders = 0, foodWorkers = 0, craftsmen = 0, hunters = 0, lumberjacks = 0, miners = 0;
       for (const agentId of settlement.agentIds) {
         const a = sim._agentById(agentId);
         if (!a || !a.alive || a.lifeStage === "child") continue;
         if (a.job === "builder") builders++;
         else if (a.job === "craftsman") craftsmen++;
-        else if (a.job === "lumberjack") { lumberjacks++; foodWorkers++; }
+        else if (a.job === "lumberjack") lumberjacks++;
+        else if (a.job === "miner") miners++;
         else if (a.job === "hunter") { hunters++; foodWorkers++; }
-        else if (a.job && a.job !== "unemployed") foodWorkers++;
+        else if (a.job === "farmer" || a.job === "gatherer") foodWorkers++;
       }
       const pop = settlement.agentIds.size;
       const pendingLocal = pendingCountBySettlement.get(sid) || 0;
       const builderQuota = pendingLocal > 0 ? (pop >= 22 ? 3 : (pop >= 10 ? 2 : 1)) : 0;
+      const foodQuota = pop >= 3 ? Math.max(2, Math.floor(pop / 4)) : 1;
       builderCountBySettlement.set(sid, builders);
       craftsmanCountBySettlement.set(sid, craftsmen);
       lumberjackCountBySettlement.set(sid, lumberjacks);
+      minerCountBySettlement.set(sid, miners);
+      foodCountBySettlement.set(sid, foodWorkers);
+      foodQuotaBySettlement.set(sid, foodQuota);
       if (pop >= 2 && pendingLocal > 0 && builders < builderQuota) needsBuilders.add(sid);
-      if (pop >= 3 && foodWorkers <= 1) needsFood.add(sid);
+      if (pop >= 3 && foodWorkers < foodQuota) needsFood.add(sid);
       if (pop >= 5 && hunters === 0) needsHunters.add(sid);
       const woodStock = settlement.stockpile?.wood || 0;
       const lumberQuota = pop >= 12 ? 2 : 1;
       if (pop >= 3 && (woodStock < 16 || lumberjacks < lumberQuota)) needsWood.add(sid);
+      const oreStock = settlement.stockpile?.ore || 0;
+      const minerQuota = pop >= 5
+        ? ((oreStock < 24 || miners === 0) ? (pop >= 16 ? 2 : 1) : 1)
+        : 0;
+      minerQuotaBySettlement.set(sid, minerQuota);
+      if (minerQuota > 0 && miners < minerQuota) needsMiners.add(sid);
       const wsCount = wsCountBySettlement.get(sid) || 0;
-      const wsCap = Math.max(1, wsCount) * 4;
+      const wsCap = Math.min(Math.max(1, wsCount) * 2, Math.max(1, Math.floor(pop / 4)));
       workshopCapBySettlement.set(sid, wsCap);
-      const target = Math.min(wsCap, Math.max(2, Math.floor(pop / 3)));
+      const target = Math.min(wsCap, Math.max(1, Math.floor(pop / 5)));
       if (craftsmen > target) craftsmanSurplus.add(sid);
     }
-    sim._jobDemand = { needsBuilders, needsFood, needsHunters, needsWood, craftsmanSurplus };
+    sim._jobDemand = { needsBuilders, needsFood, needsHunters, needsWood, needsMiners, craftsmanSurplus };
 
     for (const settlement of sim.settlementSystem.settlements.values()) {
       const homeSid = settlement.id;
       const sPop = settlement.agentIds.size;
       const localPending = pendingCountBySettlement.get(homeSid) || 0;
       const builderQuota = localPending > 0 ? (sPop >= 22 ? 3 : (sPop >= 10 ? 2 : 1)) : 0;
-      const wsCap = workshopCapBySettlement.get(homeSid) || 4;
+      const wsCap = workshopCapBySettlement.get(homeSid) || 2;
+      const minerQuota = minerQuotaBySettlement.get(homeSid) || 0;
+      const foodQuota = foodQuotaBySettlement.get(homeSid) || 2;
       for (const agentId of settlement.agentIds) {
         const agent = sim._agentById(agentId);
         if (agent && agent.alive && agent.lifeStage !== "child") {
@@ -789,6 +810,8 @@ export function updateEconomy(sim) {
             const curCraftsmen = craftsmanCountBySettlement.get(homeSid) || 0;
             const curScholars = scholarCountBySettlement.get(homeSid) || 0;
             const curLumberjacks = lumberjackCountBySettlement.get(homeSid) || 0;
+            const curMiners = minerCountBySettlement.get(homeSid) || 0;
+            const curFood = foodCountBySettlement.get(homeSid) || 0;
             const intCount = intellectualCountBySettlement.get(homeSid) || 0;
             const ageState = sim.civilizationAgeSystem?.getSettlementAge?.(homeSid);
             const scholarFocusOn = Boolean(ageState?.scholarFocus);
@@ -800,9 +823,14 @@ export function updateEconomy(sim) {
               jobPool = ["soldier"];
             } else if (localPending > 0 && curBuilders < builderQuota) {
               jobPool = ["builder"];
+            } else if (needsFood.has(homeSid) && curFood < foodQuota) {
+              jobPool = ["farmer", "gatherer", "hunter"];
             } else if (curScholars < scholarQuota && (agent.personality?.curious ?? 0.5) >= 0.45) {
               scholarCountBySettlement.set(homeSid, curScholars + 1);
               jobPool = ["scholar"];
+            } else if (needsMiners.has(homeSid) && curMiners < minerQuota) {
+              minerCountBySettlement.set(homeSid, curMiners + 1);
+              jobPool = ["miner"];
             } else if (needsWood.has(homeSid) && curLumberjacks < (sPop >= 12 ? 2 : 1)) {
               lumberjackCountBySettlement.set(homeSid, curLumberjacks + 1);
               jobPool = ["lumberjack"];
@@ -818,6 +846,12 @@ export function updateEconomy(sim) {
               builderCountBySettlement.set(homeSid, curBuilders + 1);
             } else if (agent.job === "craftsman") {
               craftsmanCountBySettlement.set(homeSid, curCraftsmen + 1);
+            } else if (agent.job === "miner") {
+              minerCountBySettlement.set(homeSid, curMiners + 1);
+              if ((minerCountBySettlement.get(homeSid) || 0) >= minerQuota) needsMiners.delete(homeSid);
+            } else if (agent.job === "farmer" || agent.job === "gatherer" || agent.job === "hunter") {
+              foodCountBySettlement.set(homeSid, curFood + 1);
+              if ((foodCountBySettlement.get(homeSid) || 0) >= foodQuota) needsFood.delete(homeSid);
             }
             if (agent.job && agent.job !== "unemployed") {
               sim._jobChangeCount.set(agent.id, Math.max(0, attempts - 1));
@@ -833,19 +867,48 @@ export function updateEconomy(sim) {
                      agent.currentAction?.type !== "build" &&
                      (sim.clock.tick - (agent._jobAssignedTick || 0)) >= 40) {
             // Pivot idle builders when settlement has no pending construction
-            const pivotPool = ["lumberjack", "farmer", "gatherer", "miner"];
+            const curFoodHere = foodCountBySettlement.get(homeSid) || 0;
+            const pivotPool = needsFood.has(homeSid) || curFoodHere < foodQuota
+              ? ["farmer", "gatherer", "hunter"]
+              : (needsMiners.has(homeSid) ? ["miner"] : ["farmer", "gatherer", "lumberjack", "miner"]);
             sim.economySystem.assignJob(agent, pivotPool);
+            if (agent.job === "miner") {
+              minerCountBySettlement.set(homeSid, (minerCountBySettlement.get(homeSid) || 0) + 1);
+              if ((minerCountBySettlement.get(homeSid) || 0) >= minerQuota) needsMiners.delete(homeSid);
+            } else if (agent.job === "farmer" || agent.job === "gatherer" || agent.job === "hunter") {
+              foodCountBySettlement.set(homeSid, curFoodHere + 1);
+              if (curFoodHere + 1 >= foodQuota) needsFood.delete(homeSid);
+            }
             builderCountBySettlement.set(homeSid, Math.max(0, (builderCountBySettlement.get(homeSid) || 1) - 1));
             agent._jobAssignedTick = sim.clock.tick;
             agent._lastJobAssignedTick = sim.clock.tick;
           } else if (agent.lifeStage === "adult" && sim.clock.tick % 40 === 0 &&
-                     agent.personality.curious > 0.4) {
+                     (agent.personality.curious > 0.4 ||
+                      (agent.job === "craftsman" && craftsmanSurplus.has(homeSid)) ||
+                      (needsFood.has(homeSid) && agent.job === "lumberjack"))) {
             const jobSid = jobSettlementId(agent);
             const sameSite = jobSid == null || jobSid === homeSid;
             if (sameSite) {
+              const curLumber = lumberjackCountBySettlement.get(homeSid) || 0;
+              const lumberQuotaHere = sPop >= 12 ? 2 : 1;
+              const lumberSurplus = curLumber > lumberQuotaHere;
+              const releaseCraftsman = () => {
+                if (agent.job === "craftsman") {
+                  if (agent.workplace && sim.craftingSystem?.workshops?.has(agent.workplace)) {
+                    sim.craftingSystem.removeWorker(agent.workplace, agent.id);
+                  }
+                  agent.workplace = null;
+                  const nextCraft = Math.max(0, (craftsmanCountBySettlement.get(homeSid) || 1) - 1);
+                  craftsmanCountBySettlement.set(homeSid, nextCraft);
+                  if (nextCraft <= Math.min(wsCap, Math.max(1, Math.floor(sPop / 5)))) {
+                    craftsmanSurplus.delete(homeSid);
+                  }
+                }
+              };
               if (needsBuilders.has(homeSid) && localPending > 0 && agent.job !== "builder" &&
                   agent.job !== "soldier" && !agent.militaryDuty &&
                   (agent.skills.build >= 1.0 || agent.job !== "craftsman" || craftsmanSurplus.has(homeSid))) {
+                releaseCraftsman();
                 sim.economySystem.assignJob(agent, ["builder"]);
                 builderCountBySettlement.set(homeSid, (builderCountBySettlement.get(homeSid) || 0) + 1);
                 if ((builderCountBySettlement.get(homeSid) || 0) >= builderQuota) {
@@ -854,25 +917,51 @@ export function updateEconomy(sim) {
                 agent._jobAssignedTick = sim.clock.tick;
                 agent._lastJobAssignedTick = sim.clock.tick;
                 sim._jobChangeCount.set(agent.id, (sim._jobChangeCount.get(agent.id) || 0) + 1);
+              } else if (needsMiners.has(homeSid) && agent.job !== "miner" && agent.job !== "builder" &&
+                         agent.job !== "soldier" && !agent.militaryDuty &&
+                         (agent.job !== "craftsman" || craftsmanSurplus.has(homeSid))) {
+                releaseCraftsman();
+                sim.economySystem.assignJob(agent, ["miner"]);
+                minerCountBySettlement.set(homeSid, (minerCountBySettlement.get(homeSid) || 0) + 1);
+                if ((minerCountBySettlement.get(homeSid) || 0) >= minerQuota) {
+                  needsMiners.delete(homeSid);
+                }
+                agent._jobAssignedTick = sim.clock.tick;
+                agent._lastJobAssignedTick = sim.clock.tick;
+                sim._jobChangeCount.set(agent.id, (sim._jobChangeCount.get(agent.id) || 0) + 1);
+              } else if ((needsFood.has(homeSid) || (agent.job === "craftsman" && craftsmanSurplus.has(homeSid))) &&
+                         agent.job !== "farmer" && agent.job !== "gatherer" &&
+                         agent.job !== "hunter" && agent.job !== "miner" &&
+                         agent.job !== "soldier" && agent.job !== "builder" &&
+                         (agent.job !== "lumberjack" || lumberSurplus) &&
+                         (agent.job !== "craftsman" || craftsmanSurplus.has(homeSid))) {
+                if (agent.job === "lumberjack") {
+                  lumberjackCountBySettlement.set(homeSid, Math.max(0, curLumber - 1));
+                }
+                releaseCraftsman();
+                sim.economySystem.assignJob(agent, ["farmer", "hunter", "gatherer"]);
+                const nextFood = (foodCountBySettlement.get(homeSid) || 0) + 1;
+                foodCountBySettlement.set(homeSid, nextFood);
+                if (nextFood >= foodQuota) needsFood.delete(homeSid);
+                agent._jobAssignedTick = sim.clock.tick;
+                agent._lastJobAssignedTick = sim.clock.tick;
+                sim._jobChangeCount.set(agent.id, (sim._jobChangeCount.get(agent.id) || 0) + 1);
               } else if (needsHunters.has(homeSid) && agent.job !== "hunter" && agent.job !== "craftsman" &&
-                         agent.job !== "builder" && agent.job !== "soldier" &&
+                         agent.job !== "builder" && agent.job !== "soldier" && agent.job !== "miner" &&
                          (sim.animalSystem?.animals?.length || 0) >= 6) {
                 needsHunters.delete(homeSid);
                 sim.economySystem.assignJob(agent, ["hunter"]);
                 agent._jobAssignedTick = sim.clock.tick;
                 agent._lastJobAssignedTick = sim.clock.tick;
                 sim._jobChangeCount.set(agent.id, (sim._jobChangeCount.get(agent.id) || 0) + 1);
-              } else if (needsWood.has(homeSid) && agent.job !== "lumberjack" && agent.job !== "builder" &&
-                         agent.job !== "soldier" && (agent.job !== "craftsman" || craftsmanSurplus.has(homeSid))) {
+              } else if (needsWood.has(homeSid) && curLumber < lumberQuotaHere &&
+                         agent.job !== "lumberjack" && agent.job !== "builder" &&
+                         agent.job !== "soldier" && agent.job !== "miner" &&
+                         (agent.job !== "craftsman" || craftsmanSurplus.has(homeSid))) {
+                releaseCraftsman();
                 needsWood.delete(homeSid);
                 sim.economySystem.assignJob(agent, ["lumberjack"]);
-                agent._jobAssignedTick = sim.clock.tick;
-                agent._lastJobAssignedTick = sim.clock.tick;
-                sim._jobChangeCount.set(agent.id, (sim._jobChangeCount.get(agent.id) || 0) + 1);
-              } else if (needsFood.has(homeSid) && agent.job !== "farmer" && agent.job !== "gatherer" &&
-                         agent.job !== "lumberjack" && agent.job !== "hunter" &&
-                         agent.job !== "craftsman") {
-                sim.economySystem.assignJob(agent, ["farmer", "hunter", "gatherer", "lumberjack"]);
+                lumberjackCountBySettlement.set(homeSid, curLumber + 1);
                 agent._jobAssignedTick = sim.clock.tick;
                 agent._lastJobAssignedTick = sim.clock.tick;
                 sim._jobChangeCount.set(agent.id, (sim._jobChangeCount.get(agent.id) || 0) + 1);
@@ -969,9 +1058,12 @@ export function updateCareerChanges(sim) {
     let pool = EconomySystem.CAREER_ALTERNATIVES.filter((j) => j !== rec.job);
     if (rec.job === "craftsman") {
       if (!demand.craftsmanSurplus.has(homeSid)) continue;
-      if (demand.needsFood.has(homeSid)) pool = ["farmer", "gatherer", "lumberjack"];
+      if (demand.needsMiners?.has(homeSid)) pool = ["miner"];
+      else if (demand.needsFood.has(homeSid)) pool = ["farmer", "gatherer", "lumberjack"];
       const enlistOffer = soldierEnlistOffer(sim, agent, homeSid);
       if (enlistOffer) pool = ["soldier"];
+    } else if (rec.job === "miner") {
+      if (demand.needsMiners?.has(homeSid)) continue;
     } else if (rec.job === "builder") {
       if (demand.needsBuilders.has(homeSid)) continue;
     } else if (rec.job === "farmer" || rec.job === "gatherer") {
@@ -1044,6 +1136,19 @@ export function updatePioneers(sim) {
         let cx = 0, cy = 0;
         for (const b of band) { cx += b.x; cy += b.y; }
         cx /= band.length; cy /= band.length;
+        if (typeof sim.world.isBuildableLand === "function" && !sim.world.isBuildableLand(cx, cy)) {
+          const dry = sim.world.findNearestDryLand(cx, cy, 12, { minDryNeighbors: 3 })
+            || sim.world.findNearestDryLand(cx, cy, 16);
+          if (!dry) continue;
+          cx = dry.x;
+          cy = dry.y;
+          for (const b of band) {
+            if (!sim.world.isBuildableLand(b.x, b.y)) {
+              b.x = dry.x;
+              b.y = dry.y;
+            }
+          }
+        }
         const settlement = ssys.foundSettlement(cx, cy, band);
         for (const b of band) {
           b.pioneer = false;
@@ -1052,6 +1157,17 @@ export function updatePioneers(sim) {
           }
         }
         if (settlement) {
+          if (sim.civilizationAgeSystem?.inheritParentEpoch) {
+            let maxNearEpoch = 1;
+            for (const other of ssys.settlements.values()) {
+              if (!other || other.ruined || other.id === settlement.id) continue;
+              const oe = sim.civilizationAgeSystem.getSettlementAge?.(other.id)?.ageId || 1;
+              if (oe > maxNearEpoch) maxNearEpoch = oe;
+            }
+            if (maxNearEpoch > 1) {
+              sim.civilizationAgeSystem.inheritParentEpoch(settlement.id, maxNearEpoch, { fraction: 0.5 });
+            }
+          }
           if (sim.religionSystem) {
             sim.religionSystem.initWorldBeliefs();
           }
@@ -1065,7 +1181,7 @@ export function updatePioneers(sim) {
         }
         sim.eventBus.emit("SETTLEMENT_FOUNDED", {
           id: settlement?.id ?? null, name: settlement?.name ?? "New Camp",
-          x: cx, y: cy, population: band.length, pioneer: true
+          x: settlement?.center?.x ?? cx, y: settlement?.center?.y ?? cy, population: band.length, pioneer: true
         });
       } else {
         const angle = sim._rng().next() * Math.PI * 2;
@@ -1106,7 +1222,9 @@ export function updatePioneers(sim) {
         const cx = Math.floor(origin.center.x + Math.cos(ang) * dist);
         const cy = Math.floor(origin.center.y + Math.sin(ang) * dist);
         if (cx < 10 || cy < 10 || cx >= sim.world.width - 10 || cy >= sim.world.height - 10) continue;
-        if (!sim.world.isWalkable(cx, cy)) continue;
+        if (typeof sim.world.isBuildableLand === "function"
+          ? (!sim.world.isBuildableLand(cx, cy) || sim.world.countDryNeighbors(cx, cy, 1) < 5)
+          : !sim.world.isWalkable(cx, cy)) continue;
         const terr = sim.world.getTerrain(cx, cy);
         if (!terr || terr.type === "water" || terr.type === "snow") continue;
         const farFromAll = [...ssys.settlements.values()].every((s) =>
@@ -1144,6 +1262,10 @@ export function updatePioneers(sim) {
 
       const colony = ssys.foundSettlement(fx, fy, colonists);
       if (colony) {
+        const originEpoch = sim.civilizationAgeSystem?.getSettlementAge?.(origin.id)?.ageId || 1;
+        if (originEpoch > 1) {
+          sim.civilizationAgeSystem?.inheritParentEpoch?.(colony.id, originEpoch, { fraction: 0.5 });
+        }
         for (const col of colonists) {
           if (typeof col.addLifeEvent === "function") {
             const eventMsg = splinterReason === "elder"
@@ -1648,7 +1770,10 @@ export function commissionSettlementBuilding(sim, settlementId, buildingType, { 
       const bx = Math.floor(settlement.center.x + Math.cos(ang) * r);
       const by = Math.floor(settlement.center.y + Math.sin(ang) * r);
       if (bx < 4 || by < 4 || bx >= W - 4 || by >= H - 4) continue;
-      if (!sim.world.isWalkable(bx, by)) continue;
+      const canBuild = typeof sim.world.isBuildableLand === "function"
+        ? sim.world.isBuildableLand(bx, by)
+        : sim.world.isWalkable(bx, by);
+      if (!canBuild) continue;
       if (sim.fortificationSystem?.getSegmentAt?.(bx, by)) continue;
       const nearBld = sim.buildings.some((b) => b && !b.isRuined && Math.hypot(b.x - bx, b.y - by) < 1.6);
       if (nearBld) continue;

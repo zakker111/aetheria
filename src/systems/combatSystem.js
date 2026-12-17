@@ -6,6 +6,7 @@
 
 import { ENTITY_TYPES } from '../core/constants.js';
 import { distance } from '../utils/math.js';
+import { applyCombatKnockback, encodeStrikeDir, triggerAgentQuip } from '../core/combatQuips.js';
 
 export class CombatSystem {
     constructor(worldState) {
@@ -28,7 +29,9 @@ export class CombatSystem {
                 attackSpeed: 36, // Responsive combat cadence
                 targetId: null,
                 isAttacking: false,
-                attackFlashTicks: 0
+                attackFlashTicks: 0,
+                recoilTicks: 0,
+                strikeDir: 0
             };
         }
     }
@@ -62,8 +65,68 @@ export class CombatSystem {
         }
 
         // Visual feedback hook (called by renderer)
-        if (target.visuals) {
-            target.visuals.flashRed = 5; // Flash red for 5 frames
+        if (!target.visuals) target.visuals = { flashRed: 0 };
+        target.visuals.flashRed = 6;
+        target.combat.recoilTicks = 8;
+
+        const effects = this.worldState?.simulation?.warfareSystem?.combatEffects;
+        const isHeavyHit = actualDamage >= 16;
+        if (attacker && attacker.combat) {
+            attacker.combat.attackFlashTicks = 9;
+            attacker.combat.isAttacking = true;
+            attacker.combat.strikeDir = encodeStrikeDir((target.x ?? 0) - (attacker.x ?? 0), (target.y ?? 0) - (attacker.y ?? 0));
+        }
+
+        if (Array.isArray(effects) && effects.length < 96) {
+            const ax = attacker?.x ?? target.x;
+            const ay = attacker?.y ?? target.y;
+            effects.push({
+                x: target.x,
+                y: target.y,
+                fromX: ax,
+                fromY: ay,
+                toX: target.x,
+                toY: target.y,
+                type: isHeavyHit ? 'crit_slash' : 'blood_hit',
+                duration: isHeavyHit ? 16 : 14
+            });
+            if (isHeavyHit && effects.length < 96) {
+                effects.push({
+                    x: target.x,
+                    y: target.y,
+                    fromX: ax,
+                    fromY: ay,
+                    toX: target.x,
+                    toY: target.y,
+                    type: 'blood_hit',
+                    duration: 15
+                });
+            }
+        }
+
+        const fatal = target.combat.health <= 0;
+        const knockDist = fatal ? 0.8 : (isHeavyHit ? 0.55 : 0);
+        if (knockDist > 0 && attacker && target.type === 'agent') {
+            const moved = applyCombatKnockback(this.worldState?.simulation, attacker, target, knockDist);
+            if (moved > 0.14 && Array.isArray(effects) && effects.length < 96) {
+                effects.push({
+                    x: target.x,
+                    y: target.y,
+                    fromX: attacker.x,
+                    fromY: attacker.y,
+                    toX: target.x,
+                    toY: target.y,
+                    type: 'knockback_dust',
+                    duration: 12
+                });
+            }
+        }
+
+        if (attacker && attacker.type === 'agent' && !fatal) {
+            triggerAgentQuip(attacker, isHeavyHit ? 'crit' : 'charge', tick, actualDamage);
+        }
+        if (!fatal && target.type === 'agent' && target.combat.health < 35) {
+            triggerAgentQuip(target, 'panic', tick, actualDamage);
         }
 
         this.worldState.events?.trigger?.('entity_damaged', {
@@ -72,7 +135,7 @@ export class CombatSystem {
             damage: actualDamage
         });
 
-        if (target.combat.health <= 0) {
+        if (fatal) {
             this.handleDeath(target, attacker);
             return true; // Target died
         }
@@ -89,6 +152,19 @@ export class CombatSystem {
         entity.deathCause = 'combat';
 
         const tick = this.worldState?.simulation?.clock?.tick ?? 0;
+        const effects = this.worldState?.simulation?.warfareSystem?.combatEffects;
+        if (Array.isArray(effects) && effects.length < 96) {
+            effects.push({
+                x: entity.x,
+                y: entity.y,
+                fromX: killer?.x ?? entity.x,
+                fromY: killer?.y ?? entity.y,
+                toX: entity.x,
+                toY: entity.y,
+                type: 'casualty_splatter',
+                duration: 24
+            });
+        }
         if (typeof entity.addLifeEvent === 'function') {
             entity.addLifeEvent('DEATH', `Fell in combat against ${killer?.name || 'an enemy'}`, tick, '💀', true);
         }
@@ -98,6 +174,7 @@ export class CombatSystem {
             killer.kills = (killer.kills || 0) + 1;
             killer.battlesFought = (killer.battlesFought || 0) + 1;
             entity.battlesFought = (entity.battlesFought || 0) + 1;
+            triggerAgentQuip(killer, 'victory', tick, entity.id || 0);
 
             if (!killer.epithet) {
                 if (killer.kills >= 4) {
@@ -213,6 +290,7 @@ export class CombatSystem {
 
             // Reduce cooldowns
             if (combat.attackCooldown > 0) combat.attackCooldown--;
+            if (combat.recoilTicks > 0) combat.recoilTicks--;
             if (combat.attackFlashTicks > 0) {
                 combat.attackFlashTicks--;
                 if (combat.attackFlashTicks === 0) combat.isAttacking = false;

@@ -200,6 +200,25 @@ export interface ChronicleEntrySummary {
   victimId?: number;
   builderId?: number;
   buildingId?: number;
+  settlementId?: number;
+  settlementName?: string;
+}
+
+export type DramaHeadlineTone = 'crimson' | 'amber' | 'sky' | 'emerald';
+
+export interface DramaHeadlineItem {
+  id: number;
+  tick: number;
+  year: number;
+  icon: string;
+  categoryLabel: string;
+  title: string;
+  tone: DramaHeadlineTone;
+  x?: number | null;
+  y?: number | null;
+  settlementId?: number | null;
+  settlementName?: string | null;
+  agentId?: number | null;
 }
 
 export interface FortificationSummary {

@@ -5,6 +5,7 @@
  */
 
 import { Agent } from "../simulation/agent.js";
+import { applyCombatKnockback, encodeStrikeDir, triggerAgentQuip } from "../core/combatQuips.js";
 
 export class WarfareSystem {
   constructor(simulation) {
@@ -18,6 +19,22 @@ export class WarfareSystem {
     this._milStrCache = new Map();
     this._milDirtySeq = 0;
     this._hasExternalRaid = false;
+  }
+
+  _pushCombatEffect(eff, cap = 96) {
+    if (!eff) return;
+    if (this.combatEffects.length >= cap) {
+      // Trim oldest low-priority dust/blood/clash effect before dropping new impacts
+      for (let i = 0; i < this.combatEffects.length; i++) {
+        const t = this.combatEffects[i]?.type;
+        if (t === "blood_hit" || t === "knockback_dust" || t === "clash" || t === "arrow") {
+          this.combatEffects.splice(i, 1);
+          break;
+        }
+      }
+      if (this.combatEffects.length >= cap) return;
+    }
+    this.combatEffects.push(eff);
   }
 
   _invalidateMilCache() {
@@ -1555,7 +1572,8 @@ export class WarfareSystem {
 
     const now = tick ?? (this.sim.clock?.tick ?? 0);
     const cap = this.sim.maxAgents ?? 420;
-    if ((this.sim.agents?.length || 0) >= cap + 10) return null;
+    const headRoom = cap - (this.sim.agents?.length || 0);
+    if (headRoom <= 0) return null;
 
     const W = world.width || 160;
     const H = world.height || 160;
@@ -1597,7 +1615,9 @@ export class WarfareSystem {
 
     const rawEra = this.sim.civilizationAgeSystem?.getSettlementAge?.(target.id)?.ageId || 1;
     const eraId = Math.min(8, Math.max(1, rawEra));
-    const raidSize = 3 + ((Math.floor(now / 280) + target.id) % 3);
+    const rawRaidSize = 3 + ((Math.floor(now / 280) + target.id) % 3);
+    const raidSize = Math.min(headRoom, rawRaidSize);
+    if (raidSize <= 0) return null;
 
     const warbandId = this.nextWarbandId++;
     const raidSid = -(1000 + warbandId);
@@ -2549,17 +2569,31 @@ export class WarfareSystem {
     const rawBlock = defender.combat?.blockChance ?? (hasShield ? 0.25 : 0.0);
     const blockChance = isGunfire ? rawBlock * 0.25 : (wType === "pike" && defIsMounted ? rawBlock * 0.5 : rawBlock);
     const blocked = hasShield && (this.sim.world.rng.next() < blockChance);
+    const tickNow = this.sim.clock?.tick ?? 0;
+
+    // Attacker strike lunge + direction telemetry (deterministic, packed into worker frame)
+    attacker.combat.isAttacking = true;
+    attacker.combat.attackFlashTicks = 10;
+    attacker.combat.strikeDir = encodeStrikeDir((defender.x ?? 0) - (attacker.x ?? 0), (defender.y ?? 0) - (attacker.y ?? 0));
+
+    if (!defender.visuals) defender.visuals = { flashRed: 0 };
+    defender.visuals.flashRed = blocked ? 2 : (isCrit ? 7 : 5);
+    defender.combat.recoilTicks = blocked ? 4 : (isCrit ? 10 : 7);
+
     if (blocked) {
       finalDmg = Math.max(2, Math.round(finalDmg * 0.5));
-      this.combatEffects.push({
+      this._pushCombatEffect({
         x: (attacker.x + defender.x) / 2,
         y: (attacker.y + defender.y) / 2,
+        fromX: attacker.x,
+        fromY: attacker.y,
+        toX: defender.x,
+        toY: defender.y,
         type: "shield_block",
         duration: 15
       });
+      triggerAgentQuip(defender, "blocked", tickNow, attacker.id || 0);
     }
-
-    const tickNow = this.sim.clock?.tick ?? 0;
 
     // Apply damage cleanly and suppress passive regen while in active battle
     defender.health = Math.max(0, (defender.health ?? 100) - finalDmg);
@@ -2579,7 +2613,7 @@ export class WarfareSystem {
     else if (wType === "bow" || wType === "crossbow" || wType === "sling") fxType = "arrow";
 
     if (!blocked) {
-      this.combatEffects.push({
+      this._pushCombatEffect({
         x: (attacker.x + defender.x) / 2,
         y: (attacker.y + defender.y) / 2,
         fromX: attacker.x,
@@ -2589,6 +2623,66 @@ export class WarfareSystem {
         type: fxType,
         duration: (wType === "catapult" || wType === "trebuchet") ? 20 : (wType === "plane" || wType === "orbital_striker") ? 18 : 15
       });
+
+      // Directional blood splatter + dramatic critical slash sparks on non-blocked hits
+      this._pushCombatEffect({
+        x: defender.x,
+        y: defender.y,
+        fromX: attacker.x,
+        fromY: attacker.y,
+        toX: defender.x,
+        toY: defender.y,
+        type: "blood_hit",
+        duration: isCrit ? 17 : 14
+      });
+
+      if (isCrit) {
+        this._pushCombatEffect({
+          x: defender.x,
+          y: defender.y,
+          fromX: attacker.x,
+          fromY: attacker.y,
+          toX: defender.x,
+          toY: defender.y,
+          type: "crit_slash",
+          duration: 16
+        });
+      }
+
+      // Dry-land knockback on crits, heavy weapons, or lethal blows (never knocks into lakes/water)
+      const isHeavyWeapon =
+        wType === "knight" || wType === "cavalry" || wType === "axe" || wType === "pike" ||
+        wType === "catapult" || wType === "trebuchet" || wType === "tank" || wType === "cannon" || wType === "artillery";
+      const isLethalHit = defender.needs.health <= 0;
+      const knockDist = isLethalHit ? 0.9 : (isCrit ? 0.8 : (isHeavyWeapon ? 0.55 : 0));
+      if (knockDist > 0) {
+        const moved = applyCombatKnockback(this.sim, attacker, defender, knockDist);
+        if (moved > 0.12) {
+          this._pushCombatEffect({
+            x: defender.x,
+            y: defender.y,
+            fromX: attacker.x,
+            fromY: attacker.y,
+            toX: defender.x,
+            toY: defender.y,
+            type: "knockback_dust",
+            duration: 12
+          });
+        }
+      }
+
+      // Witty speech bubbles (deterministic, rate-limited per agent)
+      if (isCrit) {
+        triggerAgentQuip(attacker, "crit", tickNow, defender.id || 0);
+      } else if (isGunfire || wType === "exo_trooper" || wType === "drone") {
+        triggerAgentQuip(attacker, "modern", tickNow, defender.id || 0);
+      } else {
+        triggerAgentQuip(attacker, "charge", tickNow, defender.id || 0);
+      }
+
+      if (defender.needs.health > 0 && defender.needs.health < 35) {
+        triggerAgentQuip(defender, "panic", tickNow, attacker.id || 0);
+      }
     }
 
     // Artillery / Cannon / Catapult / Tank / Air Bomb AOE splash damage & blast craters
@@ -2820,7 +2914,22 @@ export class WarfareSystem {
       });
     }
 
-    this.combatEffects.push({
+    if (attacker) {
+      triggerAgentQuip(attacker, "victory", tickNow, defender.id || 0);
+    }
+
+    this._pushCombatEffect({
+      x: defender.x,
+      y: defender.y,
+      fromX: attacker?.x ?? defender.x,
+      fromY: attacker?.y ?? defender.y,
+      toX: defender.x,
+      toY: defender.y,
+      type: "casualty_splatter",
+      duration: 24
+    });
+
+    this._pushCombatEffect({
       x: defender.x,
       y: defender.y,
       type: "casualty",

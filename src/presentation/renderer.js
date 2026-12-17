@@ -42,6 +42,8 @@ import {
   renderWarbandMarkers,
   renderSkullMonuments,
   renderCombatEffects,
+  renderBattleClashBeacons,
+  renderCombatSpeechBubbles,
   renderClouds,
   renderWeather,
   renderDayNightLighting,
@@ -144,6 +146,10 @@ export class CanvasRenderer {
     } catch {
       this._shakeEnabled = true;
     }
+    this._reducedMotion = Boolean(
+      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+    );
+    this._lastBattleShakeTick = -1;
     this._lastHoverHitAt = 0;
 
     this.setupInput();
@@ -1812,6 +1818,8 @@ export class CanvasRenderer {
     renderSkullMonuments(this, minX, maxX, minY, maxY);
     renderWarbandMarkers(this);
     renderCombatEffects(this);
+    renderBattleClashBeacons(this);
+    renderCombatSpeechBubbles(this);
     renderKingdomActionBadges(this);
   }
 
@@ -1819,46 +1827,74 @@ export class CanvasRenderer {
     const sim = this.simulation;
     if (!sim) return null;
     const targets = [];
+    const pushDedup = (x, y, label, priority) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        if ((t.x - x) * (t.x - x) + (t.y - y) * (t.y - y) < 49) {
+          if (priority > t.priority) {
+            t.x = x;
+            t.y = y;
+            t.label = label;
+            t.priority = priority;
+          }
+          return;
+        }
+      }
+      targets.push({ x, y, label, priority });
+    };
+
     const warbands = sim.warfareSystem?.warbands ? [...sim.warfareSystem.warbands.values()] : [];
     for (const wb of warbands) {
-      if (!wb.active) continue;
-      if (wb.state === "engaging" || wb.state === "sieging" || wb.state === "clashing") {
-        targets.push({ x: wb.x, y: wb.y, label: `${wb.settlementName || "Warband"} (${wb.state})` });
+      if (!wb || !wb.active) continue;
+      if (wb.state === "engaging" || wb.state === "sieging" || wb.state === "clashing" || wb.state === "breaching") {
+        const tx = wb.centroidX ?? wb.x;
+        const ty = wb.centroidY ?? wb.y;
+        const prio = (wb.state === "breaching" || wb.state === "sieging") ? 5 : 4;
+        pushDedup(tx, ty, `${wb.settlementName || "Warband"} (${wb.state})`, prio);
       }
     }
+
+    if (Array.isArray(sim.warfareSystem?.combatEffects)) {
+      for (const eff of sim.warfareSystem.combatEffects) {
+        if (!eff) continue;
+        if (eff.type === "nuke") pushDedup(eff.x, eff.y, "Atomic Blast", 6);
+        else if (eff.type === "bomb_blast") pushDedup(eff.x, eff.y, "Air Bombardment", 5);
+        else if (eff.type === "crit_slash" || eff.type === "blood_hit") pushDedup(eff.x, eff.y, "Active Brawl", 3);
+        else if (eff.type === "explosion") pushDedup(eff.x, eff.y, "Artillery Clash", 3);
+      }
+    }
+
     const vessels = sim.navalSystem?.vessels || [];
     for (let i = 0; i < vessels.length; i++) {
       const v = vessels[i];
       if (v && v.kind === "warship" && (v.state === "engaging" || v.state === "bombarding")) {
-        targets.push({ x: v.x, y: v.y, label: `${v.name || "Warship"} (${v.state})` });
+        pushDedup(v.x, v.y, `${v.name || "Warship"} (${v.state})`, 3);
       }
     }
+
     if (targets.length === 0 && sim.diplomacySystem?.activeWars) {
       for (const w of sim.diplomacySystem.activeWars) {
         if (w.active && w.frontLine) {
-          targets.push({ x: w.frontLine.x, y: w.frontLine.y, label: `${w.attackerName} vs ${w.defenderName}` });
+          pushDedup(w.frontLine.x, w.frontLine.y, `${w.attackerName} vs ${w.defenderName}`, 2);
         }
       }
     }
-    if (targets.length === 0 && sim.warfareSystem?.combatEffects) {
-      for (const eff of sim.warfareSystem.combatEffects) {
-        if (eff.type === "nuke" || eff.type === "explosion") {
-          targets.push({ x: eff.x, y: eff.y, label: eff.type === "nuke" ? "Atomic Blast" : "Artillery Clash" });
-        }
-      }
-    }
+
     if (targets.length === 0 && this.world?.skullMonuments?.length > 0) {
       const mons = this.world.skullMonuments;
       for (let i = mons.length - 1; i >= Math.max(0, mons.length - 6); i--) {
         const m = mons[i];
-        targets.push({ x: m.x, y: m.y, label: m.label || "Battlefield Scar" });
+        pushDedup(m.x, m.y, m.label || "Battlefield Scar", 1);
       }
     }
     if (targets.length === 0) return null;
+
+    targets.sort((a, b) => b.priority - a.priority);
     const idx = this._battleCycleIdx % targets.length;
     this._battleCycleIdx = (this._battleCycleIdx + 1) % targets.length;
     const pt = targets[idx];
-    this.centerOn(pt.x, pt.y, Math.max(this.camera.zoom, 15));
+    this.centerOn(pt.x, pt.y, Math.max(this.camera.zoom, 15.5));
     return pt;
   }
 
