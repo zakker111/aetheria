@@ -168,6 +168,7 @@ export class Simulation {
       startingSettlements: Math.max(2, Math.min(6, Number(rawCfg.startingSettlements ?? 3) || 3)),
       startingEpoch: Math.max(1, Math.min(10, Number(rawCfg.startingEpoch ?? 1) || 1)),
       disastersEnabled: rawCfg.disastersEnabled !== false,
+      maxAgents: Math.max(100, Math.min(4000, Number(rawCfg.maxAgents ?? options.maxAgents ?? 420) || 420)),
     };
     // Step H: Warring scenario is active by default and always on.
     this._scenario = (options.scenario !== undefined && options.scenario !== null) ? options.scenario : 'warring';
@@ -178,7 +179,7 @@ export class Simulation {
     this.world = new WorldState(width, height, seed, { skipTerrain: !!options.skipInit, worldConfig: this.worldConfig });
     
     this.agents = [];
-    this.maxAgents = options.maxAgents ?? 420;
+    this.maxAgents = Math.max(100, Math.min(4000, Number(options.maxAgents ?? rawCfg.maxAgents ?? 420) || 420));
     // Perf: id -> array-slot index for this.agents (kept in sync by addAgent,
     // compactAgents and removeAgent). Backs the O(1) _agentById() lookups that
     // replace the hot-path `agents.find(a => a.id === ...)` linear scans.
@@ -864,8 +865,8 @@ export class Simulation {
           if (absDx <= halfW && absDy <= halfH) {
             return 0;
           }
-          const t2HalfW = zoom < 5.5 ? 28 : 38;
-          const t2HalfH = zoom < 5.5 ? 20 : 28;
+          const t2HalfW = zoom < 5.5 ? 24 : (this.agents.length > 2500 ? 28 : 38);
+          const t2HalfH = zoom < 5.5 ? 18 : (this.agents.length > 2500 ? 21 : 28);
           if (absDx > t2HalfW || absDy > t2HalfH) {
             return 2;
           }
@@ -1207,33 +1208,47 @@ export class Simulation {
     }
     
     const currentTick = this.clock.tick;
+    const totalAgents = this.agents.length;
+    const zoomNow = this.viewportBounds?.zoom ?? 12;
+    const enforceT0Budget = totalAgents > 550;
+    const isColossalPop = totalAgents > 2500;
+    const t0Cap = isColossalPop ? (zoomNow < 9 ? 90 : 135) : (zoomNow < 9 ? 110 : 180);
+    const t1Stride = isColossalPop ? 5 : 3;
     let t0Count = 0, t1Count = 0, t2Count = 0;
     const activeAgentsThisTick = this._activeAgentsBuffer || (this._activeAgentsBuffer = []);
     activeAgentsThisTick.length = 0;
 
     // Pass 1: LOD classification and time-slice scheduling
-    for (let i = 0; i < this.agents.length; i++) {
+    for (let i = 0; i < totalAgents; i++) {
       const agent = this.agents[i];
       if (!agent.alive) continue;
 
-      const tier = this.getAgentLodTier(agent);
+      let tier = this.getAgentLodTier(agent);
+      if (tier === 0 && enforceT0Budget && t0Count >= t0Cap &&
+          agent.id !== this.selectedEntityId && !agent.isMonarch &&
+          !agent.fleeFrom && agent.state !== 'fighting' &&
+          !(agent.militaryDuty && agent.warbandId != null)) {
+        // Deterministically time-slice overflow dense viewport crowds into Tier 1/2
+        tier = (isColossalPop ? (agent.id & 3) !== 0 : (totalAgents > 1800 && (agent.id & 1) === 1)) ? 2 : 1;
+      }
       agent._lodTier = tier;
 
+      const phase = Math.imul(agent.id, 2654435761) >>> 0;
       if (tier === 0) {
         t0Count++;
         agent.updateNeeds(1);
         activeAgentsThisTick.push(agent);
       } else if (tier === 1) {
         t1Count++;
-        // Interleaved 1 in 3 ticks deterministically (modulo agent.id)
-        if ((agent.id + currentTick) % 3 === 0) {
-          agent.updateNeeds(3);
+        // Interleaved 1 in t1Stride ticks deterministically (hash-spread phase prevents batch aliasing)
+        if ((phase + currentTick) % t1Stride === 0) {
+          agent.updateNeeds(t1Stride);
           activeAgentsThisTick.push(agent);
         }
       } else {
         t2Count++;
         // Interleaved 1 in 12 ticks deterministically with simplified macro simulation
-        if ((agent.id + currentTick) % 12 === 0) {
+        if ((phase + currentTick) % 12 === 0) {
           agent.executeMacroTick(this, 12, moved, births);
         }
       }
@@ -1716,7 +1731,7 @@ export class Simulation {
     if (!foundClear) return null;
 
     if (this.agents.length >= (this.maxAgents ?? 420)) {
-      this.maxAgents = Math.min(1200, this.agents.length + 25);
+      this.maxAgents = Math.min(4000, this.agents.length + 25);
     }
     return this.spawnAgent(spawnX, spawnY);
   }

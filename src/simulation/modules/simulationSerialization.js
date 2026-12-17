@@ -128,9 +128,10 @@ export function deserializeSimulation(SimulationClass, data) {
   const w = data.world?.width || 160;
   const h = data.world?.height || 160;
   const restoredCfg = data.worldConfig || data.world?.worldConfig || undefined;
+  const restoredCap = Math.max(100, Math.min(4000, Number(data.maxAgents ?? restoredCfg?.maxAgents ?? 420) || 420));
   const sim = new SimulationClass(data.seed, w, h, {
     skipInit: true,
-    maxAgents: data.maxAgents ?? 420,
+    maxAgents: restoredCap,
     worldConfig: restoredCfg,
   });
   sim.birthsThisSession = data.birthsThisSession || 0;
@@ -316,6 +317,15 @@ export function deserializeSimulation(SimulationClass, data) {
     sim.weatherSystem = WeatherSystem.deserialize(data.weather, sim);
   }
   sim.world?.updateSeasonalIce?.(sim.clock.getSeason(), sim.weatherSystem?.currentWeather || "clear");
+  if (data.governance && sim.governanceSystem) {
+    sim.governanceSystem = GovernanceSystem.deserialize(data.governance, sim);
+  } else if (sim.governanceSystem && sim.settlementSystem) {
+    for (const s of sim.settlementSystem.settlements.values()) {
+      if (!s || s.ruined) continue;
+      const epochId = sim.civilizationAgeSystem?.getSettlementAge?.(s.id)?.ageId || 1;
+      sim.governanceSystem.adoptDefaultForEpoch(s.id, epochId, sim.clock?.tick ?? 0);
+    }
+  }
   if (data.dynasties && sim.dynastySystem) {
     sim.dynastySystem = DynastySystem.deserialize(data.dynasties, sim);
   }
@@ -327,15 +337,6 @@ export function deserializeSimulation(SimulationClass, data) {
   }
   if (data.fortifications && sim.fortificationSystem) {
     sim.fortificationSystem = FortificationSystem.deserialize(data.fortifications, sim);
-  }
-  if (data.governance && sim.governanceSystem) {
-    sim.governanceSystem = GovernanceSystem.deserialize(data.governance, sim);
-  } else if (sim.governanceSystem && sim.settlementSystem) {
-    for (const s of sim.settlementSystem.settlements.values()) {
-      if (!s || s.ruined) continue;
-      const epochId = sim.civilizationAgeSystem?.getSettlementAge?.(s.id)?.ageId || 1;
-      sim.governanceSystem.adoptDefaultForEpoch(s.id, epochId, sim.clock?.tick ?? 0);
-    }
   }
   if (data.crises && sim.crisisSystem) {
     sim.crisisSystem = CrisisSystem.deserialize(data.crises, sim);

@@ -70,9 +70,9 @@ Derived caches may be rebuilt; authoritative state must be saved.
 ## Browser architecture rules
 - Core simulation has no DOM/canvas/WebGPU/WebGL dependencies.
 - Simulation can run headless in tests.
-- Worker-compatible execution is preferred for expensive simulation.
-- Renderer receives snapshots/queries rather than owning authoritative state.
-- Rendering FPS must never determine simulation speed.
+- Production gameplay offloads `Simulation.tick()` to a dedicated Web Worker (`src/worker/simulationWorker.ts`) streaming transferable binary SoA frames (`frameBuffer.ts`) with backpressure to `WorkerSimulationProxy`, with synchronous fallback preserved.
+- Renderer receives packed snapshots/mirrors, applies adaptive LOD & crowd batching at high density, and never owns authoritative state.
+- Rendering FPS (locked smoothly at 60 FPS via sub-tick interpolation) never determines simulation speed.
 - Web APIs are isolated behind platform adapters.
 
 ## Event architecture

@@ -84,6 +84,34 @@ export function perceiveAgent(agent, world, entities, radius = 12) {
   const ay = agent.y;
   const selfId = agent.id;
 
+  if (world && typeof world._getStaticBuckets === "function" && typeof world._fillDynamicPerception === "function") {
+    const statics = world._getStaticBuckets(fx, fy, r);
+    const outRes = perception.nearbyResources;
+    const bRes = statics.resources;
+    for (let i = 0; i < bRes.length && outRes.length < MAX_NEARBY_RESOURCES; i++) {
+      const entity = bRes[i];
+      const dx = entity.x - ax;
+      const dy = entity.y - ay;
+      if (dx * dx + dy * dy <= rSq) outRes.push(entity);
+    }
+
+    const outBld = perception.nearbyBuildings;
+    const bBld = statics.buildings;
+    for (let i = 0; i < bBld.length && outBld.length < MAX_NEARBY_BUILDINGS; i++) {
+      const entity = bBld[i];
+      const dx = entity.x - ax;
+      const dy = entity.y - ay;
+      if (dx * dx + dy * dy <= rSq) outBld.push(entity);
+    }
+
+    world._fillDynamicPerception(
+      fx, fy, ax, ay, r, rSq, selfId,
+      perception.nearbyAgents, MAX_NEARBY_AGENTS,
+      perception.nearbyAnimals, MAX_NEARBY_ANIMALS
+    );
+    return perception;
+  }
+
   if (world && typeof world._getScanBuckets === "function") {
     const buckets = world._getScanBuckets(fx, fy, r);
     const bAgents = buckets.agents;

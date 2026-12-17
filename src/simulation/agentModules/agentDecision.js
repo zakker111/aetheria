@@ -144,31 +144,42 @@ export function generateGoals(agent, simulation, perception = null) {
           const agentSetMap = simulation.settlementSystem ? simulation.settlementSystem.agentSettlementMap : null;
           let best = null;
           let bestD = Infinity;
-          const scanList = desperate
-            ? simulation.agents
-            : (w._getAgentScan
-                ? w._getAgentScan(Math.floor(agent.x), Math.floor(agent.y), 10)
-                : w._getScanBuckets(Math.floor(agent.x), Math.floor(agent.y), 10).agents);
-          for (let i = 0; i < scanList.length; i++) {
-            const other = scanList[i];
-            if (!other.alive) continue;
+          const ax = agent.x;
+          const ay = agent.y;
+          const visitEnemy = (other) => {
+            if (!other.alive) return;
             const isHostileRaider = Boolean(other.isExternalRaider);
             if (!isHostileRaider) {
-              if (other.militaryDuty || hostileCount === 0) continue;
+              if (other.militaryDuty || hostileCount === 0) return;
               const osid = other.settlementId || (agentSetMap ? agentSetMap.get(other.id) : null);
-              if (osid == null) continue;
+              if (osid == null) return;
               if (hostileCount === 1) {
-                if (osid !== h0) continue;
+                if (osid !== h0) return;
               } else if (hostileCount === 2) {
-                if (osid !== h0 && osid !== h1) continue;
+                if (osid !== h0 && osid !== h1) return;
               } else if (!hostileSet.has(osid)) {
-                continue;
+                return;
               }
             }
-            const dx = other.x - agent.x;
-            const dy = other.y - agent.y;
+            const dx = other.x - ax;
+            const dy = other.y - ay;
             const d2 = dx * dx + dy * dy;
-            if (d2 < bestD) { bestD = d2; best = other; }
+            if (d2 < bestD || (d2 === bestD && best && other.id < best.id)) {
+              bestD = d2;
+              best = other;
+            }
+          };
+          if (!desperate && w._forEachNearbyAgentCell) {
+            w._forEachNearbyAgentCell(Math.floor(ax), Math.floor(ay), 10, visitEnemy);
+          } else {
+            const scanList = desperate
+              ? simulation.agents
+              : (w._getAgentScan
+                  ? w._getAgentScan(Math.floor(ax), Math.floor(ay), 10)
+                  : w._getScanBuckets(Math.floor(ax), Math.floor(ay), 10).agents);
+            for (let i = 0; i < scanList.length; i++) {
+              visitEnemy(scanList[i]);
+            }
           }
           if (best) {
             agent._warThreatActive = true;
@@ -383,18 +394,20 @@ export function generateGoals(agent, simulation, perception = null) {
 
     const jobName = simulation.economySystem?.getAgentJob?.(agent.id)?.job;
     const isCraftsman = agent.job === "craftsman" || jobName === "craftsman";
+    const hasWorkshops = Boolean(simulation.craftingSystem && simulation.craftingSystem.workshops.size > 0);
     if (!isCraftsman) {
       const surplus = (agent.inventory.wood_log || 0) + (agent.inventory.ore_iron || 0) + (agent.inventory.wheat || 0) + (agent.inventory.meat || 0) + (agent.inventory.hide || 0);
       if (surplus >= 2) {
         let fedWorkshop = false;
         const canFeed = agent.needs.water > 50 && agent.needs.food > 40;
-        if (simulation.craftingSystem && canFeed) {
+        if (hasWorkshops && canFeed) {
           const ws = simulation.craftingSystem.findNearestWorkshop(agent.x, agent.y, 24);
           if (ws) {
-            const wsDistToCenter = Math.hypot(ws.x - settlement.center.x, ws.y - settlement.center.y);
+            const wdx = ws.x - settlement.center.x;
+            const wdy = ws.y - settlement.center.y;
             const breadStock = ws.storage.get("bread") || 0;
             const plankStock = ws.storage.get("plank") || 0;
-            if (wsDistToCenter <= 32 && breadStock < 6 && plankStock < 6) {
+            if (wdx * wdx + wdy * wdy <= 1024 && breadStock < 6 && plankStock < 6) {
               const rawAtWs = (ws.storage.get("wood_log") || 0) + (ws.storage.get("wheat") || 0) + (ws.storage.get("ore_iron") || 0);
               if (rawAtWs < 6 && surplus >= 4) {
                 agent.goals.push({ type: "haul_to_workshop_feed", priority: 85, workplaceId: ws.id });
@@ -407,12 +420,12 @@ export function generateGoals(agent, simulation, perception = null) {
           agent.goals.push({ type: "deposit_to_stockpile", priority: 84, target: settlement.center });
         }
       }
-    } else if (agent.workplace && simulation.craftingSystem) {
+    } else if (agent.workplace && hasWorkshops) {
       const ws = simulation.craftingSystem.workshops.get(agent.workplace);
       if (ws) {
         const breadStock = ws.storage.get("bread") || 0;
         const plankStock = ws.storage.get("plank") || 0;
-        if ((breadStock >= 3 || plankStock >= 3) && agent.distanceTo(settlement.center) < 24) {
+        if ((breadStock >= 3 || plankStock >= 3) && distToCenter < 24) {
           agent.goals.push({ type: "distribute_goods", priority: 87, workplaceId: ws.id });
         }
       }
@@ -421,7 +434,7 @@ export function generateGoals(agent, simulation, perception = null) {
     if (agent.needs.food < 45 && (!agent.inventory.wheat && !agent.inventory.bread)) {
       if (settlement.stockpile && ((settlement.stockpile.food || 0) + (settlement.stockpile.bread || 0)) > 0) {
         agent.goals.push({ type: "eat_from_stockpile", priority: 95, target: settlement.center });
-      } else if (simulation.craftingSystem) {
+      } else if (hasWorkshops) {
         const bakery = simulation.craftingSystem.findNearestWorkshop(agent.x, agent.y, 16);
         if (bakery && (bakery.storage.get("bread") || 0) > 0) {
           agent.goals.push({ type: "collect_bread", priority: 93, workplaceId: bakery.id });
@@ -766,7 +779,8 @@ export function generateActions(agent, perception, world, simulation) {
           const res = nRes[i];
           if (res.resourceType === "wood" && res.amount > 0 && !res.depleted &&
               (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
-            const d = Math.hypot(res.x - ax, res.y - ay);
+            const dx = res.x - ax, dy = res.y - ay;
+            const d = Math.sqrt(dx * dx + dy * dy);
             const actScore = goal.priority + (15 - (d < 14 ? d : 14));
             actions.push({ type: "chop_wood", target: res, score: actScore });
             if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
@@ -789,7 +803,8 @@ export function generateActions(agent, perception, world, simulation) {
               res.amount > 0 && !res.depleted &&
               (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock)) &&
               canAgentMineResource(agent, res, simulation)) {
-            const d = Math.hypot(res.x - ax, res.y - ay);
+            const dx = res.x - ax, dy = res.y - ay;
+            const d = Math.sqrt(dx * dx + dy * dy);
             const actScore = goal.priority + (15 - (d < 14 ? d : 14)) +
               (res.resourceType === "uranium" ? 10 : res.resourceType === "gem" ? 8 : res.depositTier === "iron_mountain" ? 5 : 0);
             actions.push({ type: "mine_ore", target: res, score: actScore });
@@ -813,7 +828,8 @@ export function generateActions(agent, perception, world, simulation) {
           const res = nRes[i];
           if (res.resourceType === "food" && res.amount > 0 && !res.depleted &&
               (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
-            const d = Math.hypot(res.x - ax, res.y - ay);
+            const dx = res.x - ax, dy = res.y - ay;
+            const d = Math.sqrt(dx * dx + dy * dy);
             const actScore = goal.priority + (15 - (d < 14 ? d : 14));
             actions.push({ type: "gather_food", target: res, score: actScore });
             if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
@@ -829,7 +845,8 @@ export function generateActions(agent, perception, world, simulation) {
             const res = wideRes[i];
             if (res.resourceType === "food" && res.amount > 0 && !res.depleted &&
                 (!blockedList || !isBlockedTargetEntry(blockedList, res, tickNowForBlock))) {
-              const d = Math.hypot(res.x - ax, res.y - ay) * 0.4;
+              const dx = res.x - ax, dy = res.y - ay;
+              const d = Math.sqrt(dx * dx + dy * dy) * 0.4;
               const actScore = goal.priority + (12 - (d < 11 ? d : 11));
               actions.push({ type: "gather_food", target: res, score: actScore });
               if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;
@@ -844,9 +861,10 @@ export function generateActions(agent, perception, world, simulation) {
                   (blockedList && isBlockedTargetEntry(blockedList, gi, tickNowForBlock))) continue;
               const edible = (gi.items?.bread || 0) + (gi.items?.meat || 0) + (gi.items?.wheat || 0);
               if (edible > 0) {
-                const d = Math.hypot(gi.x - ax, gi.y - ay);
-                if (d <= 26) {
-                  const dScaled = d * 0.4;
+                const dx = gi.x - ax, dy = gi.y - ay;
+                const d2 = dx * dx + dy * dy;
+                if (d2 <= 676) {
+                  const dScaled = Math.sqrt(d2) * 0.4;
                   const actScore = goal.priority + (10 - (dScaled < 9 ? dScaled : 9));
                   actions.push({ type: "scavenge", target: gi, score: actScore });
                   if (actScore - 10 > maxNonAgentFloor) maxNonAgentFloor = actScore - 10;

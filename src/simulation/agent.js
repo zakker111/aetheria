@@ -463,19 +463,35 @@ export class Agent {
           if (set && set.agentIds) {
             const relSys = simulation.relationshipSystem;
             const fam = relSys ? relSys.getRelatives(this.id) : null;
-            for (const candId of set.agentIds) {
-              if (candId === this.id) continue;
-              const cand = simulation._agentById(candId);
-              if (!cand || !cand.alive || cand.lifeStage !== 'adult' ||
-                  cand.age > cand.maxAge - 13 || cand.gender === this.gender ||
-                  cand.children >= maxKids || (cand.reproduceCooldown || 0) > 0 ||
-                  cand.needs.food <= 55 || cand.needs.water <= 55) continue;
-              if (fam && (fam.spouse === cand.id ||
-                          fam.parents.includes(cand.id) ||
-                          fam.children.includes(cand.id) ||
-                          fam.siblings.includes(cand.id))) continue;
-              partner = cand;
-              break;
+            const tickNow = simulation.clock?.tick ?? 0;
+            if (set._macroBachelorsTick !== tickNow) {
+              set._macroBachelorsTick = tickNow;
+              const list = set._macroBachelors || (set._macroBachelors = []);
+              list.length = 0;
+              for (const candId of set.agentIds) {
+                const cand = simulation._agentById(candId);
+                if (!cand || !cand.alive || cand.lifeStage !== 'adult' ||
+                    cand.age > cand.maxAge - 13 || cand.gender === 'female' ||
+                    cand.children >= maxKids || (cand.reproduceCooldown || 0) > 0 ||
+                    cand.needs.food <= 55 || cand.needs.water <= 55) continue;
+                list.push(cand);
+              }
+            }
+            const bachelors = set._macroBachelors;
+            const bLen = bachelors.length;
+            if (bLen > 0) {
+              const startIdx = this.id % bLen;
+              const maxProbes = bLen < 16 ? bLen : 16;
+              for (let p = 0; p < maxProbes; p++) {
+                const cand = bachelors[(startIdx + p) % bLen];
+                if (!cand || cand.id === this.id || !cand.alive || (cand.reproduceCooldown || 0) > 0 || cand.children >= maxKids) continue;
+                if (fam && (fam.spouse === cand.id ||
+                            fam.parents.includes(cand.id) ||
+                            fam.children.includes(cand.id) ||
+                            fam.siblings.includes(cand.id))) continue;
+                partner = cand;
+                break;
+              }
             }
           }
         }
@@ -615,42 +631,50 @@ export class Agent {
 
   // Flatten an action into a serializable snapshot before it is stored on
   // `this.currentAction`. Generated actions carry live object references
-  // (target: Building / Agent / Resource entities). Those entities own back-
-  // references (`building.sim`, `agent.sim` -> Simulation), so persisting
-  // them verbatim makes the save data circular — JSON.stringify then throws
-  // "Converting circular structure to JSON" and every in-game save silently
-  // fails. Only x/y/type/id are ever read back from a restored
-  // currentAction, so storing plain coordinates + ids preserves resume
-  // determinism while keeping the save tree acyclic.
+  // (target: Building / Agent / Resource entities) with circular `.sim` refs.
   static snapshotAction(action) {
     if (!action || typeof action !== "object") return action ?? null;
-    const snap = {};
-    for (const key in action) {
-      if (!Object.prototype.hasOwnProperty.call(action, key)) continue;
-      const v = action[key];
-      if (v === null || typeof v !== "object") {
-        snap[key] = v;
-      } else if (Array.isArray(v)) {
-        const out = new Array(v.length);
-        for (let i = 0; i < v.length; i++) {
-          const item = v[i];
-          out[i] = item && typeof item === "object" && !Array.isArray(item) && typeof item.x === "number"
-            ? { x: item.x, y: item.y } : item;
-        }
-        snap[key] = out;
-      } else if (typeof v.x === "number" && typeof v.y === "number") {
-        // Entity or coordinate object: keep position + identity only.
-        const pos = { x: v.x, y: v.y };
-        if (v.id != null) pos.id = v.id;
-        if (v.type) pos.type = v.type;
-        if (v.resourceType) pos.resourceType = v.resourceType;
-        if (v.buildingType) pos.buildingType = v.buildingType;
-        if (v.species) pos.species = v.species;
-        snap[key] = pos;
+    const snap = { type: action.type };
+    if (action.score !== undefined) snap.score = action.score;
+    if (action.kind !== undefined) snap.kind = action.kind;
+    if (action.workplaceId !== undefined) snap.workplaceId = action.workplaceId;
+
+    const t = action.target;
+    if (t != null) {
+      if (typeof t !== "object") {
+        snap.target = t;
+      } else if (typeof t.x === "number" && typeof t.y === "number") {
+        const pos = { x: t.x, y: t.y };
+        if (t.id != null) pos.id = t.id;
+        if (t.type) pos.type = t.type;
+        if (t.resourceType) pos.resourceType = t.resourceType;
+        if (t.buildingType) pos.buildingType = t.buildingType;
+        if (t.species) pos.species = t.species;
+        snap.target = pos;
       } else {
-        snap[key] = JSON.parse(JSON.stringify(v));
+        snap.target = structuredClone ? structuredClone(t) : JSON.parse(JSON.stringify(t));
       }
     }
+
+    const ct = action.campTarget;
+    if (ct !== undefined) {
+      snap.campTarget = ct && typeof ct === "object" && typeof ct.x === "number" && typeof ct.y === "number"
+        ? { x: ct.x, y: ct.y, ...(ct.id != null ? { id: ct.id } : {}) }
+        : ct;
+    }
+
+    if (Array.isArray(action.path)) {
+      const pLen = action.path.length;
+      const out = new Array(pLen);
+      for (let i = 0; i < pLen; i++) {
+        const item = action.path[i];
+        out[i] = item && typeof item === "object" && typeof item.x === "number"
+          ? { x: item.x, y: item.y }
+          : item;
+      }
+      snap.path = out;
+    }
+
     return snap;
   }
 
@@ -824,6 +848,8 @@ export class Agent {
       targetRoute: this.targetRoute ?? null,
       cargo: this.cargo ? { ...this.cargo } : null,
       politicalRole: this.politicalRole ?? null,
+      policyCommission: this.policyCommission ?? null,
+      isMonarch: this.isMonarch === true,
       ambition: this.ambition ? { ...this.ambition } : null
     };
   }
@@ -1014,6 +1040,8 @@ export class Agent {
     agent.targetRoute = data.targetRoute ?? null;
     agent.cargo = data.cargo ? { ...data.cargo } : null;
     agent.politicalRole = data.politicalRole ?? null;
+    agent.policyCommission = data.policyCommission ?? null;
+    if (data.isMonarch !== undefined) agent.isMonarch = data.isMonarch === true;
     agent.ambition = data.ambition ? { ...data.ambition } : null;
     return agent;
   }

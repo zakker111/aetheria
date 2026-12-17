@@ -447,10 +447,22 @@ class CraftingSystem {
     // assigned and supply chains can run. Deterministic (no RNG).
     syncFromBuildings(sim, options = null) {
         if (!sim || !Array.isArray(sim.buildings)) return;
+        const bSeq = sim._bldgDirtySeq;
+        const bLen = sim.buildings.length;
+        if (bSeq != null && this._syncedBldgSeq === bSeq && this._syncedBldgLen === bLen) {
+            if (!options?.skipReconcile && (this.workshops.size > 0 || this._everHadWorkshop)) {
+                this.reconcileCraftsmen(sim);
+            }
+            return;
+        }
+        this._syncedBldgSeq = bSeq;
+        this._syncedBldgLen = bLen;
+
         const prevWorkshopCount = this.workshops.size;
         const seen = new Set();
         const wsCountBySid = new Map();
-        for (const b of sim.buildings) {
+        for (let i = 0; i < bLen; i++) {
+            const b = sim.buildings[i];
             if (b.buildingType !== 'workshop' || !b.complete || b.isRuined) continue;
             const key = CraftingSystem.buildingKey(b);
             seen.add(key);
@@ -501,6 +513,7 @@ class CraftingSystem {
                 assignedWorkers: []
             };
             this.workshops.set(key, ws);
+            this._everHadWorkshop = true;
             sim.eventBus?.emit('WORKSHOP_OPENED', { id: key, subtype: targetSubtype, x: b.x, y: b.y });
         }
         // Buildings burned/removed -> drop their orphaned workshops.
@@ -511,7 +524,7 @@ class CraftingSystem {
             }
         }
         const rosterChanged = this.workshops.size !== prevWorkshopCount;
-        if (!options?.skipReconcile || rosterChanged) {
+        if ((!options?.skipReconcile || rosterChanged) && (this.workshops.size > 0 || this._everHadWorkshop)) {
             this.reconcileCraftsmen(sim);
         }
     }
@@ -521,22 +534,26 @@ class CraftingSystem {
     // points at a living craftsman. Zero RNG draws.
     reconcileCraftsmen(sim) {
         if (!sim || !Array.isArray(sim.agents)) return;
-        const getJob = sim.economySystem?.getAgentJob?.bind(sim.economySystem);
-        for (const agent of sim.agents) {
+        if (this.workshops.size === 0 && !this._everHadWorkshop) return;
+        const eco = sim.economySystem;
+        const agents = sim.agents;
+        for (let i = 0, len = agents.length; i < len; i++) {
+            const agent = agents[i];
             if (!agent || !agent.alive) continue;
-            const rec = getJob ? getJob(agent.id) : null;
+            const rec = eco ? eco.agentJobs.get(agent.id) : null;
             const isCraftsman = agent.job === 'craftsman' || (rec && rec.job === 'craftsman');
-            if (!isCraftsman) continue;
-            // Phase 2 life stages: children never hold workshop jobs — they
-            // apprentice via watch_crafts instead. Release them from any
-            // roster slot so adults fill the benches.
+            if (!isCraftsman) {
+                if (agent.workplace && !this.workshops.has(agent.workplace)) {
+                    agent.workplace = null;
+                }
+                continue;
+            }
             if (agent.lifeStage === 'child') {
                 if (agent.workplace && this.workshops.has(agent.workplace)) {
                     this.removeWorker(agent.workplace, agent.id);
                 }
                 continue;
             }
-            // Validate existing workplace; re-find if orphaned.
             if (agent.workplace && !this.workshops.has(agent.workplace)) {
                 agent.workplace = null;
             }
@@ -544,8 +561,8 @@ class CraftingSystem {
                 const ws = this.findNearestWorkshop(agent.x, agent.y, 32);
                 if (ws) {
                     this.assignWorker(ws.id, agent.id);
-                    if (sim.economySystem?.agentJobs) {
-                        sim.economySystem.agentJobs.set(agent.id, {
+                    if (eco?.agentJobs) {
+                        eco.agentJobs.set(agent.id, {
                             job: 'craftsman', skillLevel: 1, experience: 0,
                             assignedAt: sim.clock?.tick ?? 0
                         });
@@ -558,9 +575,7 @@ class CraftingSystem {
                 }
             }
         }
-        // Drop dead / relocated workers from rosters. Note: assignWorker
-        // clears agent.job to 'unemployed', so we must collect first and
-        // remove after — otherwise the filter would go stale mid-sweep.
+        if (this.workshops.size === 0) return;
         const removals = [];
         for (const [wsId, ws] of this.workshops) {
             if (ws.assignedWorkers.length === 0) continue;
@@ -568,23 +583,21 @@ class CraftingSystem {
                 const a = typeof sim._agentById === 'function'
                     ? sim._agentById(aid)
                     : sim.agents.find(x => x && x.id === aid);
-                const rec = sim.economySystem?.getAgentJob?.(aid);
+                const rec = eco?.agentJobs?.get(aid);
                 const stillCraftsman = rec && rec.job === 'craftsman';
                 if (!a || !a.alive) {
-                    removals.push([wsId, aid, true]);      // dead → full release
+                    removals.push([wsId, aid, true]);
                 } else if (stillCraftsman && a.workplace !== wsId) {
-                    removals.push([wsId, aid, false]);     // transient desync → keep career
+                    removals.push([wsId, aid, false]);
                 } else if (a.workplace !== wsId) {
-                    removals.push([wsId, aid, true]);      // relocated → full release
+                    removals.push([wsId, aid, true]);
                 }
             }
         }
         for (const [wsId, aid, fullRelease] of removals) {
             const a = typeof sim._agentById === 'function' ? sim._agentById(aid) : sim.agents.find(x => x && x.id === aid);
-            const rec = sim.economySystem?.getAgentJob?.(aid);
+            const rec = eco?.agentJobs?.get(aid);
             this.removeWorker(wsId, aid, !fullRelease);
-            // An alive craftsman kept their career (releaseOnly): restore the
-            // workplace pointer so they walk back to the bench next shift.
             if (!fullRelease && a && a.alive && rec && rec.job === 'craftsman') {
                 a.workplace = wsId;
                 sim._jobChangeCount?.delete?.(aid);

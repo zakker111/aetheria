@@ -88,6 +88,7 @@ export interface WorldConfig {
   resourceRichness: ResourceRichness;
   startingSettlements: number;
   startingEpoch?: number;
+  maxAgents?: number;
   disastersEnabled: boolean;
   scenarioPreset?: ScenarioPresetId;
 }

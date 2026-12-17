@@ -94,6 +94,21 @@ export const CivilizationModal: React.FC<CivilizationModalProps> = ({
   });
   const [, setUiRevision] = useState(0);
 
+  React.useEffect(() => {
+    if (!isOpen || !simulation) return;
+    simulation.refreshModalState?.();
+    const unsub = simulation.onModalSync?.(() => setUiRevision((n) => n + 1));
+    const timer = simulation.isWorkerProxy
+      ? window.setInterval(() => {
+          simulation.refreshModalState?.();
+        }, 900)
+      : null;
+    return () => {
+      if (typeof unsub === 'function') unsub();
+      if (timer != null) window.clearInterval(timer);
+    };
+  }, [isOpen, activeTab, simulation]);
+
   if (
     lastSync.isOpen !== isOpen ||
     lastSync.requestedTab !== requestedTab ||

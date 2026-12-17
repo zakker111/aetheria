@@ -621,10 +621,6 @@ export function evaluateGreatFigures(sim) {
   const year = Math.floor(tick / 400) + 1;
   const newlyRecognized = [];
 
-  // Process in deterministic agent ID order
-  const living = sim.agents.filter((a) => a && a.alive && !a.greatFigure && !a.isExternalRaider);
-  living.sort((a, b) => a.id - b.id);
-
   // Build quick lookup of completed landmark buildings per builder id
   const landmarkByBuilder = new Map();
   if (Array.isArray(sim.buildings)) {
@@ -637,6 +633,27 @@ export function evaluateGreatFigures(sim) {
       }
     }
   }
+
+  // Process only pre-qualifying living candidates in deterministic agent ID order
+  const living = [];
+  for (let i = 0; i < sim.agents.length; i++) {
+    const a = sim.agents[i];
+    if (!a || !a.alive || a.greatFigure || a.isExternalRaider) continue;
+    if (
+      a.isMonarch ||
+      (a.kills || 0) >= 3 ||
+      (a.battlesFought || 0) >= 4 ||
+      Boolean(a.legendaryWeapon) ||
+      (a.buildingsBuilt || 0) >= 3 ||
+      landmarkByBuilder.has(a.id) ||
+      a.job === "scholar" ||
+      a.job === "priest" ||
+      (a.religion?.faith || 0) >= 88
+    ) {
+      living.push(a);
+    }
+  }
+  living.sort((a, b) => a.id - b.id);
 
   for (const a of living) {
     const s = a.settlementId != null ? sim.settlementSystem?.settlements?.get(a.settlementId) : null;

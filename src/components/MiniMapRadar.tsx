@@ -181,7 +181,13 @@ const MiniMapRadarComponent: React.FC<MiniMapRadarProps> = ({
 
       if (mode === 'density') {
         ctx.fillStyle = 'rgba(250, 204, 21, 0.55)';
-        if (simulation.agents) {
+        const af = simulation.agentsFrame;
+        if (af) {
+          for (let i = 0; i < af.count; i++) {
+            if ((af.flags0[i] & 1) === 0) continue;
+            ctx.fillRect(af.x[i] * scaleX - 1.5, af.y[i] * scaleY - 1.5, 3, 3);
+          }
+        } else if (simulation.agents) {
           for (const a of simulation.agents) {
             if (!a.alive) continue;
             ctx.fillRect(a.x * scaleX - 1.5, a.y * scaleY - 1.5, 3, 3);

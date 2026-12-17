@@ -370,10 +370,17 @@ export function updateSettlements(sim) {
 
       // Elect elder / leader if none
       if (!settlement.leadership && settlement.agentIds && settlement.agentIds.size > 0) {
-        const citizens = sim.agents.filter((a) => settlement.agentIds.has(a.id) && a.alive);
-        if (citizens.length > 0) {
-          citizens.sort((a, b) => b.age - a.age);
-          settlement.leadership = citizens[0].name;
+        let oldest = null;
+        let maxAge = -Infinity;
+        for (const aid of settlement.agentIds) {
+          const a = sim._agentById(aid);
+          if (a && a.alive && (a.age ?? 0) > maxAge) {
+            maxAge = a.age ?? 0;
+            oldest = a;
+          }
+        }
+        if (oldest) {
+          settlement.leadership = oldest.name;
         }
       }
 

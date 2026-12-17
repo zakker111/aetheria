@@ -1994,6 +1994,252 @@ export class WorldState {
     return buckets;
   }
 
+  // Persistent static bucket getter (resources + buildings only). Never invalidated by agent movement.
+  _getStaticBuckets(x, y, r) {
+    const key = ((y * this.width + x) << 6) | (r & 63);
+    if (this._staticBucketResSeq !== this._resSpatialSeq || this._staticBucketBldSeq !== this._bldSpatialSeq) {
+      if (this._staticBucketCache.size > 0) this._staticBucketCache.clear();
+      this._staticBucketResSeq = this._resSpatialSeq;
+      this._staticBucketBldSeq = this._bldSpatialSeq;
+    }
+    let staticPair = this._staticBucketCache.get(key);
+    if (staticPair !== undefined) return staticPair;
+
+    const cachedBucket = this._scanBucketCache.get(key);
+    if (cachedBucket !== undefined) {
+      staticPair = { resources: cachedBucket.resources, buildings: cachedBucket.buildings };
+      if (this._staticBucketCache.size > 4096) this._staticBucketCache.clear();
+      this._staticBucketCache.set(key, staticPair);
+      return staticPair;
+    }
+
+    const resources = [];
+    const buildings = [];
+    const ir = Math.max(0, r | 0);
+    const minX = Math.max(0, x - ir), maxX = Math.min(this.width - 1, x + ir);
+    const minY = Math.max(0, y - ir), maxY = Math.min(this.height - 1, y + ir);
+    const rSq = r * r;
+    const w = this.width;
+    const grid = this.spatialGrid;
+    const bCounts = this._blockCounts;
+    const bCols = this._blockCols;
+    const minBy = minY >> 2, maxBy = maxY >> 2;
+    const minBx = minX >> 2, maxBx = maxX >> 2;
+
+    for (let by = minBy; by <= maxBy; by++) {
+      const bRowOffset = by * bCols;
+      const yStart = Math.max(minY, by << 2);
+      const yEnd = Math.min(maxY, (by << 2) + 3);
+      for (let bx = minBx; bx <= maxBx; bx++) {
+        if (bCounts[bRowOffset + bx] === 0) continue;
+        const xStart = Math.max(minX, bx << 2);
+        const xEnd = Math.min(maxX, (bx << 2) + 3);
+        for (let cy = yStart; cy <= yEnd; cy++) {
+          const dy = cy - y;
+          const dySq = dy * dy;
+          const rowOffset = cy * w;
+          for (let cx = xStart; cx <= xEnd; cx++) {
+            const dx = cx - x;
+            if (dx * dx + dySq > rSq) continue;
+            const cell = grid[rowOffset + cx];
+            if (cell && cell.length > 0) {
+              for (let i = 0; i < cell.length; i++) {
+                const e = cell[i];
+                const t = e.type;
+                if (t === 'resource') resources.push(e);
+                else if (t === 'building') buildings.push(e);
+              }
+            }
+          }
+        }
+      }
+    }
+    if (resources.length > 1) resources.sort(_cmpEntityId);
+    if (buildings.length > 1) buildings.sort(_cmpEntityId);
+    staticPair = { resources, buildings };
+    if (this._staticBucketCache.size > 4096) this._staticBucketCache.clear();
+    this._staticBucketCache.set(key, staticPair);
+    return staticPair;
+  }
+
+  // Deterministic bounded outward ring fill for agent perception:
+  // Scans concentric Chebyshev rings around (fx, fy) with cell-level canonical ID order
+  // and stops as soon as nearbyAgents & nearbyAnimals reach their caps, eliminating O(N log N)
+  // full-neighborhood sorts inside dense megacities.
+  _scanDynamicCell(cx, cy, ax, ay, rSq, selfId, outAgents, maxAgents, outAnimals, maxAnimals) {
+    const bIdx = (cy >> 2) * this._blockCols + (cx >> 2);
+    const wantAg = outAgents.length < maxAgents && this._agentBlockCounts[bIdx] > 0;
+    const wantAn = outAnimals.length < maxAnimals && this._animalBlockCounts[bIdx] > 0;
+    if (!wantAg && !wantAn) return;
+    const cell = this.spatialGrid[cy * this.width + cx];
+    if (!cell || cell.length === 0) return;
+    if (cell.length > 1 && !cell._sorted) {
+      cell.sort(_cmpEntityId);
+      cell._sorted = true;
+    }
+    for (let i = 0, len = cell.length; i < len; i++) {
+      const e = cell[i];
+      const t = e.type;
+      if (t === 'agent') {
+        if (wantAg && outAgents.length < maxAgents && e.id !== selfId) {
+          const dx = e.x - ax;
+          const dy = e.y - ay;
+          if (dx * dx + dy * dy <= rSq) outAgents.push(e);
+        }
+      } else if (t === 'animal') {
+        if (wantAn && outAnimals.length < maxAnimals && e.alive !== false) {
+          const dx = e.x - ax;
+          const dy = e.y - ay;
+          if (dx * dx + dy * dy <= rSq) outAnimals.push(e);
+        }
+      }
+    }
+  }
+
+  _fillDynamicPerception(fx, fy, ax, ay, radius, rSq, selfId, outAgents, maxAgents, outAnimals, maxAnimals) {
+    const w = this.width;
+    const h = this.height;
+    const grid = this.spatialGrid;
+    const aniCounts = this._animalBlockCounts;
+    const bCols = this._blockCols;
+    const r = Math.max(0, radius | 0);
+    const maxRing = Math.min(r, Math.max(fx, w - 1 - fx, fy, h - 1 - fy));
+
+    if (fx >= 0 && fx < w && fy >= 0 && fy < h) {
+      this._scanDynamicCell(fx, fy, ax, ay, rSq, selfId, outAgents, maxAgents, outAnimals, maxAnimals);
+    }
+
+    let reachedRing = maxRing + 1;
+    for (let ring = 1; ring <= maxRing; ring++) {
+      if (outAgents.length >= maxAgents) {
+        reachedRing = ring;
+        break;
+      }
+      const x0 = Math.max(0, fx - ring);
+      const x1 = Math.min(w - 1, fx + ring);
+
+      if (fy - ring >= 0) {
+        const cy = fy - ring;
+        for (let cx = x0; cx <= x1; cx++) {
+          this._scanDynamicCell(cx, cy, ax, ay, rSq, selfId, outAgents, maxAgents, outAnimals, maxAnimals);
+          if (outAgents.length >= maxAgents && outAnimals.length >= maxAnimals) return;
+        }
+      }
+      if (fy + ring < h) {
+        const cy = fy + ring;
+        for (let cx = x0; cx <= x1; cx++) {
+          this._scanDynamicCell(cx, cy, ax, ay, rSq, selfId, outAgents, maxAgents, outAnimals, maxAnimals);
+          if (outAgents.length >= maxAgents && outAnimals.length >= maxAnimals) return;
+        }
+      }
+      const iy0 = Math.max(0, fy - ring + 1);
+      const iy1 = Math.min(h - 1, fy + ring - 1);
+      if (fx - ring >= 0) {
+        const cx = fx - ring;
+        for (let cy = iy0; cy <= iy1; cy++) {
+          this._scanDynamicCell(cx, cy, ax, ay, rSq, selfId, outAgents, maxAgents, outAnimals, maxAnimals);
+          if (outAgents.length >= maxAgents && outAnimals.length >= maxAnimals) return;
+        }
+      }
+      if (fx + ring < w) {
+        const cx = fx + ring;
+        for (let cy = iy0; cy <= iy1; cy++) {
+          this._scanDynamicCell(cx, cy, ax, ay, rSq, selfId, outAgents, maxAgents, outAnimals, maxAnimals);
+          if (outAgents.length >= maxAgents && outAnimals.length >= maxAnimals) return;
+        }
+      }
+    }
+
+    // Fast 4x4 block scan for remaining animals once nearbyAgents cap is satisfied
+    if (reachedRing <= maxRing && outAnimals.length < maxAnimals) {
+      const minX = Math.max(0, fx - r), maxX = Math.min(w - 1, fx + r);
+      const minY = Math.max(0, fy - r), maxY = Math.min(h - 1, fy + r);
+      const minBy = minY >> 2, maxBy = maxY >> 2;
+      const minBx = minX >> 2, maxBx = maxX >> 2;
+      const startLen = outAnimals.length;
+      for (let by = minBy; by <= maxBy; by++) {
+        const bRow = by * bCols;
+        const yS = Math.max(minY, by << 2);
+        const yE = Math.min(maxY, (by << 2) + 3);
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          if (aniCounts[bRow + bx] === 0) continue;
+          const xS = Math.max(minX, bx << 2);
+          const xE = Math.min(maxX, (bx << 2) + 3);
+          for (let cy = yS; cy <= yE; cy++) {
+            const rowOff = cy * w;
+            for (let cx = xS; cx <= xE; cx++) {
+              const rDx = cx > fx ? cx - fx : fx - cx;
+              const rDy = cy > fy ? cy - fy : fy - cy;
+              const ringD = rDx > rDy ? rDx : rDy;
+              if (ringD < reachedRing) continue;
+              const cell = grid[rowOff + cx];
+              if (!cell || cell.length === 0) continue;
+              for (let i = 0; i < cell.length; i++) {
+                const e = cell[i];
+                if (e.type === 'animal' && e.alive !== false) {
+                  const dx = e.x - ax;
+                  const dy = e.y - ay;
+                  if (dx * dx + dy * dy <= rSq) outAnimals.push(e);
+                }
+              }
+            }
+          }
+        }
+      }
+      if (outAnimals.length > startLen + 1) {
+        // Canonical deterministic ordering by (id) among newly collected outer animals, keeping inner animals first
+        const tail = outAnimals.slice(startLen).sort(_cmpEntityId);
+        outAnimals.length = startLen;
+        for (let i = 0; i < tail.length && outAnimals.length < maxAnimals; i++) {
+          outAnimals.push(tail[i]);
+        }
+      } else if (outAnimals.length > maxAnimals) {
+        outAnimals.length = maxAnimals;
+      }
+    }
+  }
+
+  // Zero-allocation spatial agent visitor within Chebyshev/Euclidean radius r
+  _forEachNearbyAgentCell(fx, fy, r, fn) {
+    const ir = Math.max(0, r | 0);
+    const minX = Math.max(0, fx - ir), maxX = Math.min(this.width - 1, fx + ir);
+    const minY = Math.max(0, fy - ir), maxY = Math.min(this.height - 1, fy + ir);
+    const rSq = r * r;
+    const w = this.width;
+    const grid = this.spatialGrid;
+    const aCounts = this._agentBlockCounts;
+    const bCols = this._blockCols;
+    const minBy = minY >> 2, maxBy = maxY >> 2;
+    const minBx = minX >> 2, maxBx = maxX >> 2;
+
+    for (let by = minBy; by <= maxBy; by++) {
+      const bRowOffset = by * bCols;
+      const yStart = Math.max(minY, by << 2);
+      const yEnd = Math.min(maxY, (by << 2) + 3);
+      for (let bx = minBx; bx <= maxBx; bx++) {
+        if (aCounts[bRowOffset + bx] === 0) continue;
+        const xStart = Math.max(minX, bx << 2);
+        const xEnd = Math.min(maxX, (bx << 2) + 3);
+        for (let cy = yStart; cy <= yEnd; cy++) {
+          const dy = cy - fy;
+          const dySq = dy * dy;
+          const rowOffset = cy * w;
+          for (let cx = xStart; cx <= xEnd; cx++) {
+            const dx = cx - fx;
+            if (dx * dx + dySq > rSq) continue;
+            const cell = grid[rowOffset + cx];
+            if (cell && cell.length > 0) {
+              for (let i = 0; i < cell.length; i++) {
+                const e = cell[i];
+                if (e.type === 'agent') fn(e);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   // Lightweight agent-only spatial scan: avoids allocating or sorting
   // resource/building/animal buckets for callers that only inspect agents.
   _getAgentScan(x, y, r) {

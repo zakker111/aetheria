@@ -1,6 +1,6 @@
 # 🌍 Aetheria — 2.5D Emergent Civilization & History Simulator
 
-[![Build & Tests](https://img.shields.io/badge/tests-41%2F41%20passing-brightgreen)](#-automated-test-suites)
+[![Build & Tests](https://img.shields.io/badge/tests-42%2F42%20passing-brightgreen)](#-automated-test-suites)
 [![React 19](https://img.shields.io/badge/React-19.3-blue)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.x-blue)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.x-purple)](https://vitejs.dev/)
@@ -62,6 +62,7 @@
 - **Smooth Keyboard Camera Navigation & Inspectable/Followable Fleets, Warbands & Wildlife (Phase 28 · v1.27.0)**: Added smooth frame-time-scaled screen-space `Arrow Keys` camera panning (+ `Shift` 2× sprint boost) in both 2.5D Isometric and 2D Top-Down views with automatic modal gating, separated `+ / -` keyboard zoom from `[ / ]` simulation speed controls, expanded live click-to-inspect, hover tooltips, and **Follow Camera** tracking to **Naval Vessels** (warships, trade barges, fishing boats, amphibious raid boats), **Army Warbands** (with morale, plunder cargo, and clickable squad rosters), and **Wildlife** (deer, boars, wolves) backed by 60fps themed selection reticles.
 - **Tactical Rail Convoys, SAM Radar Shield, Night Cityscapes, Ambient Soundscapes & Curated Scenarios (Phase 29 · v1.28.0)**: Added live Epoch 7–10 **Rail Convoys** (*Steam Freight* → *Electric Maglev*) with wartime raiding and clickable **Follow Camera** Train Inspectors, active **Radar Station** SAM air-defense interception against aircraft/drones and incoming nuclear warheads (bypassed only by divine strikes), orbital laser & SAM intercept visual telemetry, warm era-evolving **Night City Lights**, toggleable procedural **Ambient Soundscapes** (`🎧 Ambient`), **🏔️ Raise / 🕳️ Lower Terrain** sculpting & **🏛️ Inspire Wonder** divine powers, and **5 Curated Start Screen Scenarios** (`Warring Kingdoms`, `Island Armada`, `Atomic Cold War`, `Golden Renaissance`, `Shattered Tribes`).
 - **Kings, Court Lords, Vassals, Ruling Councils & Dynamic Regimes (Phase 30 · v1.29.0 · `politicsSystem.js`)**: Every realm appoints a Sovereign, 2–4 titled **Court Lords** (*Lord Marshal*, *Grand Chancellor*, *High Steward*, *Margrave*) seated on regime-themed **Ruling Councils** (*Royal Privy Council*, *Grand Senate*, *People's Assembly*, *Military Junta*, *Clan Elders*) with **Policy-Linked Ministerial Offices** across Economic, Military, Civic, Religious, and Expansion laws plus live **Roll-Call Council Decrees** (`⚖️ Convene Council Session`), alongside **Vassal Dukes** in captured/tributary towns—each driven by deterministic **Personal Ambitions** (*Usurp the Crown*, *Seize Dictatorial Rule*, *Found a Republic*, *Win Democratic Suffrage*, *Restore the Monarchy*, *Win Sovereignty*, *Build Immortal Wonders*, *Steward Prosperity*, *Expand the Borders*, *Loyalist Shield*). Overlords automatically defend attacked vassals while loyal vassals honor war levies (and disloyal ones defy summons and wage *Wars of Independence*), realms shift dynamically between **Monarchies**, **Republics**, **Democracies** (scheduled & snap elections), and **Dictatorships** (wartime coups & civic revolutions), and political drama surfaces across the Chronicle, Diplomacy Map Lens, City Chronicles, Government & Council chamber, and Inspector panels—backed by a v1.29.0 engine & canvas performance sweep.
+- **Web Worker Simulation, Crowd Batching & Colossal 4,000-Agent Scale (Phase 31 · v1.30.0 · `src/worker/`)**: Offloads `Simulation.tick()` to a dedicated Web Worker transferring compact zero-copy SoA binary `ArrayBuffer` frames (`Transferable` + frame backpressure & sparse terrain diffs), pairs with adaptive Canvas crowd batching (~14 color-bucketed fill passes when zoomed out or `> 350` visible while keeping monarchs, soldiers, vehicles, and selected entities detailed), introduces **Population Scale Presets** in Customize World (`500 · Standard`, `1,500 · Large`, `4,000 · Colossal`), and adds **`Max` (`16x`)** speed mode to push maximum tick throughput while keeping main-thread rendering pinned smoothly at 60 FPS.
 
 ### ⚓ Coastal, River & Bridge Engineering
 - **Great Lakes & Connected River Watersheds**: Procedural worlds carve expansive organic lakes (up to 28 tiles across) linked naturally high-to-low by meandering 2–4 tile wide rivers, flared lake inlets/outlets, highland feeder tributaries, and gentle riparian valley banks.
@@ -71,13 +72,15 @@
 - **River Barges**: Unbridged water-connected trade routes dispatch cargo barges across rivers and lakes alongside overland caravans.
 - **Era Warships & Naval Fleets**: Harbor docks commission Era-appropriate warships during wars (and Epoch 6+ peacetime patrols) to duel rival fleets, raid enemy barges, intercept landing longboats, and deliver shore bombardment.
 
-### ⚡ Spatial LOD, Carrying Capacity & Late-Game Performance
-- **Balanced Demographics & Agent Cap**: Logistic reproduction cooldowns, elder turnover (`58–82` yrs), and a configurable `maxAgents` carrying-capacity ceiling (`420` default) prevent late-game lag while preserving steady multi-generational turnover.
+### ⚡ Web Worker Runtime, Crowd Batching & 4,000-Agent Performance
+- **Population Scale Presets**: Choose `500 · Standard`, `1,500 · Large`, or `4,000 · Colossal` in **Customize World** alongside logistic reproduction cooldowns and elder turnover (`58–82` yrs).
+- **Dedicated Web Worker & Zero-Copy Binary Sync**: Simulation ticks run off the main UI thread inside `simulationWorker.ts`, streaming compact SoA `ArrayBuffer` frames (`Transferable`) with backpressure and sparse terrain overlay deltas so rendering never stalls during `Max` (`16x`) speed bursts.
+- **Adaptive LOD & Crowd Batching**: Zoomed-out (`zoom < 8.0`) or dense (`> 350` visible) citizen crowds consolidate into color-bucketed Canvas `rect + fill` batches while preserving detailed rendering for monarchs, combatants, vehicles, and inspected entities.
 - **High-Performance Multi-Tier Simulation**:
   - **Tier 0 (Focus)**: Full 60Hz cognitive steering and micro-movement for viewport-visible citizens.
   - **Tier 1 (Periphery)**: Sub-sampled updates every 3 ticks for nearby off-screen agents.
   - **Tier 2 (Macro)**: Lightweight demographic simulation every 12 ticks for distant wilderness wanderers.
-- **O(1) Spatial Partitioning & Cached Subsystems**: Cell-based spatial hashing, per-tick building/wonder/military/faith lookup caches, Canvas 2D zoomed-out architectural/resource LOD, and periodic ruined-building and depleted-resource pruning keep tick times fast and frame pacing smooth across large empires (including 1,500+ agent stress tests).
+- **O(1) Spatial Partitioning & Cached Subsystems**: Cell-based spatial hashing, per-tick building/wonder/military/faith lookup caches, mip-cached terrain chunks, and periodic ruined-building and depleted-resource pruning keep tick times fast and frame pacing smooth up to 4,000 living agents.
 
 ---
 
@@ -97,7 +100,7 @@
 | **Toggle Ambient Audio** | Click **🎧 Ambient** in Controls | Enable or mute subtle era-reactive wind & harmonic soundscapes |
 | **Close Modal / Overlay** | `Escape` | Close open World Summary, Chancellery, or Guide modals |
 | **Pause / Resume** | `Spacebar` | Toggle simulation time pause |
-| **Speed Controls** | `⏸`, `0.5x`–`8x` buttons or `[` / `]` | Direct simulation clock pacing from Pause up to 8x blitz |
+| **Speed Controls** | `⏸`, `0.5x`–`8x`, `Max` (`16x`) or `[` / `]` | Direct simulation clock pacing from Pause up to Worker-sliced Max speed |
 | **Toggle 2.5D Mode** | Click `📐 2.5D View` button | Toggle between 2.5D Isometric and 2D Top-Down rendering |
 | **Cycle 3D Relief** | Click `⛰️ Relief` button | Cycle vertical elevation accentuation |
 | **Cycle Map Lenses** | `M` or click Map Lens Bar | Switch between `Standard`, `Diplomacy`, `Epochs`, `Trade & Sea`, `Density`, `Prosperity`, and `Creed` map overlays |
@@ -141,13 +144,13 @@ Open your browser and navigate to `http://localhost:3000`.
 
 ## 🧪 Automated Test Suites
 
-Aetheria maintains 41 comprehensive automated test suites enforcing 100% save/load determinism, the full 10-Epoch Human History progression, Scholar Knowledge, Governments & Laws, Politics/Lords/Vassals/Dynamic Regimes, Era Crises, rail logistics, radar SAM deterrence, terrain sculpting, curated scenarios, economic loops, living ecology, deeper structures, Lv 1–3 upgradable buildings, enduring heritage landmarks, continuous city expansion, historical agent lives, heirlooms, Named Wars, Milestone Timelines, Multi-Generation Lineages, Great Historical Figures, World Records, Naval Fleet Warfare, inspectable/followable entities, tactical weapon classes, formidable military mustering, lopsided peace treaties, Atomic Deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and high-population performance:
+Aetheria maintains 42 comprehensive automated test suites enforcing 100% save/load determinism, the full 10-Epoch Human History progression, Scholar Knowledge, Governments & Laws, Politics/Lords/Vassals/Dynamic Regimes, Era Crises, rail logistics, radar SAM deterrence, terrain sculpting, curated scenarios, economic loops, living ecology, deeper structures, Lv 1–3 upgradable buildings, enduring heritage landmarks, continuous city expansion, historical agent lives, heirlooms, Named Wars, Milestone Timelines, Multi-Generation Lineages, Great Historical Figures, World Records, Naval Fleet Warfare, inspectable/followable entities, tactical weapon classes, formidable military mustering, lopsided peace treaties, Atomic Deterrence, fortifications, maritime logistics, bridge engineering, espionage/wonders, procedural creeds, cemeteries & conjured spirits, paved roads, splinter settlements, dynamic seasons, festivals, Golden Ages, trade fairs, coalitions, refugee relief, disaster aid, cultural telemetry, and Web Worker / 4,000-agent colossal scale performance:
 
 ```bash
-# Run all 41 automated test suites (CI parity)
+# Run all 42 automated test suites (CI parity)
 npm test
 
-# Run fast verification & determinism tier (29 rapid suites)
+# Run fast verification & determinism tier (30 rapid suites)
 npm run test:fast
 
 # Run deep multi-thousand-tick endurance tier (12 suites)
@@ -206,6 +209,7 @@ npm run build
 | **Camera Navigation & Inspectables** | `tests/phase28_camera_and_inspectables.mjs` | Inspect payloads, live refresh/death/sink/disband cleanup, and click hit-testing across naval vessels, warbands, and wildlife |
 | **Tactical Logistics, Radar, Sculpting & v1.28** | `tests/phase29_tactical_world_v128.mjs` | Rail convoys & wartime raiding, Radar SAM warhead interception & save/load parity, Terrain sculpting & Wonder boost, and all 5 Curated Scenarios |
 | **Kings, Court Lords, Councils & Regimes** | `tests/politics_lords_vassals_regimes.mjs` | Sovereign/court lord/vassal offices & ambitions, ruling councils & policy-linked ministerial seats, roll-call decrees, overlord defense & vassal war levies/rebellions, Republic/Democracy elections, military coups, civic revolutions, Chronicle logs & save/load determinism |
+| **Web Worker & 4,000-Agent Colossal Scale** | `tests/worker_colossal_4000.mjs` | Zero-copy binary SoA `frameBuffer` pack/unpack parity, Worker proxy teardown safety, `4,000`-agent Colossal scale at `Max` (`16x`) speed, crowd-batched 60 FPS Canvas sweeps, divine/council RPCs & save/load round-trip |
 
 ---
 
@@ -264,8 +268,9 @@ git push -u origin main
 │   │   ├── crisisSystem.js     # World-shaping Era Crises & interactive countermeasures
 │   │   ├── chronicleSystem.js  # Living historical chronicle and event logger
 │   │   └── religionSystem.js   # Beliefs, temples, missionaries, and inquisitions
-│   └── utils/             # Deterministic PRNG, math, spatial hashing & gzipped IndexedDB saveStorage.ts
-├── tests/                 # 41 automated regression & determinism test suites
+│   ├── utils/             # Deterministic PRNG, math, spatial hashing & gzipped IndexedDB saveStorage.ts
+│   └── worker/            # Dedicated Web Worker simulation runtime, binary SoA frameBuffer & proxy
+├── tests/                 # 42 automated regression, Worker scale & determinism test suites
 ├── index.html             # HTML5 entry point
 ├── package.json           # Scripts and dependencies
 └── vite.config.ts         # Vite bundler configuration (relative base for Pages)

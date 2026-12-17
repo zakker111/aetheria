@@ -1149,6 +1149,7 @@ export class SettlementSystem {
         }
       }
 
+      let openHouseIdx = 0;
       if (!settlement.agentIds) continue;
       for (const agentId of settlement.agentIds) {
         const agent = aliveById.get(agentId);
@@ -1161,9 +1162,27 @@ export class SettlementSystem {
         if (agent.homeId != null && !validHouseById.has(agent.homeId)) {
           agent.homeId = null;
         }
-        const openHouse = houses.find(h => (h.residentIds?.length || 0) < this.getHouseCapacity(h));
-        if (openHouse) {
-          this.claimHome(agentId, agent.x, agent.y, sid);
+        while (openHouseIdx < houses.length) {
+          const oh = houses[openHouseIdx];
+          if ((oh.residentIds?.length || 0) < this.getHouseCapacity(oh)) break;
+          openHouseIdx++;
+        }
+        if (openHouseIdx < houses.length) {
+          const h = houses[openHouseIdx];
+          if (!Array.isArray(h.residentIds)) h.residentIds = h.ownerId != null ? [h.ownerId] : [];
+          if (!h.residentIds.includes(agentId)) h.residentIds.push(agentId);
+          if (h.ownerId == null) h.ownerId = h.residentIds[0] ?? agentId;
+          agent.homeId = h.id;
+          const prevHome = this.homes.get(agentId);
+          this.homes.set(agentId, {
+            x: h.x,
+            y: h.y,
+            settledAt: prevHome?.settledAt ?? (this.sim?.clock?.tick ?? 0),
+            level: h.level || 1,
+            storage: prevHome?.storage || { food: 0, wood: 0, ore: 0 },
+            buildingId: h.id,
+            isCommunal: false,
+          });
         }
       }
     }
@@ -1181,10 +1200,19 @@ export class SettlementSystem {
     const cy = Math.floor(centerY);
     if (!this._claimCache) this._claimCache = new Map();
     const prev = this._claimCache.get(settlementId);
-    if (territory.size > 0 && prev && prev.cx === cx && prev.cy === cy && prev.r === radius) {
-      return;
+    if (territory.size > 0 && prev) {
+      if (prev.cx === cx && prev.cy === cy && prev.r === radius) return;
+      // Minor claims (e.g. claimHome r=6) fully inside an already-claimed perimeter need no tile adds or cache churn
+      if (radius < prev.r) {
+        const dx = cx - prev.cx;
+        const dy = cy - prev.cy;
+        const margin = prev.r - radius;
+        if (margin >= 0 && dx * dx + dy * dy <= margin * margin) return;
+      }
     }
-    this._claimCache.set(settlementId, { cx, cy, r: radius });
+    if (!prev || radius >= prev.r) {
+      this._claimCache.set(settlementId, { cx, cy, r: radius });
+    }
 
     const r2 = radius * radius;
     for (let dy = -radius; dy <= radius; dy++) {
@@ -1344,15 +1372,17 @@ export class SettlementSystem {
   // Serialize for save/load
   serialize() {
     return {
-      settlements: Array.from(this.settlements.entries()).map(([id, s]) => [
-        id,
-        {
+      settlements: Array.from(this.settlements.entries()).map(([id, s]) => {
+        const clean = {
           ...s,
           agentIds: Array.from(s.agentIds),
           previousPopulation: s.previousPopulation || s.population,
           history: Array.isArray(s.history) ? s.history.map(h => ({ ...h })) : []
-        }
-      ]),
+        };
+        delete clean._macroBachelors;
+        delete clean._macroBachelorsTick;
+        return [id, clean];
+      }),
       agentSettlementMap: Array.from(this.agentSettlementMap.entries()),
       homes: Array.from(this.homes.entries()),
       territories: Array.from(this.territories.entries()).map(([id, tiles]) => [id, Array.from(tiles)]),

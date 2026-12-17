@@ -343,7 +343,8 @@ export class ReligionSystem {
      */
     updateFaith() {
         const buildings = this.worldState.buildings || [];
-        const temples = [];
+        const temples = this._templesBuf || (this._templesBuf = []);
+        temples.length = 0;
         for (let i = 0; i < buildings.length; i++) {
             const b = buildings[i];
             if (this._isActiveSacredBuilding(b)) {
@@ -351,38 +352,42 @@ export class ReligionSystem {
             }
         }
         const hasTemples = temples.length > 0;
+        const decay = this.faithDecayRate;
 
         const agents = this.worldState.agents || [];
-        for (let aIdx = 0; aIdx < agents.length; aIdx++) {
+        for (let aIdx = 0, aLen = agents.length; aIdx < aLen; aIdx++) {
             const agent = agents[aIdx];
             if (agent.dead || agent.alive === false) continue;
             
             if (!agent.religion) this.initReligionEntity(agent);
+            const rel = agent.religion;
             
             // Natural faith decay
-            agent.religion.faith -= this.faithDecayRate;
+            let f = rel.faith - decay;
             
             // Bonus if near temple (squared distance check, no square roots)
             if (hasTemples) {
+                const ax = agent.x, ay = agent.y;
                 for (let i = 0; i < temples.length; i++) {
                     const t = temples[i];
-                    const dx = agent.x - t.x;
-                    const dy = agent.y - t.y;
-                    if (dx * dx + dy * dy <= 25) { // dist <= 5
-                        agent.religion.faith += 0.1; // Temple bonus
+                    const dx = ax - t.x;
+                    const dy = ay - t.y;
+                    if (dx * dx + dy * dy <= 25) {
+                        f += 0.1;
                         break;
                     }
                 }
             }
             
-            // Clamp faith
-            agent.religion.faith = Math.max(0, Math.min(100, agent.religion.faith));
+            if (f < 0) f = 0;
+            else if (f > 100) f = 100;
+            rel.faith = f;
             
-            // Check priest emergence (reusing already filtered temples list)
-            if (hasTemples) this.checkPriestEmergence(agent, temples);
+            if (hasTemples && f >= 80 && !rel.isPriest) {
+                this.checkPriestEmergence(agent, temples);
+            }
             
-            // If priest died or lost faith, demote
-            if (agent.religion.isPriest && agent.religion.faith < 30) {
+            if (rel.isPriest && f < 30) {
                 this.demoteFromPriest(agent);
             }
         }
@@ -431,19 +436,20 @@ export class ReligionSystem {
      * Perform a ritual at a temple
      */
     performRitual(priest, temple) {
-        // Find nearby agents of same faction
-        const nearbyAgents = (this.worldState.agents || []).filter(a => {
-            if (a.dead || a.id === priest.id) return false;
-            if (a.factionId !== priest.factionId) return false;
-            return distance(a.x, a.y, temple.x, temple.y) <= 8;
-        });
-        
-        // Apply faith buff to nearby agents
-        for (const agent of nearbyAgents) {
+        const candidates = this.worldState._getAgentScan
+            ? this.worldState._getAgentScan(Math.floor(temple.x), Math.floor(temple.y), 8)
+            : (this.worldState.agents || []);
+        let participants = 0;
+        for (let i = 0; i < candidates.length; i++) {
+            const agent = candidates[i];
+            if (!agent || agent.dead || agent.alive === false || agent.id === priest.id) continue;
+            if (agent.factionId !== priest.factionId) continue;
+            const dx = agent.x - temple.x;
+            const dy = agent.y - temple.y;
+            if (dx * dx + dy * dy > 64) continue;
+            participants++;
             if (!agent.religion) this.initReligionEntity(agent);
             agent.religion.faith = Math.min(100, agent.religion.faith + 15);
-            
-            // Also boost morale
             if (agent.needs && agent.needs.morale) {
                 agent.needs.morale = Math.min(100, agent.needs.morale + 10);
             }
@@ -453,7 +459,7 @@ export class ReligionSystem {
         this.worldState.events.trigger('ritual_performed', {
             priest: priest,
             temple: temple,
-            participants: nearbyAgents.length,
+            participants,
             effects: {
                 faithBoost: 15,
                 moraleBoost: 10,
@@ -662,8 +668,18 @@ export class ReligionSystem {
      */
     checkHolyWars() {
         if (!this.simulation || !this.simulation.diplomacySystem || !this.simulation.settlementSystem) return;
+        const diplo = this.simulation.diplomacySystem;
         const smap = this.simulation.settlementSystem.settlements;
         if (smap.size < 2) return;
+        // Fast check: if no settlement pair is currently in "tension", holy war check is a guaranteed no-op
+        let hasTension = false;
+        if (diplo.relations) {
+            for (const rel of diplo.relations.values()) {
+                if (rel && rel.status === "tension") { hasTension = true; break; }
+            }
+        }
+        if (!hasTension) return;
+
         const settlements = Array.from(smap.values());
         const count = settlements.length;
 
@@ -672,8 +688,6 @@ export class ReligionSystem {
         for (let i = 0; i < count; i++) {
             faiths[i] = this.getDominantFaith(settlements[i]);
         }
-
-        const diplo = this.simulation.diplomacySystem;
         for (let i = 0; i < count; i++) {
             const s1 = settlements[i];
             const f1 = faiths[i];
@@ -816,17 +830,37 @@ export class ReligionSystem {
             sp.y = cy + Math.sin(sp.phase) * 1.4;
 
             if (tick % 10 === 0) {
-                for (let j = 0; j < agents.length; j++) {
-                    const a = agents[j];
-                    if (!a || !a.alive) continue;
-                    if (sp.settlementId != null && a.settlementId !== sp.settlementId) continue;
-                    const dx = a.x - sp.x;
-                    const dy = a.y - sp.y;
-                    if (dx * dx + dy * dy <= 36) { // radius 6
-                        if (a.religion) a.religion.faith = Math.min(100, (a.religion.faith || 50) + 1.5);
-                        if (a.needs) {
-                            a.needs.social = Math.min(100, (a.needs.social ?? 50) + 1.2);
-                            if (a.needs.morale != null) a.needs.morale = Math.min(100, a.needs.morale + 1.2);
+                const settlement = sp.settlementId != null ? sim.settlementSystem?.settlements?.get(sp.settlementId) : null;
+                if (settlement?.agentIds && typeof sim._agentById === 'function') {
+                    for (const aid of settlement.agentIds) {
+                        const a = sim._agentById(aid);
+                        if (!a || !a.alive) continue;
+                        const dx = a.x - sp.x;
+                        const dy = a.y - sp.y;
+                        if (dx * dx + dy * dy <= 36) { // radius 6
+                            if (a.religion) a.religion.faith = Math.min(100, (a.religion.faith || 50) + 1.5);
+                            if (a.needs) {
+                                a.needs.social = Math.min(100, (a.needs.social ?? 50) + 1.2);
+                                if (a.needs.morale != null) a.needs.morale = Math.min(100, a.needs.morale + 1.2);
+                            }
+                        }
+                    }
+                } else {
+                    const near = this.worldState?.getNearbyAgents
+                        ? this.worldState.getNearbyAgents(sp.x, sp.y, 6)
+                        : agents;
+                    for (let j = 0; j < near.length; j++) {
+                        const a = near[j];
+                        if (!a || !a.alive) continue;
+                        if (sp.settlementId != null && a.settlementId !== sp.settlementId) continue;
+                        const dx = a.x - sp.x;
+                        const dy = a.y - sp.y;
+                        if (dx * dx + dy * dy <= 36) { // radius 6
+                            if (a.religion) a.religion.faith = Math.min(100, (a.religion.faith || 50) + 1.5);
+                            if (a.needs) {
+                                a.needs.social = Math.min(100, (a.needs.social ?? 50) + 1.2);
+                                if (a.needs.morale != null) a.needs.morale = Math.min(100, a.needs.morale + 1.2);
+                            }
                         }
                     }
                 }

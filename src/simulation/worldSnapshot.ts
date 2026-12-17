@@ -775,7 +775,7 @@ export function buildWorldHudSnapshot(
     time,
     season,
     worldSeed,
-    agentCount: Array.isArray(sim.agents) ? sim.agents.length : 0,
+    agentCount: sim.agentsFrame?.count ?? (Array.isArray(sim.agents) ? sim.agents.length : 0),
     births: sim.birthsThisSession || 0,
     deaths: sim.deathsThisSession || 0,
     avgDeathAge: sim.mortalityStats?.averageAgeAtDeath || 0,

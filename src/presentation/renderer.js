@@ -24,8 +24,15 @@ import {
   render25DVessel,
   render25DAgent,
   render25DTrain,
-  drawThoughtIcon
+  drawThoughtIcon,
+  createCrowdBatchPool,
+  resetCrowdBatchPool,
+  pushCrowdBatchPip,
+  flushCrowdBatch,
+  getCrowdBucketFromFlags,
+  getCrowdBucketFromAgent
 } from "./passes/entitiesPass.js";
+import { fillScratchAgentFromPacked, SPECIES_ENUM } from "../worker/frameBuffer";
 import {
   hexToRgba,
   renderSettlementTerritories,
@@ -97,6 +104,12 @@ export class CanvasRenderer {
     this._renderItemPool = [];
     this._poolIndex = 0;
     this._seenBuildingIds = new Set();
+    this._crowdBatchPool = createCrowdBatchPool();
+    this._scratchAgent = {};
+    this._hoverScratchAgent = {};
+    this._scratchAnimal = { id: 0, species: "deer", x: 0, y: 0, _fromX: 0, _fromY: 0, alive: true, _facing: 1, _animCycle: 0, _movingHoldUntil: 0 };
+    this._detailedAnimCache = new Map();
+    this._packedCoordBuf = { x: 0, y: 0 };
     this._pN = { x: 0, y: 0 };
     this._pE = { x: 0, y: 0 };
     this._pS = { x: 0, y: 0 };
@@ -223,10 +236,12 @@ export class CanvasRenderer {
   initClouds() {
     this.clouds = [];
     const count = 14;
+    const w = this.world?.width || 160;
+    const h = this.world?.height || 160;
     for (let i = 0; i < count; i++) {
       this.clouds.push({
-        x: _visualRng.next() * (this.world.width + 40) - 20,
-        y: _visualRng.next() * (this.world.height + 40) - 20,
+        x: _visualRng.next() * (w + 40) - 20,
+        y: _visualRng.next() * (h + 40) - 20,
         speed: 0.02 + _visualRng.next() * 0.03,
         size: 8 + _visualRng.next() * 14,
         opacity: 0.22 + _visualRng.next() * 0.22,
@@ -336,8 +351,10 @@ export class CanvasRenderer {
           this.camera.y -= dy / this.camera.zoom;
         }
 
-        this.camera.x = Math.max(-5, Math.min(this.world.width + 5, this.camera.x));
-        this.camera.y = Math.max(-5, Math.min(this.world.height + 5, this.camera.y));
+        const maxW = (this.world?.width ?? 160) + 5;
+        const maxH = (this.world?.height ?? 160) + 5;
+        this.camera.x = Math.max(-5, Math.min(maxW, this.camera.x));
+        this.camera.y = Math.max(-5, Math.min(maxH, this.camera.y));
         this.camera.targetX = this.camera.x;
         this.camera.targetY = this.camera.y;
         this.followAgentId = null;
@@ -439,8 +456,10 @@ export class CanvasRenderer {
           this.camera.y -= dy / this.camera.zoom;
         }
 
-        this.camera.x = Math.max(-5, Math.min(this.world.width + 5, this.camera.x));
-        this.camera.y = Math.max(-5, Math.min(this.world.height + 5, this.camera.y));
+        const maxW = (this.world?.width ?? 160) + 5;
+        const maxH = (this.world?.height ?? 160) + 5;
+        this.camera.x = Math.max(-5, Math.min(maxW, this.camera.x));
+        this.camera.y = Math.max(-5, Math.min(maxH, this.camera.y));
         this.camera.targetX = this.camera.x;
         this.camera.targetY = this.camera.y;
         this.followAgentId = null;
@@ -602,6 +621,61 @@ export class CanvasRenderer {
       }
     }
 
+    // Worker proxy path: world.getEntitiesNear() returns [] so scan packed SoA agents + mirrored buildings/resources
+    if (entities.length === 0 && (sim.agentsFrame || sim.isWorkerProxy)) {
+      const af = sim.agentsFrame;
+      if (af && af.count > 0) {
+        let bestSlot = -1;
+        let bestDistSq = bestAgentDist * bestAgentDist;
+        for (let i = 0; i < af.count; i++) {
+          if ((af.flags0[i] & 1) === 0) continue;
+          const dx = af.x[i] - wx;
+          const dy = af.y[i] - wy;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestSlot = i;
+          }
+        }
+        if (bestSlot >= 0) {
+          bestAgentDist = Math.sqrt(bestDistSq);
+          bestAgent = fillScratchAgentFromPacked(af, bestSlot, sim.palette || [], this._hoverScratchAgent);
+          const hint = sim.getHoverHint?.(bestAgent.id);
+          if (hint) {
+            bestAgent.fullName = hint.fullName;
+            bestAgent.name = hint.name || hint.fullName;
+            bestAgent.jobTitle = hint.jobTitle;
+            bestAgent.greatFigure = hint.greatFigure || (hint.greatFigureTitle ? { title: hint.greatFigureTitle } : null);
+            bestAgent.kills = hint.kills;
+          }
+        }
+      }
+      const bList = sim.buildings;
+      if (bList) {
+        for (let i = 0; i < bList.length; i++) {
+          const b = bList[i];
+          if (!b || b.isRuined || b.destroyed) continue;
+          const d = Math.hypot((b.x ?? 0) - wx, (b.y ?? 0) - wy);
+          if (d < bestBuildingDist) {
+            bestBuildingDist = d;
+            bestBuilding = b;
+          }
+        }
+      }
+      const rList = sim.resources;
+      if (rList) {
+        for (let i = 0; i < rList.length; i++) {
+          const rItem = rList[i];
+          if (!rItem || rItem.destroyed || (rItem.amount ?? 0) <= 0) continue;
+          const d = Math.hypot((rItem.x ?? 0) - wx, (rItem.y ?? 0) - wy);
+          if (d < bestResourceDist) {
+            bestResourceDist = d;
+            bestResource = rItem;
+          }
+        }
+      }
+    }
+
     if (bestAgent) {
       const st = bestAgent.settlementId ? sim.settlementSystem?.settlements?.get(bestAgent.settlementId) : null;
       const wType = bestAgent.combat?.weaponType;
@@ -724,7 +798,38 @@ export class CanvasRenderer {
       }
     }
 
-    if (sim.animalSystem?.animals?.length > 0) {
+    const anf = sim.animalsFrame;
+    if (anf && anf.count > 0) {
+      let bestSlot = -1;
+      let bestADistSq = 1.65 * 1.65;
+      for (let i = 0; i < anf.count; i++) {
+        const dx = anf.x[i] - wx;
+        const dy = anf.y[i] - wy;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestADistSq) {
+          bestADistSq = dSq;
+          bestSlot = i;
+        }
+      }
+      if (bestSlot >= 0) {
+        const f = anf.flags[bestSlot];
+        const sp = SPECIES_ENUM[f & 0x7] || "deer";
+        const fleeing = (f & 8) !== 0;
+        const age = (f >>> 4) & 0x1ff;
+        const spLabels = { deer: "Forest Deer", boar: "Wild Boar", wolf: "Timber Wolf" };
+        const stateTxt = fleeing ? "Fleeing" : sp === "wolf" ? "Hunting" : "Foraging";
+        emitHoverPreview({
+          kind: "animal",
+          title: `${sp === "wolf" ? "🐺" : sp === "boar" ? "🐗" : "🦌"} ${spLabels[sp] || "Wildlife"}`,
+          subtitle: `${sp === "wolf" ? "Apex Predator" : "Wild Herd"} · ${stateTxt}`,
+          meta: `HP ${Math.round(anf.hp[bestSlot] ?? 40)} · Age ${age}`,
+          badgeColor: sp === "wolf" ? "#f97316" : "#34d399",
+          screenX: e.clientX,
+          screenY: e.clientY,
+        });
+        return;
+      }
+    } else if (sim.animalSystem?.animals?.length > 0) {
       let bestAnimal = null;
       let bestADist = 1.65;
       const animals = sim.animalSystem.animals;
@@ -1000,8 +1105,8 @@ export class CanvasRenderer {
 
       wx = this.camera.x + (u + v) * 0.5;
       wy = this.camera.y + (v - u) * 0.5;
-      wx = Math.max(0, Math.min(this.world.width - 0.01, wx));
-      wy = Math.max(0, Math.min(this.world.height - 0.01, wy));
+      wx = Math.max(0, Math.min((this.world?.width ?? 160) - 0.01, wx));
+      wy = Math.max(0, Math.min((this.world?.height ?? 160) - 0.01, wy));
       estElev = this.getInterpolatedElevation(wx, wy);
     }
 
@@ -1192,12 +1297,25 @@ export class CanvasRenderer {
           }
         }
       } else if (activeFollow.kind === "animal") {
-        const an = (this.simulation.animalSystem?.animals || []).find(item => item && item.id === activeFollow.id && item.alive !== false);
-        if (an) {
-          const coords = this.getEntityRenderCoords(an);
-          this.camera.targetX = coords.x;
-          this.camera.targetY = coords.y;
-          tracked = true;
+        const anf = this.simulation.animalsFrame;
+        if (anf && anf.count > 0) {
+          for (let i = 0; i < anf.count; i++) {
+            if (anf.id[i] === activeFollow.id) {
+              const coords = this.getPackedCoords(anf.x[i], anf.y[i], anf.prevX[i], anf.prevY[i]);
+              this.camera.targetX = coords.x;
+              this.camera.targetY = coords.y;
+              tracked = true;
+              break;
+            }
+          }
+        } else {
+          const an = (this.simulation.animalSystem?.animals || []).find(item => item && item.id === activeFollow.id && item.alive !== false);
+          if (an) {
+            const coords = this.getEntityRenderCoords(an);
+            this.camera.targetX = coords.x;
+            this.camera.targetY = coords.y;
+            tracked = true;
+          }
         }
       } else if (activeFollow.kind === "train") {
         const tr = (this.simulation.infrastructureSystem?.railConvoys || []).find(item => item && item.id === activeFollow.id && item.state !== "wrecked");
@@ -1224,6 +1342,7 @@ export class CanvasRenderer {
     const shakeDy = shakeMag > 0.15 ? Math.cos(this._shakePhase * 1.7 + 0.8) * shakeMag * 0.8 : 0;
 
     renderSkyAndBackdrop(this);
+    if (!this.world) return;
 
     const hasShake = shakeDx !== 0 || shakeDy !== 0;
     if (hasShake) {
@@ -1283,11 +1402,33 @@ export class CanvasRenderer {
     this.render25DDepthSortedEntities(minX, maxX, minY, maxY);
   }
 
+  getPackedCoords(x, y, prevX, prevY) {
+    const buf = this._packedCoordBuf;
+    const dx = x - prevX;
+    const dy = y - prevY;
+    if (dx === 0 && dy === 0) {
+      buf.x = x;
+      buf.y = y;
+      return buf;
+    }
+    if (dx * dx + dy * dy > 12.25) {
+      buf.x = x;
+      buf.y = y;
+      return buf;
+    }
+    const alpha = this._simSpeed > 0 ? this._tickAlpha : this._lastActiveAlpha;
+    buf.x = prevX + dx * alpha;
+    buf.y = prevY + dy * alpha;
+    return buf;
+  }
+
   render25DDepthSortedEntities(minX, maxX, minY, maxY) {
     this._poolIndex = 0;
     this._renderList.length = 0;
     const list = this._renderList;
     const zoom = this.camera.zoom;
+    const crowdPool = this._crowdBatchPool;
+    resetCrowdBatchPool(crowdPool);
 
     const resources = this.simulation.resources;
     if (resources) {
@@ -1373,45 +1514,150 @@ export class CanvasRenderer {
       }
     }
 
-    const animals = this.simulation.animalSystem?.animals;
-    if (animals) {
-      const aLen = animals.length;
-      for (let i = 0; i < aLen; i++) {
-        const a = animals[i];
-        if (a.alive === false) continue;
-        if (a.x < minX - 3 || a.x > maxX + 3 || a.y < minY - 3 || a.y > maxY + 3) {
-          if (a._rx !== undefined) {
-            a._rx = a.x; a._ry = a.y;
-            a._fromX = a.x; a._fromY = a.y;
-            a._animTick = this._currentSimTick;
-          }
-          continue;
-        }
-        const coords = this.getEntityRenderCoords(a);
+    const animalsFrame = this.simulation.animalsFrame;
+    if (animalsFrame) {
+      const anCount = animalsFrame.count;
+      for (let i = 0; i < anCount; i++) {
+        const ax = animalsFrame.x[i];
+        const ay = animalsFrame.y[i];
+        if (ax < minX - 3 || ax > maxX + 3 || ay < minY - 3 || ay > maxY + 3) continue;
+        const coords = this.getPackedCoords(ax, ay, animalsFrame.prevX[i], animalsFrame.prevY[i]);
         if (coords.x >= minX - 1 && coords.x <= maxX + 1 && coords.y >= minY - 1 && coords.y <= maxY + 1) {
-          list.push(this.getRenderItem("animal", a, coords.x, coords.y, coords.x + coords.y + 0.2));
+          list.push(this.getRenderItem("packed_animal", i, coords.x, coords.y, coords.x + coords.y + 0.2));
+        }
+      }
+    } else {
+      const animals = this.simulation.animalSystem?.animals;
+      if (animals) {
+        const aLen = animals.length;
+        for (let i = 0; i < aLen; i++) {
+          const a = animals[i];
+          if (a.alive === false) continue;
+          if (a.x < minX - 3 || a.x > maxX + 3 || a.y < minY - 3 || a.y > maxY + 3) {
+            if (a._rx !== undefined) {
+              a._rx = a.x; a._ry = a.y;
+              a._fromX = a.x; a._fromY = a.y;
+              a._animTick = this._currentSimTick;
+            }
+            continue;
+          }
+          const coords = this.getEntityRenderCoords(a);
+          if (coords.x >= minX - 1 && coords.x <= maxX + 1 && coords.y >= minY - 1 && coords.y <= maxY + 1) {
+            list.push(this.getRenderItem("animal", a, coords.x, coords.y, coords.x + coords.y + 0.2));
+          }
         }
       }
     }
 
-    const agents = this.simulation.agents;
-    if (agents) {
-      const agLen = agents.length;
-      for (let i = 0; i < agLen; i++) {
-        const ag = agents[i];
-        if (!ag.alive) continue;
-        if (ag.x < minX - 3 || ag.x > maxX + 3 || ag.y < minY - 3 || ag.y > maxY + 3) {
-          if (ag._rx !== undefined) {
-            ag._rx = ag.x; ag._ry = ag.y;
-            ag._fromX = ag.x; ag._fromY = ag.y;
-            ag._animTick = this._currentSimTick;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const padX = Math.max(48, zoom * 3.5);
+    const padTop = Math.max(64, zoom * 4.5);
+    const padBtm = Math.max(96, zoom * 6.5);
+    const screen = this._renderScreenBuf || (this._renderScreenBuf = { x: 0, y: 0 });
+    const selectedId = this.selectedEntity ? (this.selectedEntity.id ?? this.selectedEntity.entity?.id ?? null) : null;
+    const batchHeads = zoom >= 4.2;
+
+    const agentsFrame = this.simulation.agentsFrame;
+    let useCrowdBatching = false;
+
+    if (agentsFrame) {
+      const agCount = agentsFrame.count;
+      let visibleCount = 0;
+      if (zoom >= 8.0 && agCount > 0) {
+        for (let i = 0; i < agCount; i++) {
+          if ((agentsFrame.flags0[i] & 1) === 0) continue;
+          const ax = agentsFrame.x[i];
+          const ay = agentsFrame.y[i];
+          if (ax >= minX - 1 && ax <= maxX + 1 && ay >= minY - 1 && ay <= maxY + 1) {
+            visibleCount++;
+            if (visibleCount > 350) break;
           }
-          continue;
         }
-        const coords = this.getEntityRenderCoords(ag);
-        if (coords.x >= minX - 1 && coords.x <= maxX + 1 && coords.y >= minY - 1 && coords.y <= maxY + 1) {
-          const isFlying = ag.combatRole === "plane" || ag.combat?.isFlying;
-          list.push(this.getRenderItem("agent", ag, coords.x, coords.y, coords.x + coords.y + (isFlying ? 4.5 : 0.3)));
+      }
+      useCrowdBatching = zoom < 8.0 || visibleCount > 350;
+
+      for (let i = 0; i < agCount; i++) {
+        const f0 = agentsFrame.flags0[i];
+        if ((f0 & 1) === 0) continue;
+        const ax = agentsFrame.x[i];
+        const ay = agentsFrame.y[i];
+        if (ax < minX - 3 || ax > maxX + 3 || ay < minY - 3 || ay > maxY + 3) continue;
+        const coords = this.getPackedCoords(ax, ay, agentsFrame.prevX[i], agentsFrame.prevY[i]);
+        const cx = coords.x;
+        const cy = coords.y;
+        if (cx < minX - 1 || cx > maxX + 1 || cy < minY - 1 || cy > maxY + 1) continue;
+
+        const isFlying = (f0 & (1 << 11)) !== 0;
+        const isTank = (f0 & (1 << 10)) !== 0;
+        const isMonarch = (f0 & (1 << 1)) !== 0;
+        const isMilitary = (f0 & (1 << 2)) !== 0;
+        const isRaider = (f0 & (1 << 3)) !== 0;
+        const jobIdx = (f0 >>> 16) & 0x1f;
+        const isSelected = selectedId != null && agentsFrame.id[i] === selectedId;
+
+        if (!useCrowdBatching || isMonarch || isMilitary || isRaider || isTank || isFlying || jobIdx === 8 || isSelected) {
+          list.push(this.getRenderItem("packed_agent", i, cx, cy, cx + cy + (isFlying ? 4.5 : 0.3)));
+        } else {
+          const elev = this.getInterpolatedElevation(cx, cy);
+          this.worldToScreenFast(cx, cy, elev, screen);
+          if (screen.x >= -padX && screen.x <= cw + padX && screen.y >= -padTop && screen.y <= ch + padBtm) {
+            pushCrowdBatchPip(crowdPool, getCrowdBucketFromFlags(f0), screen.x, screen.y, batchHeads);
+          }
+        }
+      }
+    } else {
+      const agents = this.simulation.agents;
+      if (agents) {
+        const agLen = agents.length;
+        let visibleCount = 0;
+        if (zoom >= 8.0 && agLen > 0) {
+          for (let i = 0; i < agLen; i++) {
+            const ag = agents[i];
+            if (!ag.alive) continue;
+            if (ag.x >= minX - 1 && ag.x <= maxX + 1 && ag.y >= minY - 1 && ag.y <= maxY + 1) {
+              visibleCount++;
+              if (visibleCount > 350) break;
+            }
+          }
+        }
+        useCrowdBatching = zoom < 8.0 || visibleCount > 350;
+
+        for (let i = 0; i < agLen; i++) {
+          const ag = agents[i];
+          if (!ag.alive) continue;
+          if (ag.x < minX - 3 || ag.x > maxX + 3 || ag.y < minY - 3 || ag.y > maxY + 3) {
+            if (ag._rx !== undefined) {
+              ag._rx = ag.x; ag._ry = ag.y;
+              ag._fromX = ag.x; ag._fromY = ag.y;
+              ag._animTick = this._currentSimTick;
+            }
+            continue;
+          }
+          const coords = this.getEntityRenderCoords(ag);
+          const cx = coords.x;
+          const cy = coords.y;
+          if (cx >= minX - 1 && cx <= maxX + 1 && cy >= minY - 1 && cy <= maxY + 1) {
+            const combatRole = ag.combatRole || ag.combat?.weaponType;
+            const isFlying = combatRole === "plane" || ag.combat?.isFlying;
+            const isPriority =
+              ag.isMonarch ||
+              ag.militaryDuty ||
+              ag.job === "soldier" ||
+              ag.isExternalRaider ||
+              combatRole === "tank" ||
+              isFlying ||
+              (selectedId != null && ag.id === selectedId);
+            if (!useCrowdBatching || isPriority) {
+              list.push(this.getRenderItem("agent", ag, cx, cy, cx + cy + (isFlying ? 4.5 : 0.3)));
+            } else {
+              const elev = this.getInterpolatedElevation(cx, cy);
+              this.worldToScreenFast(cx, cy, elev, screen);
+              if (screen.x >= -padX && screen.x <= cw + padX && screen.y >= -padTop && screen.y <= ch + padBtm) {
+                pushCrowdBatchPip(crowdPool, getCrowdBucketFromAgent(ag), screen.x, screen.y, batchHeads);
+              }
+            }
+          }
         }
       }
     }
@@ -1458,13 +1704,13 @@ export class CanvasRenderer {
     list.sort((a, b) => a.depth - b.depth);
 
     const len = list.length;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
-    const padX = Math.max(48, zoom * 3.5);
-    const padTop = Math.max(64, zoom * 4.5);
-    const padBtm = Math.max(96, zoom * 6.5);
-    const screen = this._renderScreenBuf || (this._renderScreenBuf = { x: 0, y: 0 });
     const sculptEpoch = this._terrainSculptEpoch || 0;
+    const palette = this.simulation.palette || [];
+    const scratchAgent = this._scratchAgent;
+    const scratchAnimal = this._scratchAnimal;
+    const animCache = this._detailedAnimCache;
+    if (animCache.size > 1200) animCache.clear();
+
     for (let i = 0; i < len; i++) {
       const item = list[i];
       const kind = item.kind;
@@ -1507,6 +1753,30 @@ export class CanvasRenderer {
         case "animal":
           render25DAnimal(this, item.entity, screen, elev);
           break;
+        case "packed_animal": {
+          const slot = item.entity;
+          const af = animalsFrame;
+          const f = af.flags[slot];
+          scratchAnimal.id = af.id[slot];
+          scratchAnimal.x = af.x[slot];
+          scratchAnimal.y = af.y[slot];
+          scratchAnimal._fromX = af.prevX[slot];
+          scratchAnimal._fromY = af.prevY[slot];
+          scratchAnimal.species = SPECIES_ENUM[f & 0x7] || "deer";
+          let anim = animCache.get(-scratchAnimal.id - 1);
+          if (!anim) {
+            anim = { walkCycle: 0, facing: 1, movingHoldUntil: 0 };
+            animCache.set(-scratchAnimal.id - 1, anim);
+          }
+          scratchAnimal._animCycle = anim.walkCycle;
+          scratchAnimal._facing = anim.facing;
+          scratchAnimal._movingHoldUntil = anim.movingHoldUntil;
+          render25DAnimal(this, scratchAnimal, screen, elev);
+          anim.walkCycle = scratchAnimal._animCycle;
+          anim.facing = scratchAnimal._facing;
+          anim.movingHoldUntil = scratchAnimal._movingHoldUntil;
+          break;
+        }
         case "vessel":
           render25DVessel(this, item.entity, screen, elev);
           break;
@@ -1516,8 +1786,27 @@ export class CanvasRenderer {
         case "agent":
           render25DAgent(this, item.entity, screen, elev);
           break;
+        case "packed_agent": {
+          const slot = item.entity;
+          fillScratchAgentFromPacked(agentsFrame, slot, palette, scratchAgent);
+          let anim = animCache.get(scratchAgent.id);
+          if (!anim) {
+            anim = { walkCycle: 0, facing: 1, movingHoldUntil: 0 };
+            animCache.set(scratchAgent.id, anim);
+          }
+          scratchAgent._walkCycle = anim.walkCycle;
+          scratchAgent._facing = anim.facing;
+          scratchAgent._movingHoldUntil = anim.movingHoldUntil;
+          render25DAgent(this, scratchAgent, screen, elev);
+          anim.walkCycle = scratchAgent._walkCycle;
+          anim.facing = scratchAgent._facing;
+          anim.movingHoldUntil = scratchAgent._movingHoldUntil;
+          break;
+        }
       }
     }
+
+    flushCrowdBatch(this.ctx, crowdPool, zoom, true);
 
     renderSpectralSpirits(this);
     renderSkullMonuments(this, minX, maxX, minY, maxY);
@@ -1586,8 +1875,8 @@ export class CanvasRenderer {
       this.followAgentId = null;
       this.followTarget = null;
     }
-    const targetX = Math.max(-5, Math.min(this.world.width + 5, x));
-    const targetY = Math.max(-5, Math.min(this.world.height + 5, y));
+    const targetX = Math.max(-5, Math.min((this.world?.width ?? 160) + 5, x));
+    const targetY = Math.max(-5, Math.min((this.world?.height ?? 160) + 5, y));
     this.camera.targetX = targetX;
     this.camera.targetY = targetY;
     if (zoom != null) {

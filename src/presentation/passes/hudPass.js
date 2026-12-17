@@ -31,7 +31,12 @@ export function renderHUD(r) {
     ? (r.world.countFires?.() || 0)
     : 0;
   let pop = 0;
-  if (sim.agents) {
+  if (sim.agentsFrame) {
+    const af = sim.agentsFrame;
+    for (let i = 0; i < af.count; i++) {
+      if ((af.flags0[i] & 1) !== 0) pop++;
+    }
+  } else if (sim.agents) {
     for (let i = 0; i < sim.agents.length; i++) {
       if (sim.agents[i].alive) pop++;
     }
@@ -167,10 +172,27 @@ export function renderSelectionReticle(r) {
     }
   } else if (kind === "animal") {
     if (sim && e?.id != null) {
-      const liveAn = (sim.animalSystem?.animals || []).find((a) => a && a.id === e.id);
-      if (liveAn) e = liveAn;
+      const anf = sim.animalsFrame;
+      if (anf && anf.count > 0) {
+        let found = false;
+        for (let i = 0; i < anf.count; i++) {
+          if (anf.id[i] === e.id) {
+            liveCoords = r.getPackedCoords
+              ? { ...r.getPackedCoords(anf.x[i], anf.y[i], anf.prevX[i], anf.prevY[i]) }
+              : { x: anf.x[i], y: anf.y[i] };
+            found = true;
+            break;
+          }
+        }
+        if (!found) return;
+      } else {
+        const liveAn = (sim.animalSystem?.animals || []).find((a) => a && a.id === e.id);
+        if (liveAn) e = liveAn;
+        if (!e || e.alive === false) return;
+      }
+    } else if (!e || e.alive === false) {
+      return;
     }
-    if (!e || e.alive === false) return;
   } else if (kind === "train") {
     if (sim && e?.id != null) {
       const liveTr = (sim.infrastructureSystem?.railConvoys || []).find((c) => c && c.id === e.id);

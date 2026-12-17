@@ -23,6 +23,23 @@ export const WorldSummaryModal: React.FC<WorldSummaryModalProps> = ({
   onExportChronicle,
   onReturnToMenu,
 }) => {
+  const [, setModalRev] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!isOpen || !simulation) return;
+    simulation.refreshModalState?.();
+    const unsub = simulation.onModalSync?.(() => setModalRev((n: number) => n + 1));
+    const timer = simulation.isWorkerProxy
+      ? window.setInterval(() => {
+          simulation.refreshModalState?.();
+        }, 950)
+      : null;
+    return () => {
+      if (typeof unsub === 'function') unsub();
+      if (timer != null) window.clearInterval(timer);
+    };
+  }, [isOpen, simulation]);
+
   if (!isOpen || !simulation) return null;
 
   const tickNow = simulation.clock?.tick ?? 0;
@@ -36,6 +53,17 @@ export const WorldSummaryModal: React.FC<WorldSummaryModalProps> = ({
   const livingAgents = Array.isArray(simulation.agents)
     ? simulation.agents.filter((a: any) => a && a.alive)
     : [];
+  const livingAgentsCount = (() => {
+    const af = simulation.agentsFrame;
+    if (af) {
+      let c = 0;
+      for (let i = 0; i < af.count; i++) {
+        if ((af.flags0[i] & 1) !== 0) c++;
+      }
+      return c;
+    }
+    return livingAgents.length;
+  })();
   const totalBirths = simulation.totalBirths || 0;
   const totalDeaths = simulation.mortalityStats?.totalDeaths || 0;
 
@@ -182,8 +210,11 @@ export const WorldSummaryModal: React.FC<WorldSummaryModalProps> = ({
 
   // Notable legends (living + fallen heroes)
   const fallenHeroes = Array.isArray(simulation.fallenHeroes) ? simulation.fallenHeroes : [];
-  const livingHeroes = livingAgents
-    .filter((a: any) => a.isMonarch || (a.kills || 0) >= 2 || (a.buildingsBuilt || 0) >= 3 || Boolean(a.legendaryWeapon))
+  const workerHeroes = typeof simulation.getLivingHeroesSummary === 'function' ? simulation.getLivingHeroesSummary() : null;
+  const livingHeroes = (Array.isArray(workerHeroes) && workerHeroes.length > 0
+    ? [...workerHeroes]
+    : livingAgents.filter((a: any) => a.isMonarch || (a.kills || 0) >= 2 || (a.buildingsBuilt || 0) >= 3 || Boolean(a.legendaryWeapon))
+  )
     .sort((a: any, b: any) => ((b.kills || 0) + (b.buildingsBuilt || 0) * 2) - ((a.kills || 0) + (a.buildingsBuilt || 0) * 2))
     .slice(0, 4);
 
@@ -243,7 +274,7 @@ export const WorldSummaryModal: React.FC<WorldSummaryModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono-tabular">
             <div className="p-3.5 rounded-xl bg-slate-800/55 border border-white/8">
               <div className="text-[11px] text-slate-400">Living Population</div>
-              <div className="text-xl font-bold text-slate-50 mt-0.5">{livingAgents.length}</div>
+              <div className="text-xl font-bold text-slate-50 mt-0.5">{livingAgentsCount}</div>
               <div className="text-[11px] text-slate-400 mt-0.5">
                 {totalBirths} births · {totalDeaths} deaths
               </div>

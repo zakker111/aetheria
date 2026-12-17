@@ -4,7 +4,6 @@
  */
 
 import { ENTITY_TYPES, JOB_TYPES, BUILDING_TYPES } from '../core/constants.js';
-import { distance } from '../utils/math.js';
 import { RNG } from '../core/rng.js';
 
 export class ConstructionSystem {
@@ -320,55 +319,71 @@ export class ConstructionSystem {
      * Assign builder agents to construction sites
      */
     assignBuilders() {
-        const builders = (this.worldState.agents || []).filter(a => 
-            a.job === JOB_TYPES.BUILDER && !a.dead && !a.currentJob
-        );
+        const pending = this.pendingBuildings;
+        if (!pending || pending.length === 0) return;
+
+        const agents = this.worldState.agents;
+        if (!agents || agents.length === 0) return;
+
+        let hasOpenSite = false;
+        for (let i = 0; i < pending.length; i++) {
+            if (!pending[i].isComplete) { hasOpenSite = true; break; }
+        }
+        if (!hasOpenSite) return;
+
+        const builders = [];
+        const workerCountBySite = new Map();
+        for (let i = 0, len = agents.length; i < len; i++) {
+            const a = agents[i];
+            if (a.dead || a.alive === false) continue;
+            if (a.currentJob && a.currentJob.targetId != null) {
+                const tid = a.currentJob.targetId;
+                workerCountBySite.set(tid, (workerCountBySite.get(tid) || 0) + 1);
+            } else if (a.job === JOB_TYPES.BUILDER && !a.currentJob) {
+                builders.push(a);
+            }
+        }
+        if (builders.length === 0) return;
 
         // Resolve an agent's home settlement for territorial assignment rules
         const sim = this.simulation || this.worldState.simulation;
         const settleSys = sim?.settlementSystem;
-        const homeOf = (agent) => {
-            if (agent.settlementId != null) return agent.settlementId;
-            return settleSys?.agentSettlementMap?.get(agent.id) ?? null;
-        };
-        // Friendly check: same community, unowned site, or diplomatic score >= 40 and not at war
         const diplomacy = sim?.diplomacySystem;
-        const mayServe = (agent, building) => {
-            const siteSid = building.settlementId ?? null;
-            if (siteSid == null) return true;               // unowned site: anyone
-            const homeSid = homeOf(agent);
-            if (homeSid == null) return false;              // homeless agents skip owned sites
-            if (siteSid === homeSid) return true;           // own community always
-            if (!diplomacy) return true;                    // no diplomacy layer: all friendly
-            try {
-                const rel = diplomacy.getRelation(homeSid, siteSid);
-                return !!rel && rel.status !== 'war' && rel.score >= 40;
-            } catch { return false; }
-        };
-        
-        for (const building of this.pendingBuildings) {
+
+        for (let p = 0; p < pending.length; p++) {
+            const building = pending[p];
             if (building.isComplete) continue;
-            
-            // Check if already has enough workers
-            const currentWorkers = (this.worldState.agents || []).filter(a => 
-                a.currentJob && a.currentJob.targetId === building.id
-            ).length;
-            
+
+            const currentWorkers = workerCountBySite.get(building.id) || 0;
             const maxWorkers = Math.min(3, Math.ceil(building.width * building.height / 2));
             if (currentWorkers >= maxWorkers) continue;
-            
-            // Find nearby idle builder allowed on this site.
-            // Own-community builders are preferred; friendly settlements' builders
-            // may assist only when no local worker qualifies (cooperative labor).
-            const eligible = builders.filter(b => mayServe(b, building));
-            const nearbyBuilder = eligible.find(b => {
-                const d = distance(b.x, b.y, building.x, building.y);
-                return d < 15; // Aggro radius for jobs
-            });
-            
-            if (nearbyBuilder) {
+
+            const siteSid = building.settlementId ?? null;
+            let assignedIdx = -1;
+            for (let i = 0; i < builders.length; i++) {
+                const b = builders[i];
+                const dx = b.x - building.x;
+                const dy = b.y - building.y;
+                if (dx * dx + dy * dy >= 225) continue; // Aggro radius < 15
+                if (siteSid != null) {
+                    const homeSid = b.settlementId != null ? b.settlementId : (settleSys?.agentSettlementMap?.get(b.id) ?? null);
+                    if (homeSid == null) continue;
+                    if (siteSid !== homeSid && diplomacy) {
+                        try {
+                            const rel = diplomacy.getRelation(homeSid, siteSid);
+                            if (!rel || rel.status === 'war' || rel.score < 40) continue;
+                        } catch { continue; }
+                    }
+                }
+                assignedIdx = i;
+                break;
+            }
+
+            if (assignedIdx !== -1) {
+                const nearbyBuilder = builders[assignedIdx];
                 this.assignBuilderToSite(nearbyBuilder, building);
-                builders.splice(builders.indexOf(nearbyBuilder), 1);
+                builders.splice(assignedIdx, 1);
+                if (builders.length === 0) break;
             }
         }
     }
@@ -392,51 +407,64 @@ export class ConstructionSystem {
      * Update construction progress
      */
     updateConstruction() {
-        for (const building of this.pendingBuildings) {
-            if (building.isComplete) continue;
-            
-            // Count workers actively building
-            const workers = (this.worldState.agents || []).filter(a => 
-                a.currentJob && a.currentJob.targetId === building.id && !a.dead
-            );
-            
-            if (workers.length === 0) continue;
-            
-            // Check if all workers are in range
-            const allInRange = workers.every(w => 
-                distance(w.x, w.y, building.x, building.y) <= 3
-            );
-            
+        const pending = this.pendingBuildings;
+        if (!pending || pending.length === 0) return;
+
+        const agents = this.worldState.agents || [];
+        const workersBySite = new Map();
+        for (let i = 0, len = agents.length; i < len; i++) {
+            const a = agents[i];
+            if (!a.dead && a.alive !== false && a.currentJob && a.currentJob.targetId != null) {
+                const tid = a.currentJob.targetId;
+                let arr = workersBySite.get(tid);
+                if (!arr) { arr = []; workersBySite.set(tid, arr); }
+                arr.push(a);
+            }
+        }
+
+        let anyCompleted = false;
+        for (let p = 0; p < pending.length; p++) {
+            const building = pending[p];
+            if (building.isComplete) { anyCompleted = true; continue; }
+
+            const workers = workersBySite.get(building.id);
+            if (!workers || workers.length === 0) continue;
+
+            let allInRange = true;
+            for (let i = 0; i < workers.length; i++) {
+                const w = workers[i];
+                const dx = w.x - building.x;
+                const dy = w.y - building.y;
+                if (dx * dx + dy * dy > 9) { allInRange = false; break; }
+            }
+
             if (allInRange) {
-                // Each worker contributes progress
                 const progressPerWorker = 1 + (workers.length * 0.5);
                 building.constructionProgress += progressPerWorker * workers.length;
-                
-                // Visual feedback
+
                 if (building.visuals) {
                     building.visuals.dustParticles = 3;
                 }
-                
-                // Mark workers as building
-                workers.forEach(w => {
-                    w.state = 'building';
-                    w.actionTimer = (w.actionTimer || 0) + 1;
-                });
+
+                for (let i = 0; i < workers.length; i++) {
+                    workers[i].state = 'building';
+                    workers[i].actionTimer = (workers[i].actionTimer || 0) + 1;
+                }
             } else {
-                // Workers still moving
-                workers.forEach(w => {
-                    w.state = 'moving_to_construction';
-                });
+                for (let i = 0; i < workers.length; i++) {
+                    workers[i].state = 'moving_to_construction';
+                }
             }
-            
-            // Check completion
+
             if (building.constructionProgress >= building.maxConstructionProgress) {
                 this.completeConstruction(building);
+                anyCompleted = true;
             }
         }
-        
-        // Remove completed buildings from pending list
-        this.pendingBuildings = this.pendingBuildings.filter(b => !b.isComplete);
+
+        if (anyCompleted) {
+            this.pendingBuildings = pending.filter(b => !b.isComplete);
+        }
     }
 
     /**

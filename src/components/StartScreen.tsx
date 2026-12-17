@@ -359,6 +359,39 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* World Population Cap Scale Presets */}
+                  <div>
+                    <div className="text-slate-400 mb-1">
+                      Population Scale Cap ({(worldConfig.maxAgents ?? 500).toLocaleString()} max citizens)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 font-mono-tabular">
+                      {(
+                        [
+                          { cap: 500, label: '500 · Standard' },
+                          { cap: 1500, label: '1,500 · Large' },
+                          { cap: 4000, label: '4,000 · Colossal' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = (worldConfig.maxAgents ?? 500) === opt.cap;
+                        return (
+                          <button
+                            key={opt.cap}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChangeWorldConfig({ ...worldConfig, maxAgents: opt.cap })}
+                            className={`min-h-[40px] px-2 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                              active
+                                ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                                : 'border-slate-400/18 bg-slate-800/60 text-slate-300 hover:border-slate-400/35'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

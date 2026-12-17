@@ -51,6 +51,51 @@ export class Interaction {
     // Bounds check to avoid out-of-world exceptions
     if (x < 0 || x >= w || y < 0 || y >= h) return;
 
+    if (this.simulation.isWorkerProxy && typeof this.simulation.useToolAsync === "function") {
+      const tool = this.currentTool;
+      if (tool === "inspect") soundManager.playClick();
+      void this.simulation
+        .useToolAsync(tool, x, y)
+        .then((res) => {
+          if (!res) return;
+          if (res.sfx === "bless") soundManager.playBless?.();
+          else if (res.sfx === "rain") soundManager.playRain?.();
+          else if (res.sfx === "build") soundManager.playBuild?.();
+          else if (res.sfx === "warHorn") soundManager.playWarHorn?.();
+          else if (res.sfx === "peaceBell") soundManager.playPeaceBell?.();
+          else if (res.sfx === "thunder") soundManager.playThunder?.();
+          else if (res.sfx === "nuke") soundManager.playNuke?.();
+
+          if (res.effect) {
+            emitGodEffect(res.effect);
+          }
+          if (res.terrainUpdated) {
+            this.renderer?.invalidateTerrainAt?.(
+              res.terrainUpdated.tx ?? Math.floor(x),
+              res.terrainUpdated.ty ?? Math.floor(y),
+              res.terrainUpdated.radius ?? 3
+            );
+          }
+          if (res.clearSelection) {
+            this.selectedEntity = null;
+            if (this.renderer) this.renderer.selectedEntity = null;
+            emitInspectEntity(null);
+          } else if (res.inspected) {
+            const payload = res.inspected;
+            this.selectedEntity = payload;
+            if (this.renderer) this.renderer.selectedEntity = payload;
+            emitInspectEntity(payload);
+          }
+          if (res.toast) {
+            this.notify(res.toast);
+          }
+        })
+        .catch((err) => {
+          console.error("[WorkerInteraction] useTool failed:", err);
+        });
+      return;
+    }
+
     const tx = Math.floor(x);
     const ty = Math.floor(y);
     

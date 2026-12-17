@@ -1,7 +1,19 @@
 // 2D Top-Down Fallback Rendering Pass.
 import { getBiomeColor } from "./terrainPass.js";
 import { render25DResource, render25DBuilding, render25DGroundItem } from "./structuresPass.js";
-import { render25DAnimal, render25DVessel, render25DAgent, render25DTrain } from "./entitiesPass.js";
+import {
+  render25DAnimal,
+  render25DVessel,
+  render25DAgent,
+  render25DTrain,
+  createCrowdBatchPool,
+  resetCrowdBatchPool,
+  pushCrowdBatchPip,
+  flushCrowdBatch,
+  getCrowdBucketFromFlags,
+  getCrowdBucketFromAgent
+} from "./entitiesPass.js";
+import { fillScratchAgentFromPacked, SPECIES_ENUM } from "../../worker/frameBuffer";
 import { renderSkullMonuments, renderWarbandMarkers, renderCombatEffects, renderSettlementTerritories, renderDiplomacyLines, renderMapLensOverlay, renderKingdomActionBadges, renderSpectralSpirits } from "./overlaysPass.js";
 
 const HAZARD_STEPS = 16;
@@ -314,7 +326,25 @@ export function render2DScene(r) {
       }
     }
   }
-  if (r.simulation.animalSystem?.animals) {
+  const anf = r.simulation.animalsFrame;
+  if (anf) {
+    const scratchAnimal = r._scratchAnimal || (r._scratchAnimal = { id: 0, species: "deer", x: 0, y: 0, _fromX: 0, _fromY: 0, alive: true, _facing: 1, _animCycle: 0, _movingHoldUntil: 0 });
+    for (let i = 0; i < anf.count; i++) {
+      const ax = anf.x[i];
+      const ay = anf.y[i];
+      if (ax < startX - 2 || ax > endX + 2 || ay < startY - 2 || ay > endY + 2) continue;
+      const coords = r.getPackedCoords ? r.getPackedCoords(ax, ay, anf.prevX[i], anf.prevY[i]) : { x: ax, y: ay };
+      r.worldToScreenFast(coords.x, coords.y, 20, screenBuf);
+      const f = anf.flags[i];
+      scratchAnimal.id = anf.id[i];
+      scratchAnimal.x = ax;
+      scratchAnimal.y = ay;
+      scratchAnimal._fromX = anf.prevX[i];
+      scratchAnimal._fromY = anf.prevY[i];
+      scratchAnimal.species = SPECIES_ENUM[f & 0x7] || "deer";
+      render25DAnimal(r, scratchAnimal, screenBuf, 20);
+    }
+  } else if (r.simulation.animalSystem?.animals) {
     const anList = r.simulation.animalSystem.animals;
     for (let i = 0; i < anList.length; i++) {
       const an = anList[i];
@@ -346,16 +376,91 @@ export function render2DScene(r) {
       render25DTrain(r, c, screenBuf, 20);
     }
   }
-  if (r.simulation.agents) {
+
+  const crowdPool = r._crowdBatchPool || (r._crowdBatchPool = createCrowdBatchPool());
+  resetCrowdBatchPool(crowdPool);
+  const selectedId = r.selectedEntity ? (r.selectedEntity.id ?? r.selectedEntity.entity?.id ?? null) : null;
+  const batchHeads = zoom >= 4.2;
+  const agFrame = r.simulation.agentsFrame;
+
+  if (agFrame) {
+    let visibleCount = 0;
+    if (zoom >= 8.0 && agFrame.count > 0) {
+      for (let i = 0; i < agFrame.count; i++) {
+        if ((agFrame.flags0[i] & 1) === 0) continue;
+        const ax = agFrame.x[i];
+        const ay = agFrame.y[i];
+        if (ax >= startX - 2 && ax <= endX + 2 && ay >= startY - 2 && ay <= endY + 2) {
+          visibleCount++;
+          if (visibleCount > 350) break;
+        }
+      }
+    }
+    const useBatch = zoom < 8.0 || visibleCount > 350;
+    const scratchAgent = r._scratchAgent || (r._scratchAgent = {});
+    const palette = r.simulation.palette || [];
+
+    for (let i = 0; i < agFrame.count; i++) {
+      const f0 = agFrame.flags0[i];
+      if ((f0 & 1) === 0) continue;
+      const ax = agFrame.x[i];
+      const ay = agFrame.y[i];
+      if (ax < startX - 2 || ax > endX + 2 || ay < startY - 2 || ay > endY + 2) continue;
+      const coords = r.getPackedCoords ? r.getPackedCoords(ax, ay, agFrame.prevX[i], agFrame.prevY[i]) : { x: ax, y: ay };
+      r.worldToScreenFast(coords.x, coords.y, 20, screenBuf);
+      const isFlying = (f0 & (1 << 11)) !== 0;
+      const isTank = (f0 & (1 << 10)) !== 0;
+      const isMonarch = (f0 & (1 << 1)) !== 0;
+      const isMilitary = (f0 & (1 << 2)) !== 0;
+      const isRaider = (f0 & (1 << 3)) !== 0;
+      const jobIdx = (f0 >>> 16) & 0x1f;
+      const isSelected = selectedId != null && agFrame.id[i] === selectedId;
+
+      if (!useBatch || isMonarch || isMilitary || isRaider || isTank || isFlying || jobIdx === 8 || isSelected) {
+        fillScratchAgentFromPacked(agFrame, i, palette, scratchAgent);
+        render25DAgent(r, scratchAgent, screenBuf, 20);
+      } else {
+        pushCrowdBatchPip(crowdPool, getCrowdBucketFromFlags(f0), screenBuf.x, screenBuf.y, batchHeads);
+      }
+    }
+    flushCrowdBatch(ctx, crowdPool, zoom, false);
+  } else if (r.simulation.agents) {
     const agList = r.simulation.agents;
+    let visibleCount = 0;
+    if (zoom >= 8.0 && agList.length > 0) {
+      for (let i = 0; i < agList.length; i++) {
+        const a = agList[i];
+        if (!a.alive) continue;
+        if (a.x >= startX - 2 && a.x <= endX + 2 && a.y >= startY - 2 && a.y <= endY + 2) {
+          visibleCount++;
+          if (visibleCount > 350) break;
+        }
+      }
+    }
+    const useBatch = zoom < 8.0 || visibleCount > 350;
     for (let i = 0; i < agList.length; i++) {
       const a = agList[i];
       if (!a.alive) continue;
       if (a.x < startX - 2 || a.x > endX + 2 || a.y < startY - 2 || a.y > endY + 2) continue;
       const coords = r.getEntityRenderCoords(a);
       r.worldToScreenFast(coords.x, coords.y, 20, screenBuf);
-      render25DAgent(r, a, screenBuf, 20);
+      const combatRole = a.combatRole || a.combat?.weaponType;
+      const isFlying = combatRole === "plane" || a.combat?.isFlying;
+      const isPriority =
+        a.isMonarch ||
+        a.militaryDuty ||
+        a.job === "soldier" ||
+        a.isExternalRaider ||
+        combatRole === "tank" ||
+        isFlying ||
+        (selectedId != null && a.id === selectedId);
+      if (!useBatch || isPriority) {
+        render25DAgent(r, a, screenBuf, 20);
+      } else {
+        pushCrowdBatchPip(crowdPool, getCrowdBucketFromAgent(a), screenBuf.x, screenBuf.y, batchHeads);
+      }
     }
+    flushCrowdBatch(ctx, crowdPool, zoom, false);
   }
 
   renderSpectralSpirits(r);

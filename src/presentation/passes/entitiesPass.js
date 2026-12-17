@@ -1129,3 +1129,166 @@ export function render25DTrain(r, c, screen, elev) {
     ctx.fillRect(screen.x - barW / 2, screen.y - s * 1.5, barW * hpRatio, 2.2);
   }
 }
+
+// ============================================================================
+// Adaptive Crowd Batch Renderer (Zoomed-Out & High-Density 4,000-Agent Path)
+// Batches background citizens into ~12 fill() calls total instead of 40,000+.
+// ============================================================================
+
+export const CROWD_BUCKET_COLORS = [
+  "#fbbf24", // 0: default citizen
+  "#7f1d1d", // 1: external raider
+  "#e2e8f0", // 2: exo_trooper
+  "#dc2626", // 3: soldier / militaryDuty
+  "#6366f1", // 4: scholar
+  "#f59e0b", // 5: priest
+  "#b45309", // 6: builder
+  "#15803d", // 7: lumberjack
+  "#047857", // 8: hunter
+  "#475569", // 9: miner
+  "#84cc16", // 10: farmer
+  "#f87171", // 11: wounded flashRed
+];
+
+// Matches JOB_ENUM / WEAPON_ENUM indices in src/worker/frameBuffer.ts
+const PACKED_JOB_TO_BUCKET = {
+  1: 10, // farmer
+  3: 8,  // hunter
+  4: 7,  // lumberjack
+  5: 9,  // miner
+  6: 6,  // builder
+  8: 3,  // soldier
+  9: 4,  // scholar
+  10: 5, // priest
+};
+
+export function getCrowdBucketFromFlags(flags0) {
+  if (((flags0 >>> 12) & 0xf) > 0) return 11;
+  if ((flags0 & (1 << 3)) !== 0) return 1; // isExternalRaider
+  const weaponIdx = (flags0 >>> 21) & 0x1f;
+  if (weaponIdx === 18) return 2; // exo_trooper
+  const jobIdx = (flags0 >>> 16) & 0x1f;
+  if ((flags0 & (1 << 2)) !== 0 || jobIdx === 8) return 3; // militaryDuty / soldier
+  return PACKED_JOB_TO_BUCKET[jobIdx] ?? 0;
+}
+
+export function getCrowdBucketFromAgent(agent) {
+  if (agent.visuals && agent.visuals.flashRed > 0) return 11;
+  if (agent.isExternalRaider) return 1;
+  const weaponType = agent.combat?.weaponType;
+  if (weaponType === "exo_trooper") return 2;
+  if (agent.militaryDuty || agent.job === "soldier") return 3;
+  const role = agent.role || agent.job;
+  if (role === "scholar") return 4;
+  if (role === "priest") return 5;
+  if (role === "builder") return 6;
+  if (role === "lumberjack") return 7;
+  if (role === "hunter") return 8;
+  if (role === "miner") return 9;
+  if (role === "farmer") return 10;
+  return 0;
+}
+
+export function createCrowdBatchPool() {
+  const bucketCount = CROWD_BUCKET_COLORS.length;
+  const bufs = new Array(bucketCount);
+  for (let i = 0; i < bucketCount; i++) {
+    bufs[i] = new Float32Array(1024);
+  }
+  return {
+    counts: new Int32Array(bucketCount),
+    bufs,
+    headCount: 0,
+    headBuf: new Float32Array(1024),
+  };
+}
+
+export function resetCrowdBatchPool(pool) {
+  pool.counts.fill(0);
+  pool.headCount = 0;
+}
+
+export function pushCrowdBatchPip(pool, bucket, sx, sy, includeHead) {
+  const count = pool.counts[bucket];
+  let buf = pool.bufs[bucket];
+  const writeIdx = count * 2;
+  if (writeIdx + 1 >= buf.length) {
+    const next = new Float32Array(buf.length * 2);
+    next.set(buf);
+    buf = next;
+    pool.bufs[bucket] = buf;
+  }
+  buf[writeIdx] = sx;
+  buf[writeIdx + 1] = sy;
+  pool.counts[bucket] = count + 1;
+
+  if (includeHead) {
+    const hCount = pool.headCount;
+    let hBuf = pool.headBuf;
+    const hIdx = hCount * 2;
+    if (hIdx + 1 >= hBuf.length) {
+      const next = new Float32Array(hBuf.length * 2);
+      next.set(hBuf);
+      hBuf = next;
+      pool.headBuf = hBuf;
+    }
+    hBuf[hIdx] = sx;
+    hBuf[hIdx + 1] = sy;
+    pool.headCount = hCount + 1;
+  }
+}
+
+export function flushCrowdBatch(ctx, pool, zoom, is25D = true) {
+  const s = Math.max(2.0, zoom * 0.48);
+  const bodyW = Math.max(2, s * 0.72);
+  const bodyH = Math.max(2.5, s * 0.88);
+  const bodyHalfW = bodyW * 0.5;
+  const bodyOffsetY = is25D ? s * 1.15 : s * 0.7;
+
+  // Ground shadow pass (single path when reasonably zoomed in)
+  if (zoom >= 5.0 && pool.headCount > 0) {
+    const hBuf = pool.headBuf;
+    const n2 = pool.headCount * 2;
+    const shW = Math.max(2, s * 0.9);
+    const shH = Math.max(1.2, s * 0.34);
+    const shHalfW = shW * 0.5;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+    ctx.beginPath();
+    for (let i = 0; i < n2; i += 2) {
+      ctx.rect(hBuf[i] - shHalfW, hBuf[i + 1] - shH * 0.3, shW, shH);
+    }
+    ctx.fill();
+  }
+
+  // Color-bucketed tunic pass (at most 12 fill() calls total)
+  const bucketCount = CROWD_BUCKET_COLORS.length;
+  for (let b = 0; b < bucketCount; b++) {
+    const c = pool.counts[b];
+    if (c <= 0) continue;
+    const buf = pool.bufs[b];
+    const n2 = c * 2;
+    ctx.fillStyle = CROWD_BUCKET_COLORS[b];
+    ctx.beginPath();
+    for (let i = 0; i < n2; i += 2) {
+      ctx.rect(buf[i] - bodyHalfW, buf[i + 1] - bodyOffsetY, bodyW, bodyH);
+    }
+    ctx.fill();
+  }
+
+  // Batched heads (1 single fill() call)
+  if (zoom >= 4.2 && pool.headCount > 0) {
+    const hBuf = pool.headBuf;
+    const n2 = pool.headCount * 2;
+    const headW = Math.max(1.8, s * 0.48);
+    const headH = Math.max(1.8, s * 0.42);
+    const headHalfW = headW * 0.5;
+    const headOffsetY = bodyOffsetY + headH * 0.9;
+    ctx.fillStyle = "#fed7aa";
+    ctx.beginPath();
+    for (let i = 0; i < n2; i += 2) {
+      ctx.rect(hBuf[i] - headHalfW, hBuf[i + 1] - headOffsetY, headW, headH);
+    }
+    ctx.fill();
+  }
+}
+

@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useRef, useState, useCallback } from 'react';
 import { Simulation } from './simulation/simulation.js';
+import { WorkerSimulationProxy } from './worker/workerSimProxy';
 import { CanvasRenderer } from './presentation/renderer.js';
 import { Interaction } from './interaction/godPowers.js';
 import { TopBar } from './components/TopBar';
@@ -65,6 +66,7 @@ const DEFAULT_WORLD_CONFIG: WorldConfig = {
   resourceRichness: 'balanced',
   startingSettlements: 3,
   startingEpoch: 1,
+  maxAgents: 500,
   disastersEnabled: true,
   scenarioPreset: 'warring',
 };
@@ -179,6 +181,14 @@ export const App: React.FC = () => {
     summaryOpenRef.current = summaryOpen;
     inspectedEntityRef.current = inspectedEntity;
   }, [gameScreen, societiesOpen, diplomacyOpen, civilizationOpen, helpOpen, summaryOpen, inspectedEntity]);
+
+  useEffect(() => {
+    simRef.current?.setPlaying?.(gameScreen === 'playing');
+  }, [gameScreen]);
+
+  useEffect(() => {
+    simRef.current?.setHudSubscriptions?.(societiesOpen, diplomacyOpen);
+  }, [societiesOpen, diplomacyOpen]);
 
   // Subscribed typed world telemetry slices (published via worldUiStore)
   const timeState = useWorldHudSelector(
@@ -896,7 +906,7 @@ export const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [activeCelebrationId]);
 
-  // Initialize simulation and renderer
+  // Initialize simulation (offloaded to Web Worker when available) and 60 FPS renderer
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -904,21 +914,30 @@ export const App: React.FC = () => {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
 
+    let cancelled = false;
     const activeScenario = pendingScenarioRef.current;
     const activeCfg = pendingWorldConfigRef.current;
     const numericSeed = resolveNumericSeed(activeCfg.seedInput);
     const resolvedSeedLabel = activeCfg.seedInput.trim() || String(numericSeed);
-    const sim = new Simulation(numericSeed, activeCfg.width || 160, activeCfg.height || 160, {
-      scenario: activeScenario,
-      worldConfig: {
-        seedInput: resolvedSeedLabel,
-        terrainProfile: activeCfg.terrainProfile,
-        resourceRichness: activeCfg.resourceRichness,
-        startingSettlements: activeCfg.startingSettlements,
-        startingEpoch: activeCfg.startingEpoch ?? 1,
-        disastersEnabled: activeCfg.disastersEnabled,
-      },
-    });
+    const configuredMaxAgents = activeCfg.maxAgents ?? 500;
+
+    const useWorker = typeof Worker !== 'undefined';
+    const proxy = useWorker ? new WorkerSimulationProxy() : null;
+    const sim: any =
+      proxy ||
+      new Simulation(numericSeed, activeCfg.width || 160, activeCfg.height || 160, {
+        scenario: activeScenario,
+        maxAgents: configuredMaxAgents,
+        worldConfig: {
+          seedInput: resolvedSeedLabel,
+          terrainProfile: activeCfg.terrainProfile,
+          resourceRichness: activeCfg.resourceRichness,
+          startingSettlements: activeCfg.startingSettlements,
+          startingEpoch: activeCfg.startingEpoch ?? 1,
+          maxAgents: configuredMaxAgents,
+          disastersEnabled: activeCfg.disastersEnabled,
+        },
+      });
     simRef.current = sim;
 
     if (scenarioToastTimerRef.current) {
@@ -953,8 +972,24 @@ export const App: React.FC = () => {
     setSimInstance(sim);
     setRendererInstance(renderer);
 
-    if (sim.agents.length > 0) {
-      renderer.centerOn(sim.agents[0].x, sim.agents[0].y, 14, true);
+    const centerOnWorldTarget = (targetSim: any) => {
+      const af = targetSim.agentsFrame;
+      if (af && af.count > 0) {
+        renderer.centerOn(af.x[0], af.y[0], 14, true);
+        return;
+      }
+      if (targetSim.agents?.length > 0) {
+        renderer.centerOn(targetSim.agents[0].x, targetSim.agents[0].y, 14, true);
+        return;
+      }
+      const firstSet = targetSim.settlementSystem?.settlements?.values?.()?.next?.()?.value;
+      if (firstSet?.center) {
+        renderer.centerOn(firstSet.center.x, firstSet.center.y, 14, true);
+      }
+    };
+
+    if (!proxy) {
+      centerOnWorldTarget(sim);
     }
 
     // Reset React HUD state and store cleanly for fresh world initialization
@@ -968,7 +1003,9 @@ export const App: React.FC = () => {
       `World awakened with ${activeCfg.width}×${activeCfg.height} ${activeCfg.terrainProfile} terrain (Seed: ${resolvedSeedLabel}).`,
     ]);
     resetWorldHudSnapshot();
-    publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
+    if (!proxy) {
+      publishWorldHudSnapshot(buildWorldHudSnapshot(sim, societiesOpenRef.current, diplomacyOpenRef.current));
+    }
 
     // Set initial tool
     interaction.setTool('inspect');
@@ -977,9 +1014,128 @@ export const App: React.FC = () => {
     simEventCleanupRef.current?.();
     simEventCleanupRef.current = attachSimEventListeners(sim);
 
+    let inspectRefreshInflight = false;
+    const handleWorkerHudSnapshot = (snap: any) => {
+      if (cancelled || !snap) return;
+      publishWorldHudSnapshot(snap);
+
+      if (rendererRef.current) {
+        const rFollow =
+          rendererRef.current.followTarget ??
+          (rendererRef.current.followAgentId != null
+            ? { kind: 'agent' as const, id: rendererRef.current.followAgentId }
+            : null);
+        const rFollowAgentId = rFollow?.kind === 'agent' ? (rFollow.id as number) : null;
+        setFollowAgentId((prev) => (prev === rFollowAgentId ? prev : rFollowAgentId));
+        setFollowTarget((prev) => {
+          if (!prev && !rFollow) return prev;
+          if (prev && rFollow && prev.kind === rFollow.kind && prev.id === rFollow.id) return prev;
+          return rFollow;
+        });
+      }
+
+      const curInspect = inspectedEntityRef.current;
+      if (curInspect !== null && proxy && !inspectRefreshInflight && gameScreenRef.current === 'playing') {
+        inspectRefreshInflight = true;
+        void proxy
+          .refreshInspectAsync(curInspect)
+          .then((refreshed) => {
+            if (!cancelled && refreshed && inspectedEntityRef.current?.entity?.id === curInspect.entity?.id) {
+              setInspectedEntity(refreshed);
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            inspectRefreshInflight = false;
+          });
+      }
+
+      const settlementsMap = sim.settlementSystem?.settlements;
+      let eraSum = 0;
+      let eraCnt = 0;
+      if (settlementsMap && sim.civilizationAgeSystem) {
+        for (const st of settlementsMap.values()) {
+          const stEra = sim.civilizationAgeSystem.getSettlementAge?.(st.id)?.ageId;
+          if (stEra) {
+            eraSum += stEra;
+            eraCnt++;
+          }
+        }
+      }
+      soundManager.updateAmbientState({
+        isPlaying: gameScreenRef.current === 'playing',
+        isPaused: (snap.speed ?? 0) <= 0,
+        hasWar: (snap.wars?.length || 0) > 0,
+        totalPop: snap.agentCount || 0,
+        avgEra: eraCnt > 0 ? eraSum / eraCnt : 1,
+        zoom: rendererRef.current?.camera?.zoom ?? 14,
+      });
+    };
+
+    const unsubHud = proxy ? proxy.onHudSnapshot(handleWorkerHudSnapshot) : null;
+
+    if (proxy) {
+      proxy.setHudSubscriptions(societiesOpenRef.current, diplomacyOpenRef.current);
+      void proxy
+        .initWorld({
+          seed: numericSeed,
+          width: activeCfg.width || 160,
+          height: activeCfg.height || 160,
+          options: {
+            scenario: activeScenario,
+            maxAgents: configuredMaxAgents,
+            worldConfig: {
+              seedInput: resolvedSeedLabel,
+              terrainProfile: activeCfg.terrainProfile,
+              resourceRichness: activeCfg.resourceRichness,
+              startingSettlements: activeCfg.startingSettlements,
+              startingEpoch: activeCfg.startingEpoch ?? 1,
+              maxAgents: configuredMaxAgents,
+              disastersEnabled: activeCfg.disastersEnabled,
+            },
+          },
+          playing: gameScreenRef.current === 'playing',
+          speed: 1,
+        })
+        .then(() => {
+          if (cancelled || simRef.current !== proxy) return;
+          renderer.setWorldAndSimulation(proxy.world, proxy);
+          centerOnWorldTarget(proxy);
+          setSimInstance(proxy);
+          setRendererInstance(renderer);
+        })
+        .catch((err) => {
+          if (cancelled || proxy.destroyed || err?.isWorkerTerminated) return;
+          console.error('[Worker] Failed to initialize world:', err);
+        });
+    }
+
     // Typed UI store subscriptions (replacing window.dispatchEvent channels)
     const unsubInspect = subscribeEntityInspect((detail) => {
       const activeSim = simRef.current || sim;
+      if (activeSim.isWorkerProxy) {
+        if (!detail) {
+          setInspectedEntity(null);
+          setInspectorNav({ past: [], future: [] });
+          return;
+        }
+        const current = inspectedEntityRef.current;
+        const sameTarget =
+          current &&
+          current.kind === detail.kind &&
+          current.entity?.id != null &&
+          current.entity.id === detail.entity?.id;
+        if (current && !sameTarget) {
+          setInspectorNav((nav) => ({
+            past: [...nav.past.slice(-14), current],
+            future: [],
+          }));
+        }
+        setInspectedEntity(detail);
+        setMobilePanelsOpen(true);
+        return;
+      }
+
       let resolved: InspectedEntityData | null = detail;
       if (detail?.kind === 'agent' && detail.entity?.id != null) {
         resolved = buildAgentInspectPayload(activeSim, detail.entity.id, detail.entity) || detail;
@@ -1022,7 +1178,7 @@ export const App: React.FC = () => {
       if (msg) showNotification(msg);
     });
 
-    // Game animation loop with fixed-timestep accumulator for 60/120Hz smooth interpolation
+    // Game render loop: pure 60/120Hz smooth interpolation & drawing when Worker is active
     let lastTime = 0;
     let accumulator = 0;
     let lastUiUpdate = 0;
@@ -1043,100 +1199,116 @@ export const App: React.FC = () => {
       const currentSpeed = isPlaying ? (activeSim.clock?.speed ?? 0) : 0;
 
       let tickAlpha = 1;
-      if (isPlaying && currentSpeed > 0) {
-        const stepInterval = TICK_RATE / currentSpeed;
-        accumulator += frameDt;
-        const maxSteps = currentSpeed >= 8 ? 8 : currentSpeed >= 4 ? 5 : 4;
-        const loopStart = performance.now();
-        let steps = 0;
-        while (accumulator >= stepInterval && steps < maxSteps) {
-          if (steps > 0 && performance.now() - loopStart > 28) break;
-          activeSim.tick();
-          accumulator -= stepInterval;
-          steps++;
+      if (activeSim.isWorkerProxy) {
+        if (isPlaying && currentSpeed > 0 && activeSim.lastFrameReceivedAt > 0) {
+          const expectedInterval =
+            currentSpeed >= 16
+              ? Math.max(16, activeSim.lastFrameIntervalMs || 24)
+              : TICK_RATE / currentSpeed;
+          const elapsed = Math.max(0, currentTime - activeSim.lastFrameReceivedAt);
+          tickAlpha = Math.max(0, Math.min(1, elapsed / expectedInterval));
         }
-        if (accumulator >= stepInterval) {
-          accumulator = stepInterval * 0.99;
-        }
-        tickAlpha = Math.max(0, Math.min(1, accumulator / stepInterval));
+        renderer.setFrameTiming(tickAlpha, isPlaying ? frameDt : 0, currentSpeed);
+        renderer.render();
       } else {
-        accumulator = 0;
-      }
-
-      renderer.setFrameTiming(tickAlpha, isPlaying ? frameDt : 0, currentSpeed);
-      renderer.render();
-
-      // Publish typed HUD snapshot ~4x/sec while running; skip heavy rebuilds when paused unless UI/tick changed
-      const tickNow = activeSim.clock?.tick ?? 0;
-      const panelsKey = `${societiesOpenRef.current ? 1 : 0}_${diplomacyOpenRef.current ? 1 : 0}`;
-      const curInspect = inspectedEntityRef.current;
-      const inspectKey = curInspect ? `${curInspect.kind}:${curInspect.entity?.id ?? ''}` : '';
-      const hudChangedWhilePaused =
-        tickNow !== lastUiTick ||
-        currentSpeed !== lastUiSpeed ||
-        panelsKey !== lastUiPanelsKey ||
-        inspectKey !== lastUiInspectKey;
-      const uiIntervalMs =
-        currentSpeed <= 0
-          ? (hudChangedWhilePaused ? 60 : 900)
-          : currentSpeed >= 8
-            ? 420
-            : currentSpeed >= 4
-              ? 320
-              : 250;
-
-      if (isPlaying && currentTime - lastUiUpdate > uiIntervalMs) {
-        lastUiTick = tickNow;
-        lastUiSpeed = currentSpeed;
-        lastUiPanelsKey = panelsKey;
-        lastUiInspectKey = inspectKey;
-
-        const snap = buildWorldHudSnapshot(
-          activeSim,
-          societiesOpenRef.current,
-          diplomacyOpenRef.current
-        );
-        publishWorldHudSnapshot(snap);
-
-        if (rendererRef.current) {
-          const rFollow = rendererRef.current.followTarget ?? (rendererRef.current.followAgentId != null ? { kind: 'agent' as const, id: rendererRef.current.followAgentId } : null);
-          const rFollowAgentId = rFollow?.kind === 'agent' ? (rFollow.id as number) : null;
-          setFollowAgentId((prev) => (prev === rFollowAgentId ? prev : rFollowAgentId));
-          setFollowTarget((prev) => {
-            if (!prev && !rFollow) return prev;
-            if (prev && rFollow && prev.kind === rFollow.kind && prev.id === rFollow.id) return prev;
-            return rFollow;
-          });
+        if (isPlaying && currentSpeed > 0) {
+          const stepInterval = TICK_RATE / currentSpeed;
+          accumulator += frameDt;
+          const maxSteps = currentSpeed >= 8 ? 8 : currentSpeed >= 4 ? 5 : 4;
+          const loopStart = performance.now();
+          let steps = 0;
+          while (accumulator >= stepInterval && steps < maxSteps) {
+            if (steps > 0 && performance.now() - loopStart > 28) break;
+            activeSim.tick();
+            accumulator -= stepInterval;
+            steps++;
+          }
+          if (accumulator >= stepInterval) {
+            accumulator = stepInterval * 0.99;
+          }
+          tickAlpha = Math.max(0, Math.min(1, accumulator / stepInterval));
+        } else {
+          accumulator = 0;
         }
 
-        if (curInspect !== null) {
-          setInspectedEntity((currentInspect) =>
-            currentInspect ? buildInspectedEntityPayload(activeSim, currentInspect) : currentInspect
+        renderer.setFrameTiming(tickAlpha, isPlaying ? frameDt : 0, currentSpeed);
+        renderer.render();
+
+        const tickNow = activeSim.clock?.tick ?? 0;
+        const panelsKey = `${societiesOpenRef.current ? 1 : 0}_${diplomacyOpenRef.current ? 1 : 0}`;
+        const curInspect = inspectedEntityRef.current;
+        const inspectKey = curInspect ? `${curInspect.kind}:${curInspect.entity?.id ?? ''}` : '';
+        const hudChangedWhilePaused =
+          tickNow !== lastUiTick ||
+          currentSpeed !== lastUiSpeed ||
+          panelsKey !== lastUiPanelsKey ||
+          inspectKey !== lastUiInspectKey;
+        const uiIntervalMs =
+          currentSpeed <= 0
+            ? (hudChangedWhilePaused ? 60 : 900)
+            : currentSpeed >= 8
+              ? 420
+              : currentSpeed >= 4
+                ? 320
+                : 250;
+
+        if (isPlaying && currentTime - lastUiUpdate > uiIntervalMs) {
+          lastUiTick = tickNow;
+          lastUiSpeed = currentSpeed;
+          lastUiPanelsKey = panelsKey;
+          lastUiInspectKey = inspectKey;
+
+          const snap = buildWorldHudSnapshot(
+            activeSim,
+            societiesOpenRef.current,
+            diplomacyOpenRef.current
           );
-        }
+          publishWorldHudSnapshot(snap);
 
-        const settlementsMap = activeSim.settlementSystem?.settlements;
-        let eraSum = 0;
-        let eraCnt = 0;
-        if (settlementsMap && activeSim.civilizationAgeSystem) {
-          for (const st of settlementsMap.values()) {
-            const stEra = activeSim.civilizationAgeSystem.getSettlementAge?.(st.id)?.ageId;
-            if (stEra) {
-              eraSum += stEra;
-              eraCnt++;
+          if (rendererRef.current) {
+            const rFollow =
+              rendererRef.current.followTarget ??
+              (rendererRef.current.followAgentId != null
+                ? { kind: 'agent' as const, id: rendererRef.current.followAgentId }
+                : null);
+            const rFollowAgentId = rFollow?.kind === 'agent' ? (rFollow.id as number) : null;
+            setFollowAgentId((prev) => (prev === rFollowAgentId ? prev : rFollowAgentId));
+            setFollowTarget((prev) => {
+              if (!prev && !rFollow) return prev;
+              if (prev && rFollow && prev.kind === rFollow.kind && prev.id === rFollow.id) return prev;
+              return rFollow;
+            });
+          }
+
+          if (curInspect !== null) {
+            setInspectedEntity((currentInspect) =>
+              currentInspect ? buildInspectedEntityPayload(activeSim, currentInspect) : currentInspect
+            );
+          }
+
+          const settlementsMap = activeSim.settlementSystem?.settlements;
+          let eraSum = 0;
+          let eraCnt = 0;
+          if (settlementsMap && activeSim.civilizationAgeSystem) {
+            for (const st of settlementsMap.values()) {
+              const stEra = activeSim.civilizationAgeSystem.getSettlementAge?.(st.id)?.ageId;
+              if (stEra) {
+                eraSum += stEra;
+                eraCnt++;
+              }
             }
           }
-        }
-        soundManager.updateAmbientState({
-          isPlaying: true,
-          isPaused: currentSpeed <= 0,
-          hasWar: (snap.wars?.length || 0) > 0,
-          totalPop: snap.agentCount || 0,
-          avgEra: eraCnt > 0 ? eraSum / eraCnt : 1,
-          zoom: rendererRef.current?.camera?.zoom ?? 14,
-        });
+          soundManager.updateAmbientState({
+            isPlaying: true,
+            isPaused: currentSpeed <= 0,
+            hasWar: (snap.wars?.length || 0) > 0,
+            totalPop: snap.agentCount || 0,
+            avgEra: eraCnt > 0 ? eraSum / eraCnt : 1,
+            zoom: rendererRef.current?.camera?.zoom ?? 14,
+          });
 
-        lastUiUpdate = currentTime;
+          lastUiUpdate = currentTime;
+        }
       }
 
       animationFrameId = requestAnimationFrame(gameLoop);
@@ -1156,10 +1328,12 @@ export const App: React.FC = () => {
     window.addEventListener('resize', handleResize);
 
     return () => {
+      cancelled = true;
       cancelAnimationFrame(animationFrameId);
       window.removeEventListener('resize', handleResize);
       unsubInspect();
       unsubNotifications();
+      unsubHud?.();
       simEventCleanupRef.current?.();
       simEventCleanupRef.current = null;
       if (scenarioToastTimerRef.current) {
@@ -1169,6 +1343,7 @@ export const App: React.FC = () => {
       if (notificationTimeoutRef.current) clearTimeout(notificationTimeoutRef.current);
       interaction.destroy?.();
       renderer.destroy?.();
+      proxy?.destroy?.();
     };
   }, [attachSimEventListeners, showNotification, worldNonce]);
 
@@ -1214,20 +1389,44 @@ export const App: React.FC = () => {
 
   const handleCycleSpeed = () => {
     if (!simRef.current) return;
-    const speeds = [0.5, 1, 2, 4, 8];
+    const speeds = [0.5, 1, 2, 4, 8, 16];
     const currIdx = speeds.indexOf(simRef.current.clock.speed);
     const nextIdx = (currIdx + 1) % speeds.length;
     const newSpeed = speeds[nextIdx];
     handleSetSpeed(newSpeed);
     showNotification(
-      `Time speed set to ${newSpeed}x${
-        newSpeed === 0.5 ? ' (Relaxed pace)' : newSpeed === 1 ? ' (Normal pace)' : ' (Fast forward)'
-      }`
+      newSpeed >= 16
+        ? 'Time speed set to Max (Max ticks · 60 FPS render)'
+        : `Time speed set to ${newSpeed}x${
+            newSpeed === 0.5 ? ' (Relaxed pace)' : newSpeed === 1 ? ' (Normal pace)' : ' (Fast forward)'
+          }`
     );
   };
 
   const handleCenterCamera = () => {
     if (!simRef.current || !rendererRef.current) return;
+    const af = simRef.current.agentsFrame;
+    if (af && af.count > 0) {
+      let ax = 0;
+      let ay = 0;
+      let aliveCnt = 0;
+      for (let i = 0; i < af.count; i++) {
+        if ((af.flags0[i] & 1) === 0) continue;
+        ax += af.x[i];
+        ay += af.y[i];
+        aliveCnt++;
+      }
+      if (aliveCnt > 0) {
+        rendererRef.current.camera.x = ax / aliveCnt;
+        rendererRef.current.camera.y = ay / aliveCnt;
+        rendererRef.current.camera.targetX = rendererRef.current.camera.x;
+        rendererRef.current.camera.targetY = rendererRef.current.camera.y;
+        rendererRef.current.camera.zoom = 18;
+        rendererRef.current.camera.targetZoom = 18;
+        showNotification('🎯 Camera centered on citizens!');
+      }
+      return;
+    }
     const agents = simRef.current.agents;
     if (agents.length > 0) {
       let ax = 0,
@@ -1247,6 +1446,11 @@ export const App: React.FC = () => {
     if (!simRef.current || !rendererRef.current) return;
     const cx = rendererRef.current.camera.x;
     const cy = rendererRef.current.camera.y;
+    if (simRef.current.isWorkerProxy) {
+      void simRef.current.dispatchAction('spawnResources', { cx, cy });
+      showNotification('🌱 Abundant Wood, Water & Ore sprouted across the realm!');
+      return;
+    }
     simRef.current.spawnAbundantBounty(cx, cy);
 
     for (const s of simRef.current.settlementSystem.settlements.values()) {
@@ -1309,12 +1513,12 @@ export const App: React.FC = () => {
       } else if (e.key === '-' || e.key === '_') {
         rendererRef.current?.zoomBy?.(0.85);
       } else if (e.key === '[') {
-        const steps = [0, 0.5, 1, 2, 4, 8];
+        const steps = [0, 0.5, 1, 2, 4, 8, 16];
         const curr = simRef.current?.clock?.speed ?? 1;
         const idx = Math.max(0, steps.findIndex((v) => Math.abs(v - curr) < 0.01));
         if (idx > 0) handleSetSpeed(steps[idx - 1]);
       } else if (e.key === ']') {
-        const steps = [0, 0.5, 1, 2, 4, 8];
+        const steps = [0, 0.5, 1, 2, 4, 8, 16];
         const curr = simRef.current?.clock?.speed ?? 1;
         const idx = steps.findIndex((v) => Math.abs(v - curr) < 0.01);
         if (idx >= 0 && idx < steps.length - 1) handleSetSpeed(steps[idx + 1]);
@@ -1410,8 +1614,15 @@ export const App: React.FC = () => {
       const nextPast = nav.past.slice(0, -1);
       const current = inspectedEntityRef.current;
       const activeSim = simRef.current;
-      const refreshed = activeSim ? buildInspectedEntityPayload(activeSim, prevTarget) || prevTarget : prevTarget;
-      focusInspectorTarget(refreshed, false);
+      if (activeSim?.isWorkerProxy) {
+        focusInspectorTarget(prevTarget, false);
+        void activeSim.refreshInspectAsync?.(prevTarget)?.then((fresh: any) => {
+          if (fresh) focusInspectorTarget(fresh, false);
+        });
+      } else {
+        const refreshed = activeSim ? buildInspectedEntityPayload(activeSim, prevTarget) || prevTarget : prevTarget;
+        focusInspectorTarget(refreshed, false);
+      }
       return {
         past: nextPast,
         future: current ? [current, ...nav.future.slice(0, 14)] : nav.future,
@@ -1426,8 +1637,15 @@ export const App: React.FC = () => {
       const nextFuture = nav.future.slice(1);
       const current = inspectedEntityRef.current;
       const activeSim = simRef.current;
-      const refreshed = activeSim ? buildInspectedEntityPayload(activeSim, nextTarget) || nextTarget : nextTarget;
-      focusInspectorTarget(refreshed, false);
+      if (activeSim?.isWorkerProxy) {
+        focusInspectorTarget(nextTarget, false);
+        void activeSim.refreshInspectAsync?.(nextTarget)?.then((fresh: any) => {
+          if (fresh) focusInspectorTarget(fresh, false);
+        });
+      } else {
+        const refreshed = activeSim ? buildInspectedEntityPayload(activeSim, nextTarget) || nextTarget : nextTarget;
+        focusInspectorTarget(refreshed, false);
+      }
       return {
         past: current ? [...nav.past.slice(-14), current] : nav.past,
         future: nextFuture,
@@ -1518,10 +1736,23 @@ export const App: React.FC = () => {
         }
       }
     } else if (kind === 'animal') {
-      const an = (sim.animalSystem?.animals || []).find((item: any) => item && item.id === id && item.alive !== false);
-      if (an) {
-        rendererRef.current.centerOn(an.x, an.y, Math.max(rendererRef.current.camera.zoom, 16), false, true);
-        showNotification(`Following ${an.species === 'wolf' ? 'Timber Wolf' : an.species === 'boar' ? 'Wild Boar' : 'Forest Deer'}`);
+      const anf = sim.animalsFrame;
+      if (anf && anf.count > 0) {
+        for (let i = 0; i < anf.count; i++) {
+          if (anf.id[i] === id) {
+            const spBits = anf.flags[i] & 0x7;
+            const spLabel = spBits === 2 ? 'Timber Wolf' : spBits === 1 ? 'Wild Boar' : 'Forest Deer';
+            rendererRef.current.centerOn(anf.x[i], anf.y[i], Math.max(rendererRef.current.camera.zoom, 16), false, true);
+            showNotification(`Following ${spLabel}`);
+            break;
+          }
+        }
+      } else {
+        const an = (sim.animalSystem?.animals || []).find((item: any) => item && item.id === id && item.alive !== false);
+        if (an) {
+          rendererRef.current.centerOn(an.x, an.y, Math.max(rendererRef.current.camera.zoom, 16), false, true);
+          showNotification(`Following ${an.species === 'wolf' ? 'Timber Wolf' : an.species === 'boar' ? 'Wild Boar' : 'Forest Deer'}`);
+        }
       }
     } else if (kind === 'train') {
       const tr = (sim.infrastructureSystem?.railConvoys || []).find((item: any) => item && item.id === id && item.state !== 'wrecked');
@@ -1545,6 +1776,12 @@ export const App: React.FC = () => {
   const handleSelectAgentById = useCallback((agentId: number) => {
     const sim = simRef.current;
     if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.inspectEntityAsync('agent', agentId).then((target: any) => {
+        if (target) focusInspectorTarget(target, true);
+      });
+      return;
+    }
     const target = buildAgentInspectPayload(sim, agentId);
     if (!target) return;
     focusInspectorTarget(target, true);
@@ -1552,7 +1789,14 @@ export const App: React.FC = () => {
 
   const handleSelectBuildingById = useCallback((buildingId: number) => {
     const sim = simRef.current;
-    if (!sim || !Array.isArray(sim.buildings)) return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.inspectEntityAsync('building', buildingId).then((target: any) => {
+        if (target) focusInspectorTarget(target, true);
+      });
+      return;
+    }
+    if (!Array.isArray(sim.buildings)) return;
     const b = sim.buildings.find((item: any) => item && item.id === buildingId);
     if (!b) return;
     const target = buildBuildingInspectPayload(sim, b);
@@ -1577,10 +1821,18 @@ export const App: React.FC = () => {
   };
 
   const handleEnforceAllPeace = () => {
-    if (simRef.current?.diplomacySystem) {
-      const activeWars = [...simRef.current.diplomacySystem.activeWars];
+    const sim = simRef.current;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('enforceAllPeace').then(() => {
+        showNotification('🕊️ Universal peace declared across all realms!');
+      });
+      return;
+    }
+    if (sim.diplomacySystem) {
+      const activeWars = [...sim.diplomacySystem.activeWars];
       for (const w of activeWars) {
-        simRef.current.diplomacySystem.signPeace(w.attackerId, w.defenderId, null);
+        sim.diplomacySystem.signPeace(w.attackerId, w.defenderId, null);
       }
       showNotification('🕊️ Universal peace declared across all realms!');
     }
@@ -1601,22 +1853,51 @@ export const App: React.FC = () => {
   };
 
   const handleImposeSanctions = (fromId: number, targetId: number, reason = 'Trade embargo over border hostility') => {
-    if (simRef.current?.diplomacySystem?.imposeSanctions) {
-      const ok = simRef.current.diplomacySystem.imposeSanctions(fromId, targetId, reason, simRef.current.clock.tick);
+    const sim = simRef.current;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('imposeSanctions', { fromId, targetId, reason }).then((res: any) => {
+        if (res?.ok) showNotification('🚫 Trade sanctions enacted!');
+      });
+      return;
+    }
+    if (sim.diplomacySystem?.imposeSanctions) {
+      const ok = sim.diplomacySystem.imposeSanctions(fromId, targetId, reason, sim.clock.tick);
       if (ok) showNotification('🚫 Trade sanctions enacted!');
     }
   };
 
   const handleIssueUltimatum = (fromId: number, targetId: number, demand = 'tribute') => {
-    if (simRef.current?.diplomacySystem?.issueUltimatum) {
-      const res = simRef.current.diplomacySystem.issueUltimatum(fromId, targetId, demand, 'Diplomatic Brinkmanship', simRef.current.clock.tick);
+    const sim = simRef.current;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('issueUltimatum', { fromId, targetId, demand }).then((res: any) => {
+        if (res?.result) {
+          showNotification(`📜 Ultimatum ${res.result.outcome === 'accepted' ? 'accepted' : 'rejected — war ignited!'}`);
+        }
+      });
+      return;
+    }
+    if (sim.diplomacySystem?.issueUltimatum) {
+      const res = sim.diplomacySystem.issueUltimatum(fromId, targetId, demand, 'Diplomatic Brinkmanship', sim.clock.tick);
       if (res) showNotification(`📜 Ultimatum ${res.outcome === 'accepted' ? 'accepted' : 'rejected — war ignited!'}`);
     }
   };
 
   const handleLaunchNuke = (attackerId: number, targetId: number) => {
     const sim = simRef.current;
-    if (!sim || !sim.detonateNuclearStrike) return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('launchNuke', { attackerId, targetId }).then((res: any) => {
+        if (res?.ok && res.x != null && res.y != null) {
+          emitGodEffect({ type: 'nuke', x: res.x, y: res.y, duration: 2400 });
+        } else if (res?.reason) {
+          showNotification(res.reason);
+        }
+      });
+      return;
+    }
+    if (!sim.detonateNuclearStrike) return;
     const target = sim.settlementSystem?.settlements?.get(targetId);
     const attacker = sim.settlementSystem?.settlements?.get(attackerId);
     const prog = sim.civilizationAgeSystem?.getNuclearProgram?.(attackerId);
@@ -1645,20 +1926,26 @@ export const App: React.FC = () => {
   };
 
   const handleRallyWarband = (settlementId: number) => {
-    if (!simRef.current?.warfareSystem) return;
-    const enemies = simRef.current.diplomacySystem
-      ? simRef.current.diplomacySystem.getEnemies(settlementId)
-      : [];
+    const sim = simRef.current;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('rallyWarband', { settlementId }).then((res: any) => {
+        if (res?.ok) {
+          showNotification(`🛡️ Warband mobilized for ${res.settlementName} (${res.size} soldiers)!`);
+          if (res.inspected) setInspectedEntity(res.inspected);
+        } else {
+          showNotification(`Not enough healthy adult citizens in ${res?.settlementName || 'Settlement'}.`);
+        }
+      });
+      return;
+    }
+    if (!sim.warfareSystem) return;
+    const enemies = sim.diplomacySystem ? sim.diplomacySystem.getEnemies(settlementId) : [];
     const targetId = enemies.length > 0 ? enemies[0] : null;
-    const wb = simRef.current.warfareSystem.mobilizeWarband(
-      settlementId,
-      targetId,
-      targetId ? 'assault' : 'defense'
-    );
-    const sName = simRef.current.settlementSystem?.settlements.get(settlementId)?.name || 'Settlement';
+    const wb = sim.warfareSystem.mobilizeWarband(settlementId, targetId, targetId ? 'assault' : 'defense');
+    const sName = sim.settlementSystem?.settlements.get(settlementId)?.name || 'Settlement';
     if (wb) {
       showNotification(`🛡️ Warband mobilized for ${sName} (${wb.soldiers.length} soldiers)!`);
-      const sim = simRef.current;
       const updated = sim.settlementSystem?.settlements.get(settlementId);
       if (updated) {
         setInspectedEntity(buildSettlementInspectPayload(sim, updated));
@@ -1670,12 +1957,23 @@ export const App: React.FC = () => {
 
   const handleSpawnSettlementCitizens = (settlementId: number, count: number) => {
     const sim = simRef.current;
-    if (!sim || !sim.settlementSystem) return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('spawnCitizens', { settlementId, count }).then((res: any) => {
+        if (res?.ok) {
+          soundManager.playBless();
+          showNotification(`👤 Added ${res.spawned} citizen${res.spawned > 1 ? 's' : ''} to ${res.settlementName} (Pop ${res.population})!`);
+          if (res.inspected) setInspectedEntity(res.inspected);
+        }
+      });
+      return;
+    }
+    if (!sim.settlementSystem) return;
     const s = sim.settlementSystem.settlements.get(settlementId);
     if (!s || s.ruined || !s.center) return;
 
     if (sim.agents.length + count > (sim.maxAgents ?? 420)) {
-      sim.maxAgents = Math.min(1200, sim.agents.length + count + 20);
+      sim.maxAgents = Math.min(4000, sim.agents.length + count + 20);
     }
 
     const jobs = ['farmer', 'miner', 'lumberjack', 'builder', 'craftsman', 'soldier'];
@@ -1745,7 +2043,14 @@ export const App: React.FC = () => {
 
   const handleLaunchSpyOp = (fromId: number, targetId: number, opType = 'sabotage_granary') => {
     const sim = simRef.current;
-    if (!sim?.espionageSystem) return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('launchSpyOp', { fromId, targetId, opType }).then((res: any) => {
+        if (res?.result) showNotification(`${res.result.success ? '🕵️' : '🚨'} ${res.result.title}`);
+      });
+      return;
+    }
+    if (!sim.espionageSystem) return;
     const res = sim.espionageSystem.launchOperation(fromId, targetId, opType, sim.clock?.tick ?? 0, {
       reason: 'Player-directed intelligence directive',
     });
@@ -1756,7 +2061,19 @@ export const App: React.FC = () => {
 
   const handleCommissionWonder = (settlementId: number, wonderKey: string) => {
     const sim = simRef.current;
-    if (!sim?.civilizationAgeSystem?.commissionWonder) return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('commissionWonder', { settlementId, wonderKey }).then((res: any) => {
+        if (res?.wonder) {
+          showNotification(`${res.wonder.icon} Commissioned ${res.wonder.name}!`);
+          if (res.inspected && inspectedEntityRef.current?.kind === 'settlement' && inspectedEntityRef.current.entity?.id === settlementId) {
+            setInspectedEntity(res.inspected);
+          }
+        }
+      });
+      return;
+    }
+    if (!sim.civilizationAgeSystem?.commissionWonder) return;
     const w = sim.civilizationAgeSystem.commissionWonder(settlementId, wonderKey, sim.clock?.tick ?? 0);
     if (w) {
       showNotification(`${w.icon} Commissioned ${w.name}!`);
@@ -1769,7 +2086,20 @@ export const App: React.FC = () => {
 
   const handleAdvanceWonder = (settlementId: number) => {
     const sim = simRef.current;
-    if (!sim?.civilizationAgeSystem?.advanceWonderProgress) return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('advanceWonder', { settlementId, amount: 34 }).then((res: any) => {
+        const w = res?.wonder;
+        if (w) {
+          showNotification(`${w.icon} ${w.name}: ${w.complete ? 'Completed!' : `Stage ${w.stage}/${w.maxStage} (${w.progress}%)`}`);
+          if (res.inspected && inspectedEntityRef.current?.kind === 'settlement' && inspectedEntityRef.current.entity?.id === settlementId) {
+            setInspectedEntity(res.inspected);
+          }
+        }
+      });
+      return;
+    }
+    if (!sim.civilizationAgeSystem?.advanceWonderProgress) return;
     const w = sim.civilizationAgeSystem.advanceWonderProgress(settlementId, 34, sim.clock?.tick ?? 0);
     if (w) {
       showNotification(`${w.icon} ${w.name}: ${w.complete ? 'Completed!' : `Stage ${w.stage}/${w.maxStage} (${w.progress}%)`}`);
@@ -1782,7 +2112,21 @@ export const App: React.FC = () => {
 
   const handleFortifySettlement = (settlementId: number) => {
     const sim = simRef.current;
-    if (!sim?.fortificationSystem?.fortifySettlement) return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('fortifySettlement', { settlementId }).then((res: any) => {
+        if (res?.ok && res.result?.summary) {
+          soundManager.playBuild();
+          const sum = res.result.summary;
+          showNotification(`🧱 ${res.settlementName}: ${sum.intactWalls} walls, ${sum.intactGates} gates, ${sum.towers} watchtowers!`);
+          if (res.inspected && inspectedEntityRef.current?.kind === 'settlement' && inspectedEntityRef.current.entity?.id === settlementId) {
+            setInspectedEntity(res.inspected);
+          }
+        }
+      });
+      return;
+    }
+    if (!sim.fortificationSystem?.fortifySettlement) return;
     const res = sim.fortificationSystem.fortifySettlement(settlementId, {
       repairExisting: true,
       tick: sim.clock?.tick ?? 0,
@@ -1802,7 +2146,19 @@ export const App: React.FC = () => {
 
   const handleUpgradeBuilding = (buildingId: number) => {
     const sim = simRef.current;
-    if (!sim || typeof sim.upgradeBuilding !== 'function') return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('upgradeBuilding', { buildingId }).then((res: any) => {
+        if (res?.ok && res.inspected) {
+          soundManager.playBuild();
+          setInspectedEntity(res.inspected);
+        } else if (res?.reason) {
+          showNotification(`⚠️ ${res.reason}`);
+        }
+      });
+      return;
+    }
+    if (typeof sim.upgradeBuilding !== 'function') return;
     const res = sim.upgradeBuilding(buildingId, { byPlayer: true, tick: sim.clock?.tick ?? 0 });
     if (res?.ok && res.building) {
       soundManager.playBuild();
@@ -1814,7 +2170,22 @@ export const App: React.FC = () => {
 
   const handleCommissionBuilding = (settlementId: number, buildingType: string) => {
     const sim = simRef.current;
-    if (!sim || typeof sim.commissionSettlementBuilding !== 'function') return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('commissionBuilding', { settlementId, buildingType }).then((res: any) => {
+        if (res?.ok) {
+          soundManager.playBuild();
+          showNotification(`📐 Commissioned ${res.meta?.icon || '🏗️'} ${res.meta?.name || buildingType}!`);
+          if (res.inspected && inspectedEntityRef.current?.kind === 'settlement' && inspectedEntityRef.current.entity?.id === settlementId) {
+            setInspectedEntity(res.inspected);
+          }
+        } else if (res?.reason) {
+          showNotification(`⚠️ ${res.reason}`);
+        }
+      });
+      return;
+    }
+    if (typeof sim.commissionSettlementBuilding !== 'function') return;
     const res = sim.commissionSettlementBuilding(settlementId, buildingType, { byPlayer: true });
     if (res?.ok && res.building) {
       soundManager.playBuild();
@@ -1830,7 +2201,22 @@ export const App: React.FC = () => {
 
   const handleRenameSettlement = (settlementId: number, newName: string) => {
     const sim = simRef.current;
-    if (!sim || typeof sim.renameSettlement !== 'function') return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('renameSettlement', { settlementId, newName }).then((res: any) => {
+        if (res?.ok) {
+          soundManager.playClick();
+          showNotification(`✏️ Renamed realm to ${res.name}`);
+          if (res.inspected && inspectedEntityRef.current?.kind === 'settlement' && inspectedEntityRef.current.entity?.id === settlementId) {
+            setInspectedEntity(res.inspected);
+          }
+        } else if (res?.reason) {
+          showNotification(`⚠️ ${res.reason}`);
+        }
+      });
+      return;
+    }
+    if (typeof sim.renameSettlement !== 'function') return;
     const res = sim.renameSettlement(settlementId, newName);
     if (res?.ok) {
       soundManager.playClick();
@@ -1846,7 +2232,22 @@ export const App: React.FC = () => {
 
   const handleRenameAgent = (agentId: number, newName: string) => {
     const sim = simRef.current;
-    if (!sim || typeof sim.renameAgent !== 'function') return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('renameAgent', { agentId, newName }).then((res: any) => {
+        if (res?.ok) {
+          soundManager.playClick();
+          showNotification(`✏️ Renamed citizen to ${res.fullName || res.name}`);
+          if (res.inspected && inspectedEntityRef.current?.kind === 'agent' && inspectedEntityRef.current.entity?.id === agentId) {
+            setInspectedEntity(res.inspected);
+          }
+        } else if (res?.reason) {
+          showNotification(`⚠️ ${res.reason}`);
+        }
+      });
+      return;
+    }
+    if (typeof sim.renameAgent !== 'function') return;
     const res = sim.renameAgent(agentId, newName);
     if (res?.ok) {
       soundManager.playClick();
@@ -1863,7 +2264,17 @@ export const App: React.FC = () => {
 
   const handleToggleScholarFocus = (settlementId: number, enabled: boolean) => {
     const sim = simRef.current;
-    if (!sim || typeof sim.setScholarFocus !== 'function') return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('setScholarFocus', { settlementId, enabled }).then((res: any) => {
+        if (res?.ok) {
+          soundManager.playClick();
+          showNotification(res.scholarFocus ? '📚 Scholar Focus enabled (+35% Knowledge)' : '📚 Scholar Focus disabled');
+        }
+      });
+      return;
+    }
+    if (typeof sim.setScholarFocus !== 'function') return;
     const res = sim.setScholarFocus(settlementId, enabled);
     if (res?.ok) {
       soundManager.playClick();
@@ -1874,7 +2285,20 @@ export const App: React.FC = () => {
 
   const handleSetGovernment = (settlementId: number, governmentId: string) => {
     const sim = simRef.current;
-    if (!sim || typeof sim.setSettlementGovernment !== 'function') return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('setSettlementGovernment', { settlementId, governmentId }).then((res: any) => {
+        if (res?.ok) {
+          soundManager.playClick();
+          showNotification(`⚖️ Adopted ${res.governmentName}`);
+          sim.refreshModalState?.();
+        } else if (res?.reason) {
+          showNotification(`⚠️ ${res.reason}`);
+        }
+      });
+      return;
+    }
+    if (typeof sim.setSettlementGovernment !== 'function') return;
     const res = sim.setSettlementGovernment(settlementId, governmentId);
     if (res?.ok) {
       soundManager.playClick();
@@ -1887,7 +2311,20 @@ export const App: React.FC = () => {
 
   const handleSetLaw = (settlementId: number, slotKey: string, lawId: string) => {
     const sim = simRef.current;
-    if (!sim || typeof sim.setSettlementLaw !== 'function') return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('setSettlementLaw', { settlementId, slotKey, lawId }).then((res: any) => {
+        if (res?.ok) {
+          soundManager.playClick();
+          showNotification(`📜 Enacted ${res.lawName}`);
+          sim.refreshModalState?.();
+        } else if (res?.reason) {
+          showNotification(`⚠️ ${res.reason}`);
+        }
+      });
+      return;
+    }
+    if (typeof sim.setSettlementLaw !== 'function') return;
     const res = sim.setSettlementLaw(settlementId, slotKey, lawId);
     if (res?.ok) {
       soundManager.playClick();
@@ -1900,7 +2337,20 @@ export const App: React.FC = () => {
 
   const handleEnactCountermeasure = (instanceId: number, settlementId?: number) => {
     const sim = simRef.current;
-    if (!sim || typeof sim.enactCrisisCountermeasure !== 'function') return;
+    if (!sim) return;
+    if (sim.isWorkerProxy) {
+      void sim.dispatchAction('enactCrisisCountermeasure', { instanceId, settlementId: settlementId ?? null }).then((res: any) => {
+        if (res?.ok) {
+          soundManager.playBuild();
+          showNotification(`🛡️ Mobilized ${res.payerName} against ${res.crisis?.name || 'crisis'}!`);
+          sim.refreshModalState?.();
+        } else if (res?.reason) {
+          showNotification(`⚠️ ${res.reason}`);
+        }
+      });
+      return;
+    }
+    if (typeof sim.enactCrisisCountermeasure !== 'function') return;
     const res = sim.enactCrisisCountermeasure(instanceId, settlementId ?? null);
     if (res?.ok) {
       soundManager.playBuild();
@@ -1926,7 +2376,9 @@ export const App: React.FC = () => {
   const handleSave = async () => {
     if (!simRef.current) return;
     try {
-      const data = simRef.current.serialize();
+      const data = simRef.current.isWorkerProxy
+        ? await simRef.current.serializeAsync()
+        : simRef.current.serialize();
       const res = await saveWorldToStorage(data);
       if (res.ok) {
         setSavedMeta(res.meta);
@@ -1947,7 +2399,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const applyLoadedSimulation = (loaded: Simulation, toastMsg: string) => {
+  const applyLoadedSimulation = (loaded: any, toastMsg: string) => {
     if (scenarioToastTimerRef.current) {
       clearTimeout(scenarioToastTimerRef.current);
       scenarioToastTimerRef.current = null;
@@ -1958,8 +2410,10 @@ export const App: React.FC = () => {
     setScenario(loadedScenario);
 
     simRef.current = loaded;
-    simEventCleanupRef.current?.();
-    simEventCleanupRef.current = attachSimEventListeners(loaded);
+    if (!loaded.isWorkerProxy) {
+      simEventCleanupRef.current?.();
+      simEventCleanupRef.current = attachSimEventListeners(loaded);
+    }
 
     if (rendererRef.current) {
       if (typeof rendererRef.current.setWorldAndSimulation === 'function') {
@@ -1970,7 +2424,9 @@ export const App: React.FC = () => {
         rendererRef.current.selectedEntity = null;
         rendererRef.current.followAgentId = null;
       }
-      if (loaded.agents && loaded.agents.length > 0) {
+      if (loaded.agentsFrame && loaded.agentsFrame.count > 0) {
+        rendererRef.current.centerOn(loaded.agentsFrame.x[0], loaded.agentsFrame.y[0], 14, true);
+      } else if (loaded.agents && loaded.agents.length > 0) {
         rendererRef.current.centerOn(loaded.agents[0].x, loaded.agents[0].y, 14, true);
       } else {
         const firstSettlement = loaded.settlementSystem?.settlements?.values()?.next()?.value;
@@ -2022,13 +2478,19 @@ export const App: React.FC = () => {
     try {
       const res = await loadWorldFromStorage();
       if (res.data) {
+        if (simRef.current.isWorkerProxy) {
+          await simRef.current.loadWorld(res.data, true);
+          applyLoadedSimulation(simRef.current, 'Saved world loaded successfully!');
+          return true;
+        }
         const loaded = Simulation.deserialize(res.data);
         applyLoadedSimulation(loaded, 'Saved world loaded successfully!');
         return true;
       }
       showNotification('No previous save file found!');
       return false;
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.isWorkerTerminated) return false;
       console.error('Failed to load save file:', err);
       showNotification('Error loading save file.');
       return false;
@@ -2074,29 +2536,31 @@ export const App: React.FC = () => {
     setGameScreen('title');
   };
 
-  const handleExportWorld = () => {
+  const handleExportWorld = async () => {
     const sim = simRef.current;
     if (!sim) return;
-    const snapshot = sim.serialize();
+    const snapshot = sim.isWorkerProxy ? await sim.serializeAsync() : sim.serialize();
     downloadJsonFile(`aetheria-world-tick-${sim.clock?.tick ?? 0}.json`, snapshot);
     soundManager.playClick();
     showNotification('💾 World snapshot JSON downloaded!');
   };
 
-  const handleExportChronicle = () => {
+  const handleExportChronicle = async () => {
     const sim = simRef.current;
     if (!sim) return;
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      seed: sim.seed,
-      tick: sim.clock?.tick ?? 0,
-      dominantAge: sim.civilizationAgeSystem?.getDominantAge?.() || null,
-      entries: sim.chronicleSystem?.entries || [],
-      diplomaticHistory: sim.diplomacySystem?.diplomaticHistory || [],
-      warHistory: sim.diplomacySystem?.warHistory || [],
-      fallenHeroes: sim.fallenHeroes || [],
-      espionageOps: sim.espionageSystem?.operationsLog || [],
-    };
+    const payload = sim.isWorkerProxy
+      ? await sim.exportChronicleAsync()
+      : {
+          exportedAt: new Date().toISOString(),
+          seed: sim.seed,
+          tick: sim.clock?.tick ?? 0,
+          dominantAge: sim.civilizationAgeSystem?.getDominantAge?.() || null,
+          entries: sim.chronicleSystem?.entries || [],
+          diplomaticHistory: sim.diplomacySystem?.diplomaticHistory || [],
+          warHistory: sim.diplomacySystem?.warHistory || [],
+          fallenHeroes: sim.fallenHeroes || [],
+          espionageOps: sim.espionageSystem?.operationsLog || [],
+        };
     downloadJsonFile(`aetheria-chronicle-tick-${sim.clock?.tick ?? 0}.json`, payload);
     soundManager.playClick();
     showNotification('📜 Historical chronicle replay JSON downloaded!');
@@ -2111,10 +2575,16 @@ export const App: React.FC = () => {
         showNotification('Invalid Aetheria world save JSON file.');
         return false;
       }
+      if (simRef.current.isWorkerProxy) {
+        await simRef.current.loadWorld(parsed, true);
+        applyLoadedSimulation(simRef.current, `📂 Imported "${file.name}" successfully!`);
+        return true;
+      }
       const loaded = Simulation.deserialize(parsed);
       applyLoadedSimulation(loaded, `📂 Imported "${file.name}" successfully!`);
       return true;
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.isWorkerTerminated) return false;
       console.error('Failed to import world file:', err);
       showNotification('Could not parse save file JSON.');
       return false;

@@ -370,16 +370,19 @@ export class PoliticsSystem {
       if (m && m.alive && !m.captive && !m.isExternalRaider && m.settlementId === settlement.id) sovereign = m;
     }
 
-    if (!sovereign) {
-      const candidates = this._pickLivingCitizens(settlement);
-      if (candidates.length > 0) {
-        candidates.sort((a, b) => {
-          const sa = (a.reputation || 0) + (a.kills || 0) * 8 + (a.buildingsBuilt || 0) * 5 + (a.age || 20) * 0.4;
-          const sb = (b.reputation || 0) + (b.kills || 0) * 8 + (b.buildingsBuilt || 0) * 5 + (b.age || 20) * 0.4;
-          return (sb - sa) || (a.id - b.id);
-        });
-        sovereign = candidates[0];
+    if (!sovereign && settlement?.agentIds) {
+      let best = null;
+      let bestScore = -Infinity;
+      for (const aid of settlement.agentIds) {
+        const a = this.sim._agentById(aid);
+        if (!a || !a.alive || a.captive || a.isExternalRaider || (a.age || 0) < 16) continue;
+        const sa = (a.reputation || 0) + (a.kills || 0) * 8 + (a.buildingsBuilt || 0) * 5 + (a.age || 20) * 0.4;
+        if (sa > bestScore || (sa === bestScore && best && a.id < best.id)) {
+          bestScore = sa;
+          best = a;
+        }
       }
+      sovereign = best;
     }
 
     const title = this._sovereignTitleFor(settlement, regimeKind, hasVassals);
@@ -412,7 +415,19 @@ export class PoliticsSystem {
     const govInfo = this.sim?.governanceSystem?.getSettlementGovernance?.(settlement.id, { includeCatalog: false });
     const exclude = new Set();
     if (sovereign?.id != null) exclude.add(sovereign.id);
-    const pool = this._pickLivingCitizens(settlement, exclude);
+
+    // Determine eligible headcount quickly (capped at 10 since maxSeats saturates at 10)
+    let eligibleCount = 0;
+    if (settlement?.agentIds) {
+      for (const aid of settlement.agentIds) {
+        if (exclude.has(aid)) continue;
+        const a = this.sim._agentById(aid);
+        if (a && a.alive && !a.captive && !a.isExternalRaider && (a.age || 0) >= 16) {
+          eligibleCount++;
+          if (eligibleCount >= 10) break;
+        }
+      }
+    }
     const tick = this.sim?.clock?.tick ?? 0;
 
     // Bind each Council seat to its corresponding Social Law pillar
@@ -422,10 +437,9 @@ export class PoliticsSystem {
       marshal: "military",
     };
 
-    // Preserve currently valid office holders first (keep 2-4 seats)
     const nextCourt = [];
     const usedIds = new Set(exclude);
-    const maxSeats = pool.length >= 10 ? 4 : pool.length >= 5 ? 3 : Math.min(2, pool.length);
+    const maxSeats = eligibleCount >= 10 ? 4 : eligibleCount >= 5 ? 3 : Math.min(2, eligibleCount);
 
     for (let i = 0; i < maxSeats; i++) {
       const slot = COURT_OFFICES[i];
@@ -438,25 +452,29 @@ export class PoliticsSystem {
         holder = null;
       }
 
-      if (!holder) {
-        const candidates = pool.filter((a) => !usedIds.has(a.id));
-        if (candidates.length === 0) break;
-        candidates.sort((a, b) => {
-          const score = (ag) => {
-            if (slot.key === "marshal") {
-              return (ag.kills || 0) * 18 + (ag.skills?.combat || 1) * 12 + (ag.job === "soldier" ? 25 : 0) + (ag.personality?.brave ?? 0.5) * 15;
-            }
-            if (slot.key === "chancellor") {
-              return (ag.skills?.research || 1) * 10 + (ag.job === "scholar" || ag.job === "priest" ? 20 : 0) + (ag.personality?.curious ?? 0.5) * 16 + (ag.personality?.social ?? 0.5) * 12;
-            }
-            if (slot.key === "steward") {
-              return (ag.buildingsBuilt || 0) * 12 + (ag.skills?.crafting || 1) * 10 + (ag.personality?.industrious ?? 0.5) * 18;
-            }
-            return (ag.reputation || 0) + (ag.personality?.brave ?? 0.5) * 14 + (ag.age || 20) * 0.5;
-          };
-          return (score(b) - score(a)) || (a.id - b.id);
-        });
-        holder = candidates[0];
+      if (!holder && settlement?.agentIds) {
+        let best = null;
+        let bestScore = -Infinity;
+        for (const aid of settlement.agentIds) {
+          if (usedIds.has(aid)) continue;
+          const ag = this.sim._agentById(aid);
+          if (!ag || !ag.alive || ag.captive || ag.isExternalRaider || (ag.age || 0) < 16) continue;
+          let sc;
+          if (slot.key === "marshal") {
+            sc = (ag.kills || 0) * 18 + (ag.skills?.combat || 1) * 12 + (ag.job === "soldier" ? 25 : 0) + (ag.personality?.brave ?? 0.5) * 15;
+          } else if (slot.key === "chancellor") {
+            sc = (ag.skills?.research || 1) * 10 + (ag.job === "scholar" || ag.job === "priest" ? 20 : 0) + (ag.personality?.curious ?? 0.5) * 16 + (ag.personality?.social ?? 0.5) * 12;
+          } else if (slot.key === "steward") {
+            sc = (ag.buildingsBuilt || 0) * 12 + (ag.skills?.crafting || 1) * 10 + (ag.personality?.industrious ?? 0.5) * 18;
+          } else {
+            sc = (ag.reputation || 0) + (ag.personality?.brave ?? 0.5) * 14 + (ag.age || 20) * 0.5;
+          }
+          if (sc > bestScore || (sc === bestScore && best && ag.id < best.id)) {
+            bestScore = sc;
+            best = ag;
+          }
+        }
+        holder = best;
       }
 
       if (!holder) break;

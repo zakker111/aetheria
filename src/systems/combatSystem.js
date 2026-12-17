@@ -163,7 +163,7 @@ export class CombatSystem {
      * Find nearest enemy for an entity based on faction relations
      */
     findNearestEnemy(entity) {
-        if (!entity.factionId) return null;
+        if (!entity.factionId || !this.worldState?.factions || this.worldState.factions.size <= 1) return null;
 
         const myFaction = this.worldState.factions.get(entity.factionId);
         if (!myFaction) return null;
@@ -171,16 +171,20 @@ export class CombatSystem {
         let nearest = null;
         let minDist = Infinity;
         const searchRadius = 20; // Aggro radius
+        const candidates = typeof this.worldState.getNearbyAgents === 'function'
+            ? this.worldState.getNearbyAgents(entity.x, entity.y, searchRadius)
+            : this.worldState.agents;
 
-        // Check agents
-        for (const agent of this.worldState.agents) {
-            if (agent.dead || agent.id === entity.id) continue;
+        // Check nearby agents
+        for (let i = 0; i < candidates.length; i++) {
+            const agent = candidates[i];
+            if (!agent || agent.dead || !agent.alive || agent.id === entity.id) continue;
             if (!agent.factionId) continue;
 
             const relation = myFaction.getRelation(agent.factionId);
             if (relation <= 0) { // Hostile or neutral-aggressive
                 const d = distance(entity.x, entity.y, agent.x, agent.y);
-                if (d < searchRadius && d < minDist) {
+                if (d < searchRadius && (d < minDist || (d === minDist && nearest && agent.id < nearest.id))) {
                     minDist = d;
                     nearest = agent;
                 }

@@ -50,6 +50,7 @@ const SPEED_OPTIONS: Array<{ label: string; value: number; title: string }> = [
   { label: '2x', value: 2, title: 'Fast forward (2x)' },
   { label: '4x', value: 4, title: 'Rapid history (4x)' },
   { label: '8x', value: 8, title: 'Epoch blitz (8x)' },
+  { label: 'Max', value: 16, title: 'Maximum simulation speed at 60 FPS render' },
 ];
 
 export const ControlsHeader: React.FC<ControlsHeaderProps> = ({

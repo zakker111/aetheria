@@ -987,13 +987,13 @@ export class DynastySystem {
       system.agentDynastyMap = new Map(data.agentDynastyMap);
     }
 
-    // Restore isMonarch flag on agents only for hereditary/tribal monarchies
+    // Restore isMonarch flag on agents for legacy saves lacking agent.isMonarch
     for (const d of system.dynasties.values()) {
       const regimeKind = sim?.governanceSystem?.getSettlementGovernance?.(d.settlementId, { includeCatalog: false })?.regimeKind;
       const isCrownRegime = !regimeKind || regimeKind === "monarchy" || regimeKind === "tribal";
       if (d.monarchId && sim?._agentById && isCrownRegime) {
         const monarch = sim._agentById(d.monarchId);
-        if (monarch) monarch.isMonarch = true;
+        if (monarch && monarch.isMonarch === undefined) monarch.isMonarch = true;
       }
     }
 

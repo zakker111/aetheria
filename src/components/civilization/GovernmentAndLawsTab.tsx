@@ -102,18 +102,20 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
     onRefresh();
   };
 
-  const handleSparkRevolution = (targetKind: 'democracy' | 'republic' | 'monarchy') => {
+  const handleSparkRevolution = async (targetKind: 'democracy' | 'republic' | 'monarchy') => {
     if (!activeSettlement) return;
     const reasonMap: Record<string, string> = {
       democracy: 'Civic Assembly Uprising',
       republic: 'Senatorial Charter Movement',
       monarchy: 'Monarchist Restoration Movement',
     };
-    const res = simulation?.sparkSettlementRevolution?.(
-      activeSettlement.id,
-      targetKind,
-      null,
-      reasonMap[targetKind] || 'Civic Revolution'
+    const res = await Promise.resolve(
+      simulation?.sparkSettlementRevolution?.(
+        activeSettlement.id,
+        targetKind,
+        null,
+        reasonMap[targetKind] || 'Civic Revolution'
+      )
     );
     if (res?.ok) {
       setStatusMessage(`${activeSettlement.name} proclaimed a ${targetKind} transition.`);
@@ -123,9 +125,11 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
     onRefresh();
   };
 
-  const handleStageCoup = () => {
+  const handleStageCoup = async () => {
     if (!activeSettlement) return;
-    const res = simulation?.stageSettlementCoup?.(activeSettlement.id, null, 'Military Directorate Coup');
+    const res = await Promise.resolve(
+      simulation?.stageSettlementCoup?.(activeSettlement.id, null, 'Military Directorate Coup')
+    );
     if (res?.ok) {
       setStatusMessage(`${activeSettlement.name} placed under emergency dictatorial command.`);
     } else if (res?.reason) {
@@ -134,9 +138,11 @@ export const GovernmentAndLawsTab: React.FC<GovernmentAndLawsTabProps> = ({
     onRefresh();
   };
 
-  const handleConveneCouncil = () => {
+  const handleConveneCouncil = async () => {
     if (!activeSettlement) return;
-    const res = simulation?.conveneSettlementCouncil?.(activeSettlement.id, 'Special Council Session');
+    const res = await Promise.resolve(
+      simulation?.conveneSettlementCouncil?.(activeSettlement.id, 'Special Council Session')
+    );
     const session = res?.session ?? (res?.councilName ? res : null);
     if ((res?.ok ?? Boolean(session)) && session) {
       setStatusMessage(

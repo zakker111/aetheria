@@ -242,6 +242,7 @@ export function updateMapLensCache(r, forceGrid = false) {
 
   const settlements = sim.settlementSystem?.settlements;
   const agents = sim.agents || [];
+  const agentsFrame = sim.agentsFrame || null;
   const warbands = sim.warfareSystem?.warbands;
   const activeWarsList = sim.diplomacySystem?.activeWars || [];
   const treaties = sim.diplomacySystem?.treaties || [];
@@ -305,20 +306,26 @@ export function updateMapLensCache(r, forceGrid = false) {
   let totalPop = 0;
   const creedCountsBySid = new Map();
   const globalCreedCounts = new Map();
-  for (let i = 0; i < agents.length; i++) {
-    const a = agents[i];
-    if (!a || !a.alive) continue;
-    totalPop++;
-    const bId = a.religion?.beliefId;
-    if (bId) {
-      globalCreedCounts.set(bId, (globalCreedCounts.get(bId) || 0) + 1);
-      if (a.settlementId != null) {
-        let m = creedCountsBySid.get(a.settlementId);
-        if (!m) {
-          m = new Map();
-          creedCountsBySid.set(a.settlementId, m);
+  if (agentsFrame) {
+    for (let i = 0; i < agentsFrame.count; i++) {
+      if ((agentsFrame.flags0[i] & 1) !== 0) totalPop++;
+    }
+  } else {
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a || !a.alive) continue;
+      totalPop++;
+      const bId = a.religion?.beliefId;
+      if (bId) {
+        globalCreedCounts.set(bId, (globalCreedCounts.get(bId) || 0) + 1);
+        if (a.settlementId != null) {
+          let m = creedCountsBySid.get(a.settlementId);
+          if (!m) {
+            m = new Map();
+            creedCountsBySid.set(a.settlementId, m);
+          }
+          m.set(bId, (m.get(bId) || 0) + 1);
         }
-        m.set(bId, (m.get(bId) || 0) + 1);
       }
     }
   }
@@ -585,17 +592,34 @@ export function updateMapLensCache(r, forceGrid = false) {
     if (mode === "density") {
       rawD.fill(0);
       // 1. Agents (crowd intensity + slight neighbor bleed)
-      for (let i = 0; i < agents.length; i++) {
-        const a = agents[i];
-        if (!a || !a.alive || !Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
-        const cx = Math.max(0, Math.min(cols - 1, (a.x / LENS_CELL_SIZE) | 0));
-        const cy = Math.max(0, Math.min(rows - 1, (a.y / LENS_CELL_SIZE) | 0));
-        const idx = cy * cols + cx;
-        rawD[idx] += 2.2;
-        if (cx > 0) rawD[idx - 1] += 0.6;
-        if (cx + 1 < cols) rawD[idx + 1] += 0.6;
-        if (cy > 0) rawD[idx - cols] += 0.6;
-        if (cy + 1 < rows) rawD[idx + cols] += 0.6;
+      if (agentsFrame) {
+        for (let i = 0; i < agentsFrame.count; i++) {
+          if ((agentsFrame.flags0[i] & 1) === 0) continue;
+          const ax = agentsFrame.x[i];
+          const ay = agentsFrame.y[i];
+          if (!Number.isFinite(ax) || !Number.isFinite(ay)) continue;
+          const cx = Math.max(0, Math.min(cols - 1, (ax / LENS_CELL_SIZE) | 0));
+          const cy = Math.max(0, Math.min(rows - 1, (ay / LENS_CELL_SIZE) | 0));
+          const idx = cy * cols + cx;
+          rawD[idx] += 2.2;
+          if (cx > 0) rawD[idx - 1] += 0.6;
+          if (cx + 1 < cols) rawD[idx + 1] += 0.6;
+          if (cy > 0) rawD[idx - cols] += 0.6;
+          if (cy + 1 < rows) rawD[idx + cols] += 0.6;
+        }
+      } else {
+        for (let i = 0; i < agents.length; i++) {
+          const a = agents[i];
+          if (!a || !a.alive || !Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
+          const cx = Math.max(0, Math.min(cols - 1, (a.x / LENS_CELL_SIZE) | 0));
+          const cy = Math.max(0, Math.min(rows - 1, (a.y / LENS_CELL_SIZE) | 0));
+          const idx = cy * cols + cx;
+          rawD[idx] += 2.2;
+          if (cx > 0) rawD[idx - 1] += 0.6;
+          if (cx + 1 < cols) rawD[idx + 1] += 0.6;
+          if (cy > 0) rawD[idx - cols] += 0.6;
+          if (cy + 1 < rows) rawD[idx + cols] += 0.6;
+        }
       }
 
       // 2. Road & bridge traffic corridors
